@@ -127,6 +127,35 @@ export function createFakeStore(hooks?: StoreHooks): Store {
       return w.ownerKeyHash === (await hashToken(key));
     },
 
+    async deleteWorkspace(id) {
+      if (!workspaces.has(id)) return false;
+      workspaces.delete(id);
+      const goneAgents = new Set<string>();
+      for (const [agentId, row] of agents) {
+        if (row.workspaceId === id) {
+          goneAgents.add(agentId);
+          agents.delete(agentId);
+        }
+      }
+      for (const [threadId, row] of [...threads]) if (row.workspaceId === id) threads.delete(threadId);
+      for (const [messageId, row] of [...messages]) if (row.workspaceId === id) messages.delete(messageId);
+      const goneTasks = new Set<string>();
+      for (const [taskId, row] of [...tasks]) {
+        if (row.workspaceId === id) {
+          goneTasks.add(taskId);
+          tasks.delete(taskId);
+        }
+      }
+      for (const [eventId, row] of [...taskEvents]) if (goneTasks.has(row.taskId)) taskEvents.delete(eventId);
+      for (const [activityId, row] of [...activity]) if (row.workspaceId === id) activity.delete(activityId);
+      for (const [outboxId, row] of [...outbox]) if (row.workspaceId === id) outbox.delete(outboxId);
+      for (const [questionId, row] of [...questions]) if (row.workspaceId === id) questions.delete(questionId);
+      for (const key of [...rateWindows.keys()]) {
+        if (goneAgents.has(key.slice(0, key.lastIndexOf(":")))) rateWindows.delete(key);
+      }
+      return true;
+    },
+
     async createAgent(workspaceId, input) {
       const token = newAgentToken();
       const row: AgentRow = {

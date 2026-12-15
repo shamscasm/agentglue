@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -126,9 +126,10 @@ class SqliteD1Database {
 
 function createTestD1(): D1Database {
   const sqlite = new DatabaseSync(":memory:");
-  const migrationPath = join(dirname(fileURLToPath(import.meta.url)), "../migrations/0001_init.sql");
-  const migration = readFileSync(migrationPath, "utf8");
-  sqlite.exec(migration);
+  const migrationsDir = join(dirname(fileURLToPath(import.meta.url)), "../migrations");
+  for (const file of readdirSync(migrationsDir).filter((name) => name.endsWith(".sql")).sort()) {
+    sqlite.exec(readFileSync(join(migrationsDir, file), "utf8"));
+  }
   return new SqliteD1Database(sqlite) as unknown as D1Database;
 }
 

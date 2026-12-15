@@ -84,6 +84,9 @@ export const api = {
   updateWorkspace(session: DashboardSession, patch: Partial<Pick<Workspace, "name" | "mode" | "hopLimit" | "paused">>): Promise<Workspace> {
     return request<Workspace>(`/api/workspaces/${session.workspaceId}`, json("PATCH", patch), session.ownerKey);
   },
+  async deleteWorkspace(session: DashboardSession): Promise<void> {
+    await request<unknown>(`/api/workspaces/${session.workspaceId}`, { method: "DELETE" }, session.ownerKey);
+  },
   listAgents(session: DashboardSession): Promise<PublicAgent[]> {
     return request<PublicAgent[]>(`/api/workspaces/${session.workspaceId}/agents`, {}, session.ownerKey);
   },

@@ -78,6 +78,10 @@ export interface Store {
     patch: Partial<Pick<Workspace, "name" | "mode" | "hopLimit" | "paused">>,
   ): Promise<Workspace | null>;
   verifyOwnerKey(workspaceId: string, key: string): Promise<boolean>;
+  // Deletes the workspace and everything that belongs to it: agents, threads,
+  // messages, tasks, activity, outbox rows, questions and event subscriptions.
+  // Returns false when the workspace does not exist. Irreversible.
+  deleteWorkspace(id: string): Promise<boolean>;
 
   // agents
   createAgent(

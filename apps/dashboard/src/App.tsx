@@ -6,6 +6,8 @@ import { ConnectScreen } from "./components/ConnectScreen.js";
 import { Landing } from "./components/Landing.js";
 import { SignIn } from "./components/SignIn.js";
 import { ConnectionBadge, TeamScreen, WorkspaceActions, type ConnectionState } from "./components/TeamScreen.js";
+import { DeleteWorkspaceButton } from "./components/DeleteWorkspace.js";
+import { Onboarding, useOnboarding } from "./components/Onboarding.js";
 import { shortId } from "./format.js";
 
 const STORAGE_KEY = "agentglue.session";
@@ -65,6 +67,7 @@ export default function App() {
   const [fatalError, setFatalError] = useState<string | null>(null);
   const [connection, setConnection] = useState<ConnectionState>("offline");
   const [outboxOpen, setOutboxOpen] = useState(false);
+  const onboarding = useOnboarding();
 
   const selectedThreadRef = useRef<string | null>(null);
   const refreshTimer = useRef<number | null>(null);
@@ -318,6 +321,25 @@ export default function App() {
             <button className="button primary small" type="button" onClick={() => setView("connect")}>
               Add agent
             </button>
+            <button className="button ghost small" type="button" aria-label="How it works" title="How it works" onClick={onboarding.show}>
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <circle cx="12" cy="12" r="10" />
+                <path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3" />
+                <line x1="12" y1="17" x2="12.01" y2="17" />
+              </svg>
+            </button>
+            {workspace ? (
+              <DeleteWorkspaceButton
+                workspace={workspace}
+                session={session}
+                onDeleted={() => {
+                  writeSession(null);
+                  setSession(null);
+                  setWorkspace(null);
+                  setEntry("landing");
+                }}
+              />
+            ) : null}
           </div>
         </header>
 
@@ -348,6 +370,7 @@ export default function App() {
           ) : (
             <div className="loading-screen">Loading workspace...</div>
           )}
+          <Onboarding open={onboarding.open} onClose={onboarding.close} />
         </main>
       </div>
     </div>

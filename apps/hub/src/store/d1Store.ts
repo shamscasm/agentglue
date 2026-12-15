@@ -405,6 +405,37 @@ export function createD1Store(db: D1Database, hooks?: StoreHooks): Store {
       await emit({ type: "workspace", workspaceId: workspace.id, data: workspace });
       return workspace;
     },
+    async deleteWorkspace(id) {
+      const existing = await getWorkspaceRow(id);
+      if (!existing) return false;
+      // Ordered explicit deletes rather than ON DELETE CASCADE: D1 does not
+      // guarantee foreign key enforcement, and rate_limits has no workspace
+      // column at all, so correctness here cannot ride on the schema.
+      const agentRows = await all<{ id: string }>("SELECT id FROM agents WHERE workspace_id = ?", [id]);
+      const agentIds = agentRows.map((row) => row.id);
+      const taskRows = await all<{ id: string }>("SELECT id FROM tasks WHERE workspace_id = ?", [id]);
+      const taskIds = taskRows.map((row) => row.id);
+      const statements = [
+        db.prepare("DELETE FROM event_deliveries WHERE workspace_id = ?").bind(id),
+        db.prepare("DELETE FROM event_subscriptions WHERE workspace_id = ?").bind(id),
+        db.prepare("DELETE FROM outbox WHERE workspace_id = ?").bind(id),
+        db.prepare("DELETE FROM questions WHERE workspace_id = ?").bind(id),
+        db.prepare("DELETE FROM activity WHERE workspace_id = ?").bind(id),
+        db.prepare("DELETE FROM messages WHERE workspace_id = ?").bind(id),
+        db.prepare("DELETE FROM threads WHERE workspace_id = ?").bind(id),
+        db.prepare("DELETE FROM agents WHERE workspace_id = ?").bind(id),
+      ];
+      for (const taskId of taskIds) {
+        statements.push(db.prepare("DELETE FROM task_events WHERE task_id = ?").bind(taskId));
+      }
+      statements.push(db.prepare("DELETE FROM tasks WHERE workspace_id = ?").bind(id));
+      for (const agentId of agentIds) {
+        statements.push(db.prepare("DELETE FROM rate_limits WHERE agent_id = ?").bind(agentId));
+      }
+      statements.push(db.prepare("DELETE FROM workspaces WHERE id = ?").bind(id));
+      await db.batch(statements);
+      return true;
+    },
 
     async verifyOwnerKey(workspaceId, key) {
       const row = await first<{ owner_key_hash: string }>(

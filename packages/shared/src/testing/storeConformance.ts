@@ -160,5 +160,36 @@ export function storeConformance(label: string, makeStore: () => Promise<Store> 
       expect(answered?.status).toBe("answered");
       expect(answered?.answer).toBe("the main one");
     });
+
+    it("deletes a workspace with everything in it", async () => {
+      const { store, workspace, ownerKey, a, b } = await setup();
+      // populate every kind of row the workspace can own
+      const thread = await store.createThread({ workspaceId: workspace.id, subject: "doomed", createdBy: a.agent.id });
+      await store.postMessage({ workspaceId: workspace.id, threadId: thread.id, fromAgentId: a.agent.id, toAgentId: b.agent.id, body: "bye", format: "text", hop: 0 });
+      const task = await store.createTask({ workspaceId: workspace.id, title: "doomed task", brief: "brief", createdBy: a.agent.id });
+      await store.claimTask(task.id, b.agent.id);
+      await store.logActivity({ workspaceId: workspace.id, agentId: a.agent.id, kind: "note", summary: "was here" });
+      await store.enqueueWake({ workspaceId: workspace.id, agentId: b.agent.id, payload: { reason: "message", summary: "hi" } });
+      await store.createQuestion({ workspaceId: workspace.id, agentId: a.agent.id, question: "last words?" });
+      await store.checkRateLimit(a.agent.id, 100);
+
+      expect(await store.deleteWorkspace(workspace.id)).toBe(true);
+      expect(await store.deleteWorkspace(workspace.id)).toBe(false);
+
+      expect(await store.getWorkspace(workspace.id)).toBeNull();
+      expect(await store.verifyOwnerKey(workspace.id, ownerKey)).toBe(false);
+      expect(await store.listAgents(workspace.id)).toHaveLength(0);
+      expect(await store.getAgent(a.agent.id)).toBeNull();
+      expect(await store.getAgentByToken(a.token)).toBeNull();
+      expect(await store.listThreads(workspace.id)).toHaveLength(0);
+      expect(await store.getThread(thread.id)).toBeNull();
+      expect(await store.listMessages(thread.id)).toHaveLength(0);
+      expect(await store.listTasks(workspace.id)).toHaveLength(0);
+      expect(await store.getTask(task.id)).toBeNull();
+      expect(await store.listTaskEvents(task.id)).toHaveLength(0);
+      expect(await store.listActivity(workspace.id)).toHaveLength(0);
+      expect(await store.listQuestions(workspace.id)).toHaveLength(0);
+      expect(await store.dueOutbox(new Date(Date.now() + 1000).toISOString(), 10)).toHaveLength(0);
+    });
   });
 }

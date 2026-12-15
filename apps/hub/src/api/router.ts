@@ -258,6 +258,12 @@ export function createApiRouter(
     return c.json(workspace);
   });
 
+  app.delete("/api/workspaces/:id", async (c) => {
+    const workspace = await requireOwnerWorkspace(store, requiredParam(c.req.param("id"), "workspace id"), c.req.header("authorization"));
+    await store.deleteWorkspace(workspace.id);
+    return c.body(null, 204);
+  });
+
   app.patch("/api/workspaces/:id", async (c) => {
     const workspace = await requireOwnerWorkspace(store, requiredParam(c.req.param("id"), "workspace id"), c.req.header("authorization"));
     const input = parseWith(updateWorkspaceSchema, await readJson(c.req.raw));
