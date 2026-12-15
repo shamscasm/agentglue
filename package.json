@@ -11,7 +11,8 @@
   "scripts": {
     "typecheck": "npm run typecheck -w @agentglue/shared && npm run typecheck -w @agentglue/hub && npm run typecheck -w @agentglue/dashboard",
     "test": "vitest run",
-    "dev": "npm run dev -w @agentglue/hub"
+    "dev": "npm run dev -w @agentglue/hub",
+    "setup": "node scripts/setup.mjs"
   },
   "devDependencies": {
     "typescript": "^5.9.0",

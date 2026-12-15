@@ -3,7 +3,7 @@ import { api, ApiError, type DashboardSession } from "../api.js";
 import type { CreateWorkspaceResult } from "@agentglue/shared";
 import { CopyButton, InlineError } from "./ui.js";
 
-export function CreateWorkspace({ onCreated }: { onCreated: (session: DashboardSession) => void }) {
+export function CreateWorkspace({ onCreated, onBack }: { onCreated: (session: DashboardSession) => void; onBack?: () => void }) {
   const [name, setName] = useState("");
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -37,7 +37,7 @@ export function CreateWorkspace({ onCreated }: { onCreated: (session: DashboardS
     <main className="setup-screen">
       <section className="setup-card" aria-labelledby="setup-title">
         <div className="product-mark">
-          <span className="mark-block">sa</span>
+          <span className="mark-block">ag</span>
           <span>agentglue</span>
         </div>
         {!result ? (
@@ -61,6 +61,11 @@ export function CreateWorkspace({ onCreated }: { onCreated: (session: DashboardS
               <button className="button primary" type="submit" disabled={pending}>
                 {pending ? "Creating..." : "Create workspace"}
               </button>
+              {onBack ? (
+                <button className="button ghost small" type="button" onClick={onBack}>
+                  Back
+                </button>
+              ) : null}
             </form>
           </>
         ) : (
@@ -74,7 +79,12 @@ export function CreateWorkspace({ onCreated }: { onCreated: (session: DashboardS
               <code>{result.ownerKey}</code>
               <CopyButton value={result.ownerKey} label="Copy key" />
             </div>
-            <div className="warning-box">Store it in a password manager now. The dashboard keeps it only in this browser's localStorage.</div>
+            <div className="secret-box">
+              <span className="secret-label">Sign-in link</span>
+              <code>{`${window.location.origin}/#/ws/${result.workspace.id}/key/${result.ownerKey}`}</code>
+              <CopyButton value={`${window.location.origin}/#/ws/${result.workspace.id}/key/${result.ownerKey}`} label="Copy link" />
+            </div>
+            <div className="warning-box">Store the key in a password manager now. The dashboard keeps it only in this browser's localStorage. The sign-in link opens this workspace on any device, treat it like the key itself.</div>
             <button className="button primary" type="button" onClick={enterWorkspace}>
               Open workspace
             </button>

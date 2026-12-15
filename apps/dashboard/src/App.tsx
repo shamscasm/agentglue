@@ -3,12 +3,21 @@ import type { ActivityEntry, FeedEvent, HumanQuestion, Message, OutboxRow, Publi
 import { api, ApiError, type DashboardSession } from "./api.js";
 import { CreateWorkspace } from "./components/CreateWorkspace.js";
 import { ConnectScreen } from "./components/ConnectScreen.js";
+import { Landing } from "./components/Landing.js";
+import { SignIn } from "./components/SignIn.js";
 import { ConnectionBadge, TeamScreen, WorkspaceActions, type ConnectionState } from "./components/TeamScreen.js";
 import { shortId } from "./format.js";
 
 const STORAGE_KEY = "agentglue.session";
 
 type View = "team" | "connect";
+type Entry = "landing" | "create" | "signin";
+
+function readHashSession(): DashboardSession | null {
+  const match = window.location.hash.match(/^#\/ws\/([^/]+)\/key\/([^/]+)$/);
+  if (!match) return null;
+  return { workspaceId: decodeURIComponent(match[1] ?? ""), ownerKey: decodeURIComponent(match[2] ?? "") };
+}
 
 function readSession(): DashboardSession | null {
   try {
@@ -31,7 +40,16 @@ function writeSession(session: DashboardSession | null) {
 }
 
 export default function App() {
-  const [session, setSession] = useState<DashboardSession | null>(() => readSession());
+  const [session, setSession] = useState<DashboardSession | null>(() => {
+    const fromHash = readHashSession();
+    if (fromHash) {
+      writeSession(fromHash);
+      window.history.replaceState(null, "", window.location.pathname + window.location.search);
+      return fromHash;
+    }
+    return readSession();
+  });
+  const [entry, setEntry] = useState<Entry>("landing");
   const [view, setView] = useState<View>("team");
   const [workspace, setWorkspace] = useState<Workspace | null>(null);
   const [agents, setAgents] = useState<PublicAgent[]>([]);
@@ -227,7 +245,9 @@ export default function App() {
   }
 
   if (!session) {
-    return <CreateWorkspace onCreated={createSession} />;
+    if (entry === "create") return <CreateWorkspace onCreated={createSession} onBack={() => setEntry("landing")} />;
+    if (entry === "signin") return <SignIn onSignedIn={createSession} onBack={() => setEntry("landing")} />;
+    return <Landing onCreateWorkspace={() => setEntry("create")} onSignIn={() => setEntry("signin")} />;
   }
 
   if (fatalError) {
@@ -235,7 +255,7 @@ export default function App() {
       <main className="setup-screen">
         <section className="setup-card">
           <div className="product-mark">
-            <span className="mark-block">sa</span>
+            <span className="mark-block">ag</span>
             <span>agentglue</span>
           </div>
           <div className="setup-heading">
@@ -254,7 +274,7 @@ export default function App() {
     <div className="app-shell">
       <aside className="side-rail">
         <div className="product-mark rail-mark">
-          <span className="mark-block">sa</span>
+          <span className="mark-block">ag</span>
           <span>agentglue</span>
         </div>
         <nav className="rail-nav" aria-label="Dashboard">
