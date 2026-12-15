@@ -1,0 +1,189 @@
+import { HubError, nowIso, RATE_LIMIT_PER_MINUTE, SERVER_INSTRUCTIONS, type Store } from "@stickyagents/shared";
+import {
+  httpError,
+  INTERNAL_ERROR,
+  INVALID_PARAMS,
+  INVALID_REQUEST,
+  isValidId,
+  jsonResponse,
+  METHOD_NOT_FOUND,
+  PARSE_ERROR,
+  rpcError,
+  rpcResult,
+  type JsonRpcId,
+  type JsonRpcResponse,
+} from "./jsonrpc.js";
+import { callTool, InvalidArguments, TOOLS_LIST, type ToolContext } from "./tools.js";
+
+// Stateless MCP endpoint (Streamable HTTP, JSON responses, no sessions).
+//
+// Mounted by the integrator at /mcp and /mcp/:token. Auth: the agent token
+// either rides in the URL path (/mcp/sat_...) or in the Authorization header
+// (Bearer sat_...) when the path carries none. Every POST is independent:
+// there is no session state, no SSE resumability and no server-initiated
+// pushes, which fits the Workers CPU budget and the way bots actually use MCP
+// (connect, call tools, disconnect). GET and DELETE answer 405 per the spec
+// for servers that offer no standalone stream.
+
+const PROTOCOL_VERSIONS = ["2025-03-26", "2025-06-18", "2025-11-25"] as const;
+const LATEST_PROTOCOL_VERSION: string = PROTOCOL_VERSIONS[PROTOCOL_VERSIONS.length - 1]!;
+
+const SERVER_INFO = { name: "stickyagents", version: "0.1.0" } as const;
+
+function extractToken(request: Request): string | null {
+  const url = new URL(request.url);
+  const match = url.pathname.match(/^\/mcp(?:\/([^/]*))?\/?$/);
+  if (!match) {
+    // The integrator only routes /mcp paths here; if that ever breaks, fall
+    // back to the Authorization header rather than leaking a 500.
+    return bearerToken(request);
+  }
+  let pathToken = "";
+  if (match[1]) {
+    try {
+      pathToken = decodeURIComponent(match[1]);
+    } catch {
+      // malformed percent-encoding is just a token that will never match
+      return match[1];
+    }
+  }
+  if (pathToken) return pathToken;
+  return bearerToken(request);
+}
+
+function bearerToken(request: Request): string | null {
+  const header = request.headers.get("authorization");
+  if (!header) return null;
+  const match = header.match(/^Bearer\s+(.+)$/i);
+  return match?.[1]?.trim() || null;
+}
+
+function negotiateProtocolVersion(requested: unknown): string {
+  if (typeof requested === "string" && (PROTOCOL_VERSIONS as readonly string[]).includes(requested)) {
+    return requested;
+  }
+  // Per the spec, when the exact requested version is unsupported the server
+  // answers with another version it supports; the client decides whether to
+  // continue. Our tool surface is identical across versions, so the newest is
+  // always a correct answer here.
+  return LATEST_PROTOCOL_VERSION;
+}
+
+function initializeResult(params: unknown): unknown {
+  const requested =
+    params !== null && typeof params === "object"
+      ? (params as Record<string, unknown>).protocolVersion
+      : undefined;
+  return {
+    protocolVersion: negotiateProtocolVersion(requested),
+    capabilities: { tools: {} },
+    serverInfo: SERVER_INFO,
+    instructions: SERVER_INSTRUCTIONS,
+  };
+}
+
+function isNotification(msg: { id?: unknown }): boolean {
+  return msg.id === undefined;
+}
+
+async function dispatchMessage(msg: Record<string, unknown>, ctx: ToolContext): Promise<JsonRpcResponse | null> {
+  const notification = isNotification(msg);
+  const id: JsonRpcId = isValidId(msg.id) ? msg.id : null;
+  if (msg.jsonrpc !== "2.0" || typeof msg.method !== "string") {
+    // Invalid requests always get an error response (id null when unreadable);
+    // there is no way to distinguish them from notifications.
+    return rpcError(id, INVALID_REQUEST, "invalid JSON-RPC 2.0 request");
+  }
+  const method = msg.method;
+  if (method.startsWith("notifications/")) return null; // initialized and friends: acknowledged, nothing to do
+  if (notification) return null; // notifications we do not implement are dropped silently
+
+  try {
+    switch (method) {
+      case "initialize":
+        return rpcResult(id, initializeResult(msg.params));
+      case "ping":
+        return rpcResult(id, {});
+      case "tools/list":
+        return rpcResult(id, { tools: TOOLS_LIST });
+      case "tools/call": {
+        const params = (msg.params ?? {}) as Record<string, unknown>;
+        if (typeof params.name !== "string") {
+          return rpcError(id, INVALID_PARAMS, "tools/call requires params.name");
+        }
+        try {
+          const result = await callTool(params.name, params.arguments, ctx);
+          return rpcResult(id, result);
+        } catch (err) {
+          if (err instanceof InvalidArguments) return rpcError(id, INVALID_PARAMS, err.message);
+          throw err;
+        }
+      }
+      default:
+        return rpcError(id, METHOD_NOT_FOUND, `method not found: ${method}`);
+    }
+  } catch (err) {
+    const message = err instanceof Error ? err.message : "unexpected error";
+    return rpcError(id, INTERNAL_ERROR, message);
+  }
+}
+
+export async function handleMcpRequest(request: Request, store: Store, baseUrl: string): Promise<Response> {
+  if (request.method !== "POST") {
+    // Stateless servers expose no standalone SSE stream and no session to delete.
+    return httpError(405, "method_not_allowed", "POST only; this stateless MCP endpoint has no SSE stream or sessions");
+  }
+
+  const token = extractToken(request);
+  if (!token) {
+    const err = HubError.unauthorized("missing agent token; use /mcp/<token> or Authorization: Bearer sat_...");
+    return httpError(err.status, err.code, err.message);
+  }
+  const agent = await store.getAgentByToken(token);
+  if (!agent) {
+    const err = HubError.unauthorized("unknown agent token");
+    return httpError(err.status, err.code, err.message);
+  }
+  await store.touchAgent(agent.id, nowIso());
+
+  let payload: unknown;
+  try {
+    payload = await request.json();
+  } catch {
+    return jsonResponse(rpcError(null, PARSE_ERROR, "request body is not valid JSON"), 400);
+  }
+  const messages: unknown[] = Array.isArray(payload) ? payload : [payload];
+  if (messages.length === 0) {
+    return jsonResponse(rpcError(null, INVALID_REQUEST, "empty batch"), 400);
+  }
+  if (messages.some((m) => m === null || typeof m !== "object" || Array.isArray(m))) {
+    return jsonResponse(rpcError(null, INVALID_REQUEST, "batch entries must be JSON-RPC objects"), 400);
+  }
+
+  // Fixed-window rate limit, enforced once per HTTP request before dispatch.
+  // Over the limit the whole POST fails fast with the hub error shape; MCP
+  // clients surface HTTP errors to the model with the body text, which is what
+  // tells the bot to slow down.
+  const withinLimit = await store.checkRateLimit(agent.id, RATE_LIMIT_PER_MINUTE);
+  if (!withinLimit) {
+    const err = HubError.rateLimited();
+    return httpError(err.status, err.code, err.message);
+  }
+
+  const workspace = await store.getWorkspace(agent.workspaceId);
+  if (!workspace) return httpError(500, "internal", "workspace missing for agent");
+  const ctx: ToolContext = { store, agent, workspace, baseUrl };
+
+  const responses: JsonRpcResponse[] = [];
+  for (const msg of messages) {
+    const response = await dispatchMessage(msg as Record<string, unknown>, ctx);
+    if (response) responses.push(response);
+  }
+
+  if (responses.length === 0) {
+    // Notifications-only payload: accepted, nothing to return.
+    return new Response(null, { status: 202 });
+  }
+  const body = Array.isArray(payload) ? responses : responses[0];
+  return jsonResponse(body);
+}

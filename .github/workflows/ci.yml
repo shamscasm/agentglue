@@ -1,0 +1,27 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      # npm workspaces aware: installs the root and every workspace
+      # (packages/*, apps/*) from the lockfile.
+      - run: npm ci
+
+      # Typechecks every workspace that defines the script
+      # (root script fans out to shared and hub).
+      - run: npm run typecheck
+
+      - run: npx vitest run

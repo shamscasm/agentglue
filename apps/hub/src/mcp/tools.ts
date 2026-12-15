@@ -1,0 +1,337 @@
+import {
+  agentInstructions,
+  HubError,
+  publicAgent,
+  TOOLS,
+  type Agent,
+  type Message,
+  type Store,
+  type Thread,
+  type Workspace,
+} from "@stickyagents/shared";
+import { z } from "zod";
+
+// The 13 MCP tool implementations. Each handler receives zod-validated
+// arguments and a context with the authenticated agent, its workspace and the
+// store. Handlers return plain JSON-able values; the dispatcher wraps them in
+// MCP text content. Throwing HubError produces an MCP tool error (isError),
+// never a protocol error.
+
+export interface ToolContext {
+  store: Store;
+  agent: Agent;
+  workspace: Workspace;
+  baseUrl: string;
+}
+
+// Tools that change hub state. Everything else (whoami, team_roster,
+// read_inbox, list_tasks, read_activity) stays available while paused so bots
+// can still observe the workspace and see that it is paused.
+const MUTATING_TOOLS = new Set([
+  "send_message",
+  "reply",
+  "delegate_task",
+  "claim_task",
+  "update_task",
+  "complete_task",
+  "log_activity",
+  "ask_human",
+]);
+
+export function isMutatingTool(name: string): boolean {
+  return MUTATING_TOOLS.has(name);
+}
+
+function assertActive(ctx: ToolContext): void {
+  if (ctx.workspace.paused) throw HubError.workspacePaused();
+  if (ctx.agent.status !== "active") throw HubError.agentPaused();
+}
+
+// Resolve an agent reference (id or exact name) inside the workspace.
+// Unknown or ambiguous references are validation errors that list the valid
+// names so the calling bot can correct itself on the next try.
+async function resolveAgentRef(ctx: ToolContext, ref: string): Promise<Agent> {
+  const agents = await ctx.store.listAgents(ctx.workspace.id);
+  const byId = agents.find((a) => a.id === ref);
+  if (byId) return byId;
+  const byName = agents.filter((a) => a.name === ref);
+  const valid = agents.map((a) => a.name).join(", ") || "(none)";
+  if (byName.length === 1) return byName[0]!;
+  if (byName.length > 1) {
+    throw HubError.validation(`ambiguous agent name "${ref}"; use the agent id instead. Valid agents: ${valid}`);
+  }
+  throw HubError.validation(`unknown agent "${ref}". Valid agents: ${valid}`);
+}
+
+async function getOwnThread(ctx: ToolContext, threadId: string): Promise<Thread> {
+  const thread = await ctx.store.getThread(threadId);
+  if (!thread || thread.workspaceId !== ctx.workspace.id) throw HubError.notFound(`thread ${threadId}`);
+  return thread;
+}
+
+// Post one agent message in a thread with hop enforcement: the check happens
+// before writing, the increment after. The stored hop number is the turn this
+// message represents (1-based within the thread).
+async function postAgentMessage(
+  ctx: ToolContext,
+  thread: Thread,
+  toAgentId: string | null,
+  body: string,
+): Promise<Message> {
+  if (thread.hops >= ctx.workspace.hopLimit) throw HubError.hopLimit(ctx.workspace.hopLimit);
+  const message = await ctx.store.postMessage({
+    workspaceId: ctx.workspace.id,
+    threadId: thread.id,
+    fromAgentId: ctx.agent.id,
+    toAgentId,
+    body,
+    format: "markdown",
+    hop: thread.hops + 1,
+  });
+  await ctx.store.incrementThreadHops(thread.id);
+  return message;
+}
+
+async function messageAndThread(ctx: ToolContext, message: Message): Promise<unknown> {
+  const thread = await ctx.store.getThread(message.threadId);
+  return { message, thread };
+}
+
+type Args = Record<string, unknown>;
+
+const handlers: Record<string, (args: Args, ctx: ToolContext) => Promise<unknown>> = {
+  async whoami(_args, ctx) {
+    const agents = await ctx.store.listAgents(ctx.workspace.id);
+    const unread = await ctx.store.getInbox(ctx.agent.id, { markRead: false, limit: 100 });
+    const assigned = await ctx.store.listTasks(ctx.workspace.id, { assignedTo: ctx.agent.id });
+    const openTasksForYou = assigned.filter((t) => t.status !== "done" && t.status !== "cancelled");
+    return {
+      agent: publicAgent(ctx.agent),
+      workspace: ctx.workspace,
+      instructions: agentInstructions(ctx.workspace, ctx.agent),
+      unreadCount: unread.length,
+      openTasksForYou,
+      rosterSize: agents.length,
+      teamplayUrl: `${ctx.baseUrl}/w/${ctx.workspace.slug}/teamplay.md`,
+    };
+  },
+
+  async team_roster(_args, ctx) {
+    const agents = await ctx.store.listAgents(ctx.workspace.id);
+    return { agents: agents.map(publicAgent), count: agents.length };
+  },
+
+  async send_message(args, ctx) {
+    const body = args.body as string;
+    const threadId = args.threadId as string | undefined;
+    const ref = args.to as string | undefined;
+    if (threadId) {
+      const thread = await getOwnThread(ctx, threadId);
+      const recipient = ref ? await resolveAgentRef(ctx, ref) : null;
+      const message = await postAgentMessage(ctx, thread, recipient?.id ?? null, body);
+      return messageAndThread(ctx, message);
+    }
+    const subject = args.subject as string | undefined;
+    if (!subject) throw HubError.validation("subject is required when starting a new thread");
+    if (!ref) {
+      throw HubError.validation(
+        "to is required when starting a new thread; a broadcast first message reaches nobody because the thread has no participants yet",
+      );
+    }
+    const recipient = await resolveAgentRef(ctx, ref);
+    const thread = await ctx.store.createThread({
+      workspaceId: ctx.workspace.id,
+      subject,
+      createdBy: ctx.agent.id,
+    });
+    const message = await postAgentMessage(ctx, thread, recipient.id, body);
+    return messageAndThread(ctx, message);
+  },
+
+  async reply(args, ctx) {
+    const thread = await getOwnThread(ctx, args.threadId as string);
+    const ref = args.to as string | undefined;
+    const recipient = ref ? await resolveAgentRef(ctx, ref) : null;
+    const message = await postAgentMessage(ctx, thread, recipient?.id ?? null, args.body as string);
+    return messageAndThread(ctx, message);
+  },
+
+  async read_inbox(args, ctx) {
+    const messages = await ctx.store.getInbox(ctx.agent.id, {
+      since: args.since as string | undefined,
+      limit: args.limit as number | undefined,
+      markRead: args.markRead as boolean | undefined,
+    });
+    const subjects = new Map<string, string>();
+    await Promise.all(
+      [...new Set(messages.map((m) => m.threadId))].map(async (id) => {
+        const thread = await ctx.store.getThread(id);
+        if (thread) subjects.set(id, thread.subject);
+      }),
+    );
+    return {
+      messages: messages.map((m) => ({ ...m, threadSubject: subjects.get(m.threadId) ?? null })),
+      count: messages.length,
+    };
+  },
+
+  async delegate_task(args, ctx) {
+    const ref = args.to as string | undefined;
+    const assignee = ref ? await resolveAgentRef(ctx, ref) : null;
+    const threadId = args.threadId as string | undefined;
+    let thread: Thread | null = null;
+    if (threadId) {
+      thread = await getOwnThread(ctx, threadId);
+      // Assigning counts as a hop in the attached thread, so enforce the limit
+      // before creating anything: the delegation either happens whole or not at all.
+      if (thread.hops >= ctx.workspace.hopLimit) throw HubError.hopLimit(ctx.workspace.hopLimit);
+    }
+    const task = await ctx.store.createTask({
+      workspaceId: ctx.workspace.id,
+      threadId: thread?.id,
+      title: args.title as string,
+      brief: args.brief as string,
+      priority: args.priority as number | undefined,
+      createdBy: ctx.agent.id,
+      assignedTo: assignee?.id,
+    });
+    if (thread) {
+      const target = assignee ? ` to ${assignee.name}` : "";
+      const note = `Delegated task${target}: "${task.title}" (task id: ${task.id}). The full brief is on the task.`;
+      await postAgentMessage(ctx, thread, assignee?.id ?? null, note);
+    }
+    return { task };
+  },
+
+  async claim_task(args, ctx) {
+    const taskId = args.taskId as string;
+    const existing = await ctx.store.getTask(taskId);
+    if (!existing || existing.workspaceId !== ctx.workspace.id) throw HubError.notFound(`task ${taskId}`);
+    const task = await ctx.store.claimTask(taskId, ctx.agent.id);
+    if (!task) {
+      throw HubError.conflict(
+        `could not claim task ${taskId}: someone else claimed it first or it is no longer open (status: ${existing.status})`,
+      );
+    }
+    return { task };
+  },
+
+  async update_task(args, ctx) {
+    const task = await loadOwnedTask(ctx, args.taskId as string, "update");
+    const updated = await ctx.store.updateTask(
+      task.id,
+      ctx.agent.id,
+      { status: args.status as "in_progress" | "blocked" | "open" | undefined },
+      args.note as string | undefined,
+    );
+    return { task: updated };
+  },
+
+  async complete_task(args, ctx) {
+    const task = await loadOwnedTask(ctx, args.taskId as string, "complete");
+    const updated = await ctx.store.updateTask(task.id, ctx.agent.id, { status: "done", result: args.result as string });
+    return { task: updated };
+  },
+
+  async list_tasks(args, ctx) {
+    const tasks = await ctx.store.listTasks(ctx.workspace.id, {
+      status: args.status as "open" | "claimed" | "in_progress" | "blocked" | "done" | "cancelled" | undefined,
+      assignedTo: args.mine === true ? ctx.agent.id : undefined,
+      limit: args.limit as number | undefined,
+    });
+    return { tasks, count: tasks.length };
+  },
+
+  async log_activity(args, ctx) {
+    const entry = await ctx.store.logActivity({
+      workspaceId: ctx.workspace.id,
+      agentId: ctx.agent.id,
+      kind: args.kind as string,
+      summary: args.summary as string,
+      refType: args.refType as "thread" | "task" | "message" | undefined,
+      refId: args.refId as string | undefined,
+    });
+    return { entry };
+  },
+
+  async read_activity(args, ctx) {
+    const entries = await ctx.store.listActivity(ctx.workspace.id, { limit: args.limit as number | undefined });
+    return { entries, count: entries.length };
+  },
+
+  async ask_human(args, ctx) {
+    const threadId = args.threadId as string | undefined;
+    if (threadId) await getOwnThread(ctx, threadId);
+    const question = await ctx.store.createQuestion({
+      workspaceId: ctx.workspace.id,
+      agentId: ctx.agent.id,
+      question: args.question as string,
+      context: args.context as string | undefined,
+      threadId,
+    });
+    return { question };
+  },
+};
+
+// Load a task in this workspace and enforce that only the claimer or assignee
+// may act on it. Shared by update_task and complete_task.
+async function loadOwnedTask(ctx: ToolContext, taskId: string, action: string) {
+  const task = await ctx.store.getTask(taskId);
+  if (!task || task.workspaceId !== ctx.workspace.id) throw HubError.notFound(`task ${taskId}`);
+  if (task.status === "done" || task.status === "cancelled") {
+    throw HubError.conflict(`task ${taskId} is already ${task.status}`);
+  }
+  if (task.claimedBy !== ctx.agent.id && task.assignedTo !== ctx.agent.id) {
+    throw HubError.forbidden(`only the agent who claimed or was assigned task ${taskId} may ${action} it`);
+  }
+  return task;
+}
+
+export interface ToolCallResult {
+  content: Array<{ type: "text"; text: string }>;
+  isError?: boolean;
+}
+
+function toolErrorResult(message: string): ToolCallResult {
+  return { content: [{ type: "text", text: message }], isError: true };
+}
+
+export class InvalidArguments extends Error {}
+
+// Execute one tools/call. Returns the MCP tool result object. Throws
+// InvalidArguments when the input fails the tool's zod schema (the dispatcher
+// turns that into a JSON-RPC InvalidParams protocol error, matching the
+// reference SDK). HubErrors and unexpected exceptions become isError tool
+// results, never protocol errors.
+export async function callTool(name: string, args: unknown, ctx: ToolContext): Promise<ToolCallResult> {
+  const tool = TOOLS.find((t) => t.name === name);
+  if (!tool) throw new InvalidArguments(`unknown tool: ${name}`);
+  const parsed = tool.schema.safeParse(args ?? {});
+  if (!parsed.success) {
+    const issues = parsed.error.issues
+      .slice(0, 5)
+      .map((i) => `${i.path.join(".") || "(root)"}: ${i.message}`)
+      .join("; ");
+    throw new InvalidArguments(`invalid arguments for ${name}: ${issues}`);
+  }
+  const handler = handlers[name];
+  if (!handler) throw new InvalidArguments(`unknown tool: ${name}`);
+  try {
+    if (isMutatingTool(name)) assertActive(ctx);
+    const payload = await handler(parsed.data as Args, ctx);
+    return { content: [{ type: "text", text: JSON.stringify(payload) }] };
+  } catch (err) {
+    if (err instanceof HubError) return toolErrorResult(`[${err.code}] ${err.message}`);
+    if (err instanceof Error) return toolErrorResult(`[internal] ${err.message}`);
+    return toolErrorResult("[internal] unexpected error");
+  }
+}
+
+// The tools/list payload, built once at module load. inputSchema is draft
+// 2020-12 JSON Schema generated from the same zod shapes that validate
+// incoming calls, so what bots see is exactly what is enforced.
+export const TOOLS_LIST: Array<{ name: string; description: string; inputSchema: unknown }> = TOOLS.map((t) => ({
+  name: t.name,
+  description: t.description,
+  inputSchema: z.toJSONSchema(z.object(t.shape)),
+}));

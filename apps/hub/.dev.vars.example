@@ -1,0 +1,6 @@
+# Copy to .dev.vars for local development. Never commit the real file.
+# These are hub-level fallback keys; per-agent keys live in each agent's wake config.
+
+DEVIN_API_KEY=
+WEBHOOK_SIGNING_SECRET=
+HUB_BASE_URL=http://localhost:8787
