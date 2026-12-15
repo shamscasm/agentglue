@@ -52,3 +52,5 @@ The harness is tolerant about the exact JSON shape of tool responses (it deep-se
 ## Why there is no in-process smoke test
 
 The contract suggested `localSmoke.ts` running the same conversation in-process against the fake store and the MCP handler. It cannot work with plain node, for a structural reason: every TypeScript file in this repo imports siblings with `.js` specifiers (for example `import { x } from "./ids.js"`), which only bundler-style resolvers (vite, esbuild, wrangler) map to the real `.ts` files. Plain node resolution does not, so even `import "@agentglue/shared/testing"` fails with `ERR_MODULE_NOT_FOUND` on node 26 (verified). Adding a loader dependency like tsx just for this was judged worse than the alternative: run `run.mjs` against `wrangler dev`, which exercises more of the real system anyway (HTTP layer, routing, D1).
+
+By default the harness deletes its workspace when the run ends, pass or fail, so repeated runs leave nothing behind in the database. Pass `--keep` to keep the workspace around for debugging.

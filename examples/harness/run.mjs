@@ -9,7 +9,7 @@
 //   5. alpha reads its inbox and the activity log
 //
 // Usage:
-//   node examples/harness/run.mjs <baseUrl> [--verbose]
+//   node examples/harness/run.mjs <baseUrl> [--verbose] [--keep]
 //   node examples/harness/run.mjs --help
 //
 // Example against a local dev server:
@@ -526,6 +526,19 @@ export async function setupTeam(baseUrl, runToken, log) {
   return { workspace, ownerKey, alpha: alphaCreated, beta: betaCreated };
 }
 
+// The harness workspace is throwaway by design: nothing in it outlives the
+// run, and leaving it behind is how test junk accumulates in a shared
+// database. `--keep` opts out for debugging.
+export async function cleanupTeam(baseUrl, team, log) {
+  if (!team?.workspace?.id || !team?.ownerKey) return;
+  try {
+    await rest(baseUrl, "DELETE", `/api/workspaces/${team.workspace.id}`, { ownerKey: team.ownerKey });
+    log?.(`[rest] deleted workspace ${team.workspace.id}`);
+  } catch (error) {
+    console.warn(`cleanup warning: deleting the harness workspace failed: ${error.message}`);
+  }
+}
+
 // ---------------------------------------------------------------------------
 // CLI entry
 // ---------------------------------------------------------------------------
@@ -553,10 +566,11 @@ and completes the task, alpha reads the activity log. Exit code 0 means the
 golden path passed end to end.`;
 
 function parseArgs(argv) {
-  const args = { verbose: false, help: false, baseUrl: undefined };
+  const args = { verbose: false, help: false, keep: false, baseUrl: undefined };
   for (const arg of argv) {
     if (arg === "--help" || arg === "-h") args.help = true;
     else if (arg === "--verbose" || arg === "-v") args.verbose = true;
+    else if (arg === "--keep") args.keep = true;
     else if (!arg.startsWith("-") && args.baseUrl === undefined) args.baseUrl = arg;
     else throw new Error(`unknown argument: ${arg}`);
   }
@@ -583,8 +597,9 @@ export async function main(argv = process.argv.slice(2)) {
   console.log("");
 
   const started = Date.now();
+  let team = null;
   try {
-    const team = await setupTeam(baseUrl, runToken, log);
+    team = await setupTeam(baseUrl, runToken, log);
 
     const alpha = new McpClient({ url: team.alpha.mcpUrl, transport: fetch, name: "alpha", verbose: args.verbose });
     const beta = new McpClient({ url: team.beta.mcpUrl, transport: fetch, name: "beta", verbose: args.verbose });
@@ -605,6 +620,8 @@ export async function main(argv = process.argv.slice(2)) {
     console.error(`FAIL: ${error.message}`);
     if (args.verbose && error.stack) console.error(error.stack);
     return 1;
+  } finally {
+    if (team && !args.keep) await cleanupTeam(baseUrl, team, log);
   }
 }
 
