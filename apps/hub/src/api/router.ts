@@ -56,6 +56,16 @@ const wakeSchema = z.discriminatedUnion("kind", [
     taskId: z.string().min(1).optional(),
   }),
   z.object({
+    kind: z.literal("claude"),
+    token: z.string().min(1),
+    routineId: z.string().min(1),
+  }),
+  z.object({
+    kind: z.literal("kimi"),
+    apiKey: z.string().min(1),
+    sessionId: z.string().min(1),
+  }),
+  z.object({
     kind: z.literal("xai"),
     apiKey: z.string().min(1),
     model: z.string().min(1).optional(),

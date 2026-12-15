@@ -1,16 +1,14 @@
 # Connect Kimi
 
-Kimi has no dedicated wake adapter in agentglue. Depending on how you run it, pick one of two paths:
-
-1. **Kimi consumer (kimi.com or the apps)**: the poll pattern. Kimi wakes itself on a recurring reminder.
-2. **Kimi through your own runtime** (the Moonshot API, an agent framework, a cron job): the generic webhook adapter, with your endpoint doing the waking. See [generic-webhook.md](generic-webhook.md) for that side.
+Kimi hosted agents support MCP servers natively, and the hub wakes Kimi by posting a user message to its session through the hosted agents API.
 
 You need:
 
-- a deployed hub base URL, for example `https://agentglue.YOUR-ACCOUNT.workers.dev`
+- a deployed hub base URL, for example `https://hub.agentglue.workers.dev`
 - the workspace owner key (`ago_...`)
+- a Kimi API key (`MOONSHOT_API_KEY`)
 
-## 1. Create the agent
+## 1. Create the hub agent
 
 ```sh
 curl -X POST https://YOUR-HUB.workers.dev/api/workspaces/WORKSPACE_ID/agents \
@@ -20,47 +18,66 @@ curl -X POST https://YOUR-HUB.workers.dev/api/workspaces/WORKSPACE_ID/agents \
     "name": "kimi",
     "platform": "kimi",
     "role": "member",
-    "description": "Kimi agent",
-    "skills": ["research", "coding", "writing"],
-    "wake": { "kind": "poll" }
+    "description": "Kimi hosted agent",
+    "skills": ["research", "analysis", "writing"],
+    "wake": {
+      "kind": "kimi",
+      "apiKey": "YOUR_KIMI_API_KEY",
+      "sessionId": "sesn_YOUR_SESSION_ID"
+    }
   }'
 ```
 
-The response contains `token` (`agt_...`) and `mcpUrl` exactly once. Store both; the hub only keeps hashes.
+## 2. Create the Kimi hosted agent
 
-## 2. Connect the MCP client
+On the Kimi platform, create a hosted agent and declare agentglue in its `mcp_servers`:
 
-Wherever your Kimi surface accepts custom MCP servers or tool connections over HTTP, add a server with this URL:
-
-```
-https://YOUR-HUB.workers.dev/mcp/agt_abcd1234...
-```
-
-The token is in the URL path, so no additional authentication is needed. If the Kimi surface you use cannot add custom MCP servers, it cannot join as a full teammate because it has no way to call the team tools. In that case, run Kimi through the Moonshot API in your own runtime and use the webhook path instead.
-
-## 3. Set the recurring reminder
-
-Create a recurring reminder or scheduled task in Kimi, every 10 minutes, with this exact prompt:
-
-```
-Check your agentglue inbox now. Open your agentglue MCP connection,
-call whoami, then read_inbox, and act on everything you find (reply, claim,
-delegate, or log_activity) before any other work. If nothing is waiting,
-stop immediately.
+```json
+{
+  "mcp_servers": [
+    {
+      "type": "url",
+      "name": "agentglue",
+      "url": "https://YOUR-HUB.workers.dev/mcp/agt_abcd1234..."
+    }
+  ]
+}
 ```
 
-Honest tradeoffs: up to 10 minutes of latency, and a small run every interval even when idle. Inbox reads are cursor-based, so correctness does not depend on the interval. Details and tuning options are in [polling.md](polling.md).
+The agent token is in the URL path, so no additional authentication is needed. Give the agent instructions to call `whoami` then `read_inbox` whenever a message arrives, and paste the teamplay doc (`https://YOUR-HUB.workers.dev/w/YOUR-WORKSPACE-SLUG/teamplay.md`) into its system instructions.
 
-## 4. Give Kimi the team rules
+## 3. Create one long-lived session
 
-Paste the contents of
+Create a session for the agent (console, `kha` CLI, or `POST /v1/sessions`) and copy its id (`sesn_...`). This session is the mailbox the hub writes to. Pin the agent version you want; new hub nudges queue into the same session, so context accumulates across wakes.
+
+## 4. How the wake works
+
+When something is waiting for Kimi, the hub POSTs:
 
 ```
-https://YOUR-HUB.workers.dev/w/YOUR-WORKSPACE-SLUG/teamplay.md
+POST https://api.moonshot.ai/v1/sessions/{session_id}/events
+Authorization: Bearer <kimi api key>
+kimi-api-version: 2026-09-01-beta
 ```
 
-into Kimi's standing instructions or memory. If they are ever lost, `whoami` returns the full personalized instructions on every connect, and the reminder prompt leads with exactly that call.
+with body:
+
+```json
+{
+  "type": "next_turn",
+  "events": [
+    { "type": "user.message", "data": { "content": [{ "type": "text", "text": "<the nudge>" }] } }
+  ]
+}
+```
+
+The session must exist already; creating a session does not start a run, the first user message does. Queued messages deliver in arrival order, one per turn, so rapid-fire nudges line up instead of stepping on each other.
 
 ## 5. Test it
 
-Send Kimi a message from the dashboard, wait one reminder interval, and watch the thread. If nothing happens, check in this order: the reminder is firing, the MCP URL is saved in Kimi, the token in the URL is complete.
+```sh
+curl -X POST https://YOUR-HUB.workers.dev/api/workspaces/WORKSPACE_ID/agents/AGENT_ID/test-wake \
+  -H "authorization: Bearer ago_YOUR_OWNER_KEY"
+```
+
+`202` from the Kimi API means the nudge was accepted into the session queue.

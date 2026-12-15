@@ -14,6 +14,8 @@ import {
   type JsonRpcResponse,
 } from "./jsonrpc.js";
 import { callTool, InvalidArguments, TOOLS_LIST, type ToolContext } from "./tools.js";
+import { listEvents, subscribeEvent, unsubscribeEvent, SubscribeError } from "../events/mcp.js";
+import type { EventStore } from "../events/model.js";
 
 // Stateless MCP endpoint (Streamable HTTP, JSON responses, no sessions).
 //
@@ -25,7 +27,10 @@ import { callTool, InvalidArguments, TOOLS_LIST, type ToolContext } from "./tool
 // (connect, call tools, disconnect). GET and DELETE answer 405 per the spec
 // for servers that offer no standalone stream.
 
-const PROTOCOL_VERSIONS = ["2025-03-26", "2025-06-18", "2025-11-25"] as const;
+// The 2026-07-28 version is the MCP 2.0 protocol that OpenAI's MCP events
+// documentation references; accepting it is what lets ChatGPT cloud tasks
+// negotiate events support.
+const PROTOCOL_VERSIONS = ["2025-03-26", "2025-06-18", "2025-11-25", "2026-07-28"] as const;
 const LATEST_PROTOCOL_VERSION: string = PROTOCOL_VERSIONS[PROTOCOL_VERSIONS.length - 1]!;
 
 const SERVER_INFO = { name: "agentglue", version: "0.1.0" } as const;
@@ -76,7 +81,7 @@ function initializeResult(params: unknown): unknown {
       : undefined;
   return {
     protocolVersion: negotiateProtocolVersion(requested),
-    capabilities: { tools: {} },
+    capabilities: { tools: {}, events: {} },
     serverInfo: SERVER_INFO,
     instructions: SERVER_INSTRUCTIONS,
   };
@@ -106,6 +111,31 @@ async function dispatchMessage(msg: Record<string, unknown>, ctx: ToolContext): 
         return rpcResult(id, {});
       case "tools/list":
         return rpcResult(id, { tools: TOOLS_LIST });
+      case "events/list":
+        return rpcResult(id, listEvents());
+      case "events/subscribe": {
+        if (!ctx.eventStore) return rpcError(id, METHOD_NOT_FOUND, "events are not enabled on this hub");
+        try {
+          const result = await subscribeEvent(ctx.eventStore, { agentId: ctx.agent.id, workspaceId: ctx.workspace.id }, (msg.params ?? {}) as Record<string, unknown>);
+          return rpcResult(id, result);
+        } catch (err) {
+          if (err instanceof SubscribeError) {
+            const data = err.reason ? { reason: err.reason } : undefined;
+            return rpcError(id, err.code, err.message, data);
+          }
+          throw err;
+        }
+      }
+      case "events/unsubscribe": {
+        if (!ctx.eventStore) return rpcError(id, METHOD_NOT_FOUND, "events are not enabled on this hub");
+        try {
+          const result = await unsubscribeEvent(ctx.eventStore, { agentId: ctx.agent.id }, (msg.params ?? {}) as Record<string, unknown>);
+          return rpcResult(id, result);
+        } catch (err) {
+          if (err instanceof SubscribeError) return rpcError(id, err.code, err.message);
+          throw err;
+        }
+      }
       case "tools/call": {
         const params = (msg.params ?? {}) as Record<string, unknown>;
         if (typeof params.name !== "string") {
@@ -128,7 +158,7 @@ async function dispatchMessage(msg: Record<string, unknown>, ctx: ToolContext): 
   }
 }
 
-export async function handleMcpRequest(request: Request, store: Store, baseUrl: string): Promise<Response> {
+export async function handleMcpRequest(request: Request, store: Store, baseUrl: string, eventStore?: EventStore): Promise<Response> {
   if (request.method !== "POST") {
     // Stateless servers expose no standalone SSE stream and no session to delete.
     return httpError(405, "method_not_allowed", "POST only; this stateless MCP endpoint has no SSE stream or sessions");
@@ -172,7 +202,7 @@ export async function handleMcpRequest(request: Request, store: Store, baseUrl: 
 
   const workspace = await store.getWorkspace(agent.workspaceId);
   if (!workspace) return httpError(500, "internal", "workspace missing for agent");
-  const ctx: ToolContext = { store, agent, workspace, baseUrl };
+  const ctx: ToolContext = { store, agent, workspace, baseUrl, eventStore };
 
   const responses: JsonRpcResponse[] = [];
   for (const msg of messages) {

@@ -747,3 +747,70 @@
     animation-name: land-shot-fade;
   }
 }
+
+/* ---------- platform badge strip ---------- */
+.land-badges-wrap {
+  position: relative;
+  z-index: 1;
+  padding: 0 24px 34px;
+}
+
+.land-badges {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 10px;
+  max-width: 880px;
+  margin: 0 auto;
+  list-style: none;
+  padding: 0;
+}
+
+.land-badges li {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 8px 15px 8px 9px;
+  border-radius: 999px;
+  background: rgba(16, 18, 28, 0.62);
+  border: 1px solid rgba(163, 178, 255, 0.16);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  transition: border-color 160ms ease, transform 160ms ease;
+}
+
+.land-badges li:hover {
+  border-color: rgba(163, 178, 255, 0.4);
+  transform: translateY(-1px);
+}
+
+.land-badges img {
+  width: 26px;
+  height: 26px;
+  border-radius: 7px;
+  display: block;
+}
+
+.land-badges span {
+  font-size: 13.5px;
+  font-weight: 500;
+  color: var(--ink-1, #e8eaf4);
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+}
+
+@media (max-width: 640px) {
+  .land-badges {
+    gap: 7px;
+  }
+  .land-badges li {
+    padding: 6px 12px 6px 7px;
+  }
+  .land-badges img {
+    width: 22px;
+    height: 22px;
+  }
+  .land-badges span {
+    font-size: 12.5px;
+  }
+}

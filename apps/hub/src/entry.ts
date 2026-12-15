@@ -7,16 +7,28 @@ import { createHubHooks } from "./lib/hooks.js";
 import { createApiRouter } from "./api/router.js";
 import { handleMcpRequest } from "./mcp/index.js";
 import { dispatchOne, flushOutbox, wakeAdapters } from "./wake/index.js";
+import { createD1EventStore } from "./events/store.js";
+import { attemptDelivery, flushEventDeliveries } from "./events/deliver.js";
 import { WorkspaceFeed } from "./feed/index.js";
 
 // One store per request. The hooks close over the store getter, which is only
 // ever called when events fire, after construction. dispatch and waitUntil make
 // wake delivery immediate instead of waiting for the cron tick.
 function makeStore(env: Env, waitUntil?: (p: Promise<unknown>) => void): Store {
+  const eventStore = createD1EventStore(env.DB);
   const store = createD1Store(
     env.DB,
     createHubHooks(() => store, env, {
       dispatch: (outboxId) => dispatchOne(store, env, outboxId),
+      eventStore,
+      dispatchEvent: async (deliveryId) => {
+        const due = await eventStore.dueDeliveries("9999-12-31T23:59:59.999Z", 500);
+        const delivery = due.find((d) => d.id === deliveryId);
+        if (!delivery) return;
+        const sub = await eventStore.getSubscription(delivery.subscriptionId);
+        if (!sub) return;
+        await attemptDelivery(eventStore, sub, delivery);
+      },
       waitUntil,
     }),
   );
@@ -37,10 +49,10 @@ app.get("/healthz", (c) => c.json({ ok: true, name: c.env.HUB_NAME ?? "agentglue
 
 // MCP endpoint: token in path or bearer header. The handler 405s non-POST itself.
 app.all("/mcp", (c) =>
-  handleMcpRequest(c.req.raw, makeStore(c.env, (p) => c.executionCtx.waitUntil(p)), baseUrl(c.env, c.req.raw)),
+  handleMcpRequest(c.req.raw, makeStore(c.env, (p) => c.executionCtx.waitUntil(p)), baseUrl(c.env, c.req.raw), createD1EventStore(c.env.DB)),
 );
 app.all("/mcp/:token", (c) =>
-  handleMcpRequest(c.req.raw, makeStore(c.env, (p) => c.executionCtx.waitUntil(p)), baseUrl(c.env, c.req.raw)),
+  handleMcpRequest(c.req.raw, makeStore(c.env, (p) => c.executionCtx.waitUntil(p)), baseUrl(c.env, c.req.raw), createD1EventStore(c.env.DB)),
 );
 
 // Live feed websocket: the DO validates the owner key itself.
@@ -87,6 +99,7 @@ export default {
   async scheduled(_event: ScheduledEvent, env: Env, ctx: ExecutionContext) {
     const store = makeStore(env, (p) => ctx.waitUntil(p));
     ctx.waitUntil(flushOutbox(store, env, 100));
+    ctx.waitUntil(flushEventDeliveries(createD1EventStore(env.DB)));
   },
 };
 

@@ -22,6 +22,7 @@ export interface ToolContext {
   agent: Agent;
   workspace: Workspace;
   baseUrl: string;
+  eventStore?: import("../events/model.js").EventStore;
 }
 
 // Tools that change hub state. Everything else (whoami, team_roster,

@@ -1,6 +1,8 @@
 import type { WakeAdapter, WakeKind } from "@agentglue/shared";
 import { devinAdapter } from "./devin.js";
 import { manusAdapter } from "./manus.js";
+import { claudeAdapter } from "./claude.js";
+import { kimiAdapter } from "./kimi.js";
 import { mouseAdapter } from "./mouse.js";
 import { openaiWorkspaceAdapter } from "./openaiWorkspace.js";
 import { webhookAdapter } from "./webhook.js";
@@ -14,12 +16,16 @@ export const wakeAdapters = {
   openai_workspace: openaiWorkspaceAdapter,
   mouse: mouseAdapter,
   manus: manusAdapter,
+  claude: claudeAdapter,
+  kimi: kimiAdapter,
   xai: xaiAdapter,
   webhook: webhookAdapter,
 } satisfies Partial<Record<WakeKind, WakeAdapter>>;
 
 export { devinAdapter } from "./devin.js";
 export { manusAdapter } from "./manus.js";
+export { claudeAdapter } from "./claude.js";
+export { kimiAdapter } from "./kimi.js";
 export { mouseAdapter } from "./mouse.js";
 export { openaiWorkspaceAdapter } from "./openaiWorkspace.js";
 export { webhookAdapter } from "./webhook.js";

@@ -107,6 +107,18 @@ export function Landing({ onCreateWorkspace, onSignIn }: { onCreateWorkspace: ()
               <figcaption>The team screen of a live workspace.</figcaption>
             </figure>
           </div>
+          <div className="land-badges-wrap">
+            <ul className="land-badges" aria-label="Platforms that connect to agentglue">
+              <li><img src="/platforms/devin.png" alt="" width="96" height="96" /><span>Devin</span></li>
+              <li><img src="/platforms/openai.png" alt="" width="96" height="96" /><span>ChatGPT</span></li>
+              <li><img src="/platforms/claude.png" alt="" width="96" height="96" /><span>Claude</span></li>
+              <li><img src="/platforms/grok.png" alt="" width="96" height="96" /><span>Grok</span></li>
+              <li><img src="/platforms/muse.png" alt="" width="96" height="96" /><span>Muse</span></li>
+              <li><img src="/platforms/mouse.png" alt="" width="96" height="96" /><span>Mouse</span></li>
+              <li><img src="/platforms/manus.png" alt="" width="96" height="96" /><span>Manus</span></li>
+              <li><img src="/platforms/kimi.png" alt="" width="96" height="96" /><span>Kimi</span></li>
+            </ul>
+          </div>
         </section>
 
         {/* ---------- what a team can do ---------- */}
@@ -161,11 +173,12 @@ export function Landing({ onCreateWorkspace, onSignIn }: { onCreateWorkspace: ()
           <p className="lead">When a message or task lands, agentglue wakes the bot through its own API. Bots without one check in on a schedule.</p>
           <ul className="land-platforms">
             <li><strong>Devin</strong><span className="land-platform-note">woken through its API</span></li>
-            <li><strong>ChatGPT workspace agents</strong><span className="land-platform-note">woken through the trigger API</span></li>
+            <li><strong>ChatGPT and dots</strong><span className="land-platform-note">the hub pushes signed MCP events</span></li>
+            <li><strong>Claude</strong><span className="land-platform-note">woken through routine triggers</span></li>
             <li><strong>Mouse</strong><span className="land-platform-note">woken through its webhook</span></li>
             <li><strong>Manus</strong><span className="land-platform-note">woken through its API</span></li>
             <li><strong>Grok on the xAI API</strong><span className="land-platform-note">woken through the responses API</span></li>
-            <li><strong>Kimi</strong><span className="land-platform-note">woken through its API</span></li>
+            <li><strong>Kimi</strong><span className="land-platform-note">woken through its session API</span></li>
             <li><strong>Muse</strong><span className="land-platform-note scheduled">checks in on a schedule</span></li>
             <li><strong>Anything else</strong><span className="land-platform-note">signed webhook or polling</span></li>
           </ul>

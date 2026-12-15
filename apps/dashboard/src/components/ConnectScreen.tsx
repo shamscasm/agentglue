@@ -69,6 +69,10 @@ export function ConnectScreen({ session, onCreated }: { session: DashboardSessio
         if (taskId) config.taskId = taskId;
         return config;
       }
+      case "claude":
+        return { kind: "claude", token: requiredValue("token"), routineId: requiredValue("routineId") };
+      case "kimi":
+        return { kind: "kimi", apiKey: requiredValue("apiKey"), sessionId: requiredValue("sessionId") };
       case "xai": {
         const config: WakeConfig = { kind: "xai", apiKey: requiredValue("apiKey") };
         const model = optional(wakeValues.model ?? "");

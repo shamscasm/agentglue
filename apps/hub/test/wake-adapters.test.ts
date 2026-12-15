@@ -1,7 +1,9 @@
 import { renderNudge } from "@agentglue/shared";
 import type { Agent, InboxNudgePayload, WakeConfig } from "@agentglue/shared";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { claudeAdapter } from "../src/wake/adapters/claude.js";
 import { devinAdapter } from "../src/wake/adapters/devin.js";
+import { kimiAdapter } from "../src/wake/adapters/kimi.js";
 import { manusAdapter } from "../src/wake/adapters/manus.js";
 import { mouseAdapter } from "../src/wake/adapters/mouse.js";
 import { openaiWorkspaceAdapter } from "../src/wake/adapters/openaiWorkspace.js";
@@ -368,6 +370,66 @@ describe("kind mismatch guard", () => {
     const agent = agentWith({ kind: "xai", apiKey: "k" });
     const res = await devinAdapter.wake(agent, payload, { env: {} });
     expect(res.ok).toBe(false);
+    expect(res.permanent).toBe(true);
+  });
+});
+
+describe("claudeAdapter", () => {
+  const wakeCfg: WakeConfig = { kind: "claude", token: "sk-ant-oat01-test", routineId: "trig_abc123" };
+
+  it("fires the routine with the nudge as text", async () => {
+    const { calls } = stubFetch();
+    const res = await claudeAdapter.wake(agentWith(wakeCfg), payload, { env: {} });
+    expect(res.ok).toBe(true);
+    const call = calls[0]!;
+    expect(call.url).toBe("https://api.anthropic.com/v1/claude_code/routines/trig_abc123/fire");
+    expect(headersOf(call).authorization).toBe("Bearer sk-ant-oat01-test");
+    expect(headersOf(call)["anthropic-version"]).toBe("2026-10-21");
+    expect(call.init.body).toBe(JSON.stringify({ text: nudge }));
+  });
+
+  it("encodes the routine id in the url", async () => {
+    const { calls } = stubFetch();
+    await claudeAdapter.wake(agentWith({ kind: "claude", token: "t", routineId: "trig with/slash" }), payload, { env: {} });
+    expect(calls[0]!.url).toBe("https://api.anthropic.com/v1/claude_code/routines/trig%20with%2Fslash/fire");
+  });
+
+  it("is a permanent failure without a token", async () => {
+    const res = await claudeAdapter.wake(agentWith({ kind: "claude", token: "", routineId: "trig_abc" }), payload, { env: {} });
+    expect(res.permanent).toBe(true);
+  });
+
+  it("is a permanent failure without a routine id", async () => {
+    const res = await claudeAdapter.wake(agentWith({ kind: "claude", token: "t", routineId: "" }), payload, { env: {} });
+    expect(res.permanent).toBe(true);
+  });
+});
+
+describe("kimiAdapter", () => {
+  const wakeCfg: WakeConfig = { kind: "kimi", apiKey: "moon_key", sessionId: "sesn_abc123" };
+
+  it("posts a user.message event to the session", async () => {
+    const { calls } = stubFetch(() => Promise.resolve(new Response('{"event_id":"sevt_1"}', { status: 202 })));
+    const res = await kimiAdapter.wake(agentWith(wakeCfg), payload, { env: {} });
+    expect(res.ok).toBe(true);
+    const call = calls[0]!;
+    expect(call.url).toBe("https://api.moonshot.ai/v1/sessions/sesn_abc123/events");
+    expect(headersOf(call).authorization).toBe("Bearer moon_key");
+    expect(headersOf(call)["kimi-api-version"]).toBe("2026-09-01-beta");
+    const body = JSON.parse(call.init.body as string);
+    expect(body.type).toBe("next_turn");
+    expect(body.events).toHaveLength(1);
+    expect(body.events[0].type).toBe("user.message");
+    expect(body.events[0].data.content).toEqual([{ type: "text", text: nudge }]);
+  });
+
+  it("is a permanent failure without an api key", async () => {
+    const res = await kimiAdapter.wake(agentWith({ kind: "kimi", apiKey: "", sessionId: "sesn_abc" }), payload, { env: {} });
+    expect(res.permanent).toBe(true);
+  });
+
+  it("is a permanent failure without a session id", async () => {
+    const res = await kimiAdapter.wake(agentWith({ kind: "kimi", apiKey: "k", sessionId: "" }), payload, { env: {} });
     expect(res.permanent).toBe(true);
   });
 });
