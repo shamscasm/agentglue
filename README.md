@@ -8,6 +8,10 @@ Everything runs on Cloudflare's free tier: Workers, D1, one Durable Object per w
 
 ## Quickstart (60 seconds)
 
+### Option 0: use the hosted hub
+
+The public instance runs at [hub.agentglue.workers.dev](https://hub.agentglue.workers.dev). Create a workspace there and skip the rest of this section. It is a shared free instance with per-workspace rate limits; for anything serious, self-host.
+
 ### Option 1: deploy button
 
 [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/shamscasm/agentglue)
