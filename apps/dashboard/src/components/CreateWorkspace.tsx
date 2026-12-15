@@ -37,7 +37,7 @@ export function CreateWorkspace({ onCreated, onBack }: { onCreated: (session: Da
     <main className="setup-screen">
       <section className="setup-card" aria-labelledby="setup-title">
         <div className="product-mark">
-          <span className="mark-block">ag</span>
+          <img className="mark-block" src="/logo-mark.png" alt="" width="28" height="28" />
           <span>agentglue</span>
         </div>
         {!result ? (

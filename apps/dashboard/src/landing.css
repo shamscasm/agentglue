@@ -249,6 +249,7 @@
   display: flex;
   flex-direction: column;
   gap: var(--space-xs);
+  transition: box-shadow 220ms var(--ease-out);
 }
 
 .land-hero-product img {
@@ -605,5 +606,144 @@
   }
   .land-hero-copy .lead {
     max-width: 36ch;
+  }
+}
+
+/* ---------- star button + about ---------- */
+.land-star {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.land-star svg {
+  color: var(--color-accent-2);
+  flex-shrink: 0;
+}
+
+.land-about-inner {
+  display: flex;
+  gap: var(--space-xl);
+  align-items: flex-start;
+  max-width: 780px;
+  margin: 0 auto;
+  padding: var(--space-2xl);
+  border-radius: var(--radius-card);
+  background: color-mix(in oklab, var(--color-panel) 72%, transparent);
+  box-shadow: inset 0 0 0 1px var(--color-rule);
+}
+.land-about-mark {
+  flex-shrink: 0;
+  margin-top: 4px;
+}
+.land-about h2 {
+  margin-bottom: var(--space-sm);
+}
+.land-about p {
+  color: var(--color-ink-2);
+  line-height: 1.65;
+  max-width: 58ch;
+}
+.land-about .button-row {
+  margin-top: var(--space-lg);
+}
+@media (max-width: 40rem) {
+  .land-about-inner {
+    flex-direction: column;
+    gap: var(--space-lg);
+    padding: var(--space-xl);
+  }
+}
+
+/* ---------- hero product: hover + lightbox ---------- */
+.land-shot-trigger {
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: zoom-in;
+  border-radius: calc(var(--radius-inner) + 2px);
+  overflow: hidden;
+  transition: transform 220ms var(--ease-out);
+}
+.land-shot-trigger img {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+@media (hover: hover) and (pointer: fine) {
+  .land-hero-product:hover .land-shot-trigger {
+    transform: scale(1.025) translateY(-4px);
+  }
+  .land-hero-product:hover {
+    box-shadow: 0 32px 90px oklch(8% 0.02 268 / 0.65), var(--glass-hi);
+  }
+}
+.land-shot-trigger:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 3px;
+}
+
+.land-shot-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: grid;
+  place-items: center;
+  padding: var(--space-xl);
+  background: oklch(12% 0.014 268 / 0.82);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  cursor: zoom-out;
+  animation: land-shot-fade 200ms var(--ease-out);
+}
+.land-shot-overlay img {
+  max-width: min(1400px, 94vw);
+  max-height: 88vh;
+  width: auto;
+  height: auto;
+  border-radius: var(--radius-inner);
+  box-shadow: 0 40px 120px oklch(6% 0.02 268 / 0.8), var(--glass-hi);
+  animation: land-shot-in 280ms var(--ease-out);
+}
+.land-shot-close {
+  position: absolute;
+  top: var(--space-lg);
+  right: var(--space-lg);
+  width: 40px;
+  height: 40px;
+  border-radius: 999px;
+  border: 0;
+  background: color-mix(in oklab, var(--color-panel) 80%, transparent);
+  box-shadow: inset 0 0 0 1px var(--color-rule);
+  color: var(--color-ink);
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+  transition: background 140ms ease;
+}
+.land-shot-close:hover {
+  background: color-mix(in oklab, var(--color-ink) 14%, transparent);
+}
+.land-shot-close:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}
+@keyframes land-shot-fade {
+  from { opacity: 0; }
+}
+@keyframes land-shot-in {
+  from { opacity: 0; transform: scale(0.96); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .land-shot-trigger,
+  .land-hero-product {
+    transition: none;
+  }
+  .land-hero-product:hover .land-shot-trigger {
+    transform: none;
+  }
+  .land-shot-overlay img {
+    animation-name: land-shot-fade;
   }
 }

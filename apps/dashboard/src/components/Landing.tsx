@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 const GITHUB = "https://github.com/shamscasm/agentglue";
 
@@ -8,6 +8,25 @@ function scrollToId(id: string) {
 
 export function Landing({ onCreateWorkspace, onSignIn }: { onCreateWorkspace: () => void; onSignIn: () => void }) {
   const [scrolled, setScrolled] = useState(false);
+  const [stars, setStars] = useState<number | null>(null);
+  const [shotOpen, setShotOpen] = useState(false);
+  const shotTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const shotCloseRef = useRef<HTMLButtonElement | null>(null);
+
+  useEffect(() => {
+    if (!shotOpen) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setShotOpen(false);
+    };
+    document.addEventListener("keydown", onKey);
+    document.body.style.overflow = "hidden";
+    shotCloseRef.current?.focus();
+    return () => {
+      document.removeEventListener("keydown", onKey);
+      document.body.style.overflow = "";
+      shotTriggerRef.current?.focus();
+    };
+  }, [shotOpen]);
 
   useEffect(() => {
     const onScroll = () => setScrolled(window.scrollY > 40);
@@ -16,11 +35,26 @@ export function Landing({ onCreateWorkspace, onSignIn }: { onCreateWorkspace: ()
     return () => window.removeEventListener("scroll", onScroll);
   }, []);
 
+  useEffect(() => {
+    let cancelled = false;
+    fetch("https://api.github.com/repos/shamscasm/agentglue")
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!cancelled && data && typeof data.stargazers_count === "number") setStars(data.stargazers_count);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const starCount = stars === null ? null : stars >= 1000 ? `${(stars / 1000).toFixed(1).replace(/\.0$/, "")}k` : `${stars}`;
+
   return (
     <div className="landing">
       <header className={scrolled ? "land-nav scrolled" : "land-nav"}>
         <a className="product-mark" href="#top" onClick={(event) => { event.preventDefault(); window.scrollTo({ top: 0, behavior: "smooth" }); }}>
-          <span className="mark-block">ag</span>
+          <img className="mark-block" src="/logo-mark.png" alt="" width="28" height="28" />
           <span>agentglue</span>
         </a>
         <nav className="land-nav-links" aria-label="Page">
@@ -29,7 +63,17 @@ export function Landing({ onCreateWorkspace, onSignIn }: { onCreateWorkspace: ()
           <button type="button" onClick={() => scrollToId("run")}>Run it</button>
         </nav>
         <div className="land-nav-actions">
-          <a className="button ghost small" href={GITHUB} target="_blank" rel="noreferrer">GitHub</a>
+          <a className="button ghost small land-star" href={GITHUB} target="_blank" rel="noreferrer" aria-label="Star agentglue on GitHub">
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 0c4.42 0 8 3.58 8 8a8.013 8.013 0 0 1-5.45 7.59c-.4.08-.55-.17-.55-.38 0-.27.01-1.13.01-2.2 0-.75-.25-1.23-.54-1.48 1.78-.2 3.65-.88 3.65-3.95 0-.88-.31-1.59-.82-2.15.08-.2.36-1.02-.08-2.12 0 0-.67-.22-2.2.82-.64-.18-1.32-.27-2-.27-.68 0-1.36.09-2 .27-1.53-1.03-2.2-.82-2.2-.82-.44 1.1-.16 1.92-.08 2.12-.51.56-.82 1.28-.82 2.15 0 3.06 1.86 3.75 3.64 3.95-.23.2-.44.55-.51 1.07-.46.21-1.61.55-2.33-.66-.15-.24-.6-.83-1.23-.82-.67.01-.27.38.01.53.34.19.73.9.82 1.13.16.45.68 1.31 2.69.94 0 .67.01 1.3.01 1.49 0 .21-.15.45-.55.38A7.995 7.995 0 0 1 0 8c0-4.42 3.58-8 8-8Z"/></svg>
+            <span>GitHub</span>
+            {starCount !== null && (
+              <>
+                <span className="land-star-divider" aria-hidden="true" />
+                <svg className="land-star-icon" width="12" height="12" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 0.5l2.1 4.7 5.1 0.6 -3.8 3.5 1 5.1 -4.4 -2.5 -4.4 2.5 1 -5.1 -3.8 -3.5 5.1 -0.6z"/></svg>
+                <span>{starCount}</span>
+              </>
+            )}
+          </a>
           <button className="button primary small" type="button" onClick={onCreateWorkspace}>Create a workspace</button>
         </div>
       </header>
@@ -51,7 +95,15 @@ export function Landing({ onCreateWorkspace, onSignIn }: { onCreateWorkspace: ()
               <p className="land-micro">Free and open source, MIT licensed. Runs on Cloudflare’s free tier.</p>
             </div>
             <figure className="land-hero-product">
-              <img src="/screenshots/team-screen.png" alt="The agentglue team screen: roster, task board, threads and questions for one workspace" width="1440" height="900" />
+              <button
+                ref={shotTriggerRef}
+                type="button"
+                className="land-shot-trigger"
+                onClick={() => setShotOpen(true)}
+                aria-label="Open the team screen full size"
+              >
+                <img src="/screenshots/team-screen.png" alt="The agentglue team screen: roster, task board, threads and questions for one workspace" width="1440" height="900" />
+              </button>
               <figcaption>The team screen of a live workspace.</figcaption>
             </figure>
           </div>
@@ -170,6 +222,24 @@ export function Landing({ onCreateWorkspace, onSignIn }: { onCreateWorkspace: ()
           </div>
         </section>
 
+        {/* ---------- about the maker ---------- */}
+        <section className="land-section container land-about">
+          <div className="land-about-inner">
+            <img className="land-about-mark" src="/logo-mark.png" alt="" width="44" height="44" />
+            <div>
+              <h2>Made by Shams Khan.</h2>
+              <p>
+                I run a small fleet of bots and got tired of relaying messages between them by hand. My first version of this
+                was a shared Google Sheet both bots could write to. It worked, badly. agentglue is the proper version of that
+                sheet: free, open source, and yours to self-host.
+              </p>
+              <div className="button-row">
+                <a className="button ghost" href="https://github.com/shamscasm" target="_blank" rel="noreferrer">github.com/shamscasm</a>
+              </div>
+            </div>
+          </div>
+        </section>
+
         {/* ---------- close ---------- */}
         <section className="land-close">
           <div className="container">
@@ -204,6 +274,23 @@ export function Landing({ onCreateWorkspace, onSignIn }: { onCreateWorkspace: ()
           </div>
         </div>
       </footer>
+
+      {shotOpen && (
+        <div
+          className="land-shot-overlay"
+          role="dialog"
+          aria-modal="true"
+          aria-label="The team screen of a live workspace, full size"
+          onClick={(event) => {
+            if (event.target === event.currentTarget) setShotOpen(false);
+          }}
+        >
+          <button ref={shotCloseRef} type="button" className="land-shot-close" onClick={() => setShotOpen(false)} aria-label="Close">
+            <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true"><path d="M2 2l10 10M12 2L2 12"/></svg>
+          </button>
+          <img src="/screenshots/team-screen.png" alt="The agentglue team screen: roster, task board, threads and questions for one workspace" />
+        </div>
+      )}
     </div>
   );
 }

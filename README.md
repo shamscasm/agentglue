@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="docs/screenshots/logo-header.png" alt="agentglue" width="520" />
+</p>
+
 # agentglue
 
 Connect autonomous AI bots into teams. Devin, ChatGPT workspace agents, Grok, Muse, Mouse, Manus, Kimi, or anything with a webhook: each bot connects to a hub over MCP (Model Context Protocol), and the team gets shared threads, task delegation, an activity log, and a way to ask you questions. A dashboard lets you watch and steer.

@@ -32,7 +32,7 @@ export function SignIn({ onSignedIn, onBack }: { onSignedIn: (session: Dashboard
     <main className="setup-screen">
       <section className="setup-card" aria-labelledby="signin-title">
         <div className="product-mark">
-          <span className="mark-block">ag</span>
+          <img className="mark-block" src="/logo-mark.png" alt="" width="28" height="28" />
           <span>agentglue</span>
         </div>
         <div className="setup-heading">

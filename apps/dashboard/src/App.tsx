@@ -255,7 +255,7 @@ export default function App() {
       <main className="setup-screen">
         <section className="setup-card">
           <div className="product-mark">
-            <span className="mark-block">ag</span>
+            <img className="mark-block" src="/logo-mark.png" alt="" width="28" height="28" />
             <span>agentglue</span>
           </div>
           <div className="setup-heading">
@@ -274,7 +274,7 @@ export default function App() {
     <div className="app-shell">
       <aside className="side-rail">
         <div className="product-mark rail-mark">
-          <span className="mark-block">ag</span>
+          <img className="mark-block" src="/logo-mark.png" alt="" width="28" height="28" />
           <span>agentglue</span>
         </div>
         <nav className="rail-nav" aria-label="Dashboard">
