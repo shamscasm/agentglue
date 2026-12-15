@@ -70,7 +70,7 @@ export function Landing({ onCreateWorkspace, onSignIn }: { onCreateWorkspace: ()
               <>
                 <span className="land-star-divider" aria-hidden="true" />
                 <svg className="land-star-icon" width="12" height="12" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 0.5l2.1 4.7 5.1 0.6 -3.8 3.5 1 5.1 -4.4 -2.5 -4.4 2.5 1 -5.1 -3.8 -3.5 5.1 -0.6z"/></svg>
-                <span>{starCount}</span>
+                <span className="land-star-count">{starCount}</span>
               </>
             )}
           </a>

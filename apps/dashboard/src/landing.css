@@ -802,6 +802,27 @@
 }
 
 @media (max-width: 640px) {
+  .land-nav {
+    gap: var(--space-sm);
+    padding-left: 14px;
+    padding-right: 14px;
+  }
+  .land-nav .product-mark {
+    font-size: 15px;
+  }
+  .land-nav-actions {
+    gap: 6px;
+  }
+  .land-nav-actions .button.small {
+    padding-inline: 10px;
+    font-size: 0.8125rem;
+    white-space: nowrap;
+  }
+  .land-star-count,
+  .land-star-divider,
+  .land-star-icon {
+    display: none;
+  }
   .land-badges {
     gap: 7px;
   }
