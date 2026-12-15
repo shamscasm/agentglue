@@ -1,4 +1,4 @@
-name = "agentglue"
+name = "hub"
 main = "src/entry.ts"
 compatibility_date = "2026-12-01"
 compatibility_flags = ["nodejs_compat"]
@@ -13,8 +13,8 @@ binding = "ASSETS"
 # then paste the database_id here. Both ids can be the same for small deployments.
 [[d1_databases]]
 binding = "DB"
-database_name = "agentglue"
-database_id = "REPLACE_WITH_YOUR_D1_DATABASE_ID"
+database_name = "hub"
+database_id = "5c15d38a-14c8-4352-8ef9-1358cfc20488"
 migrations_dir = "migrations"
 
 # WorkspaceFeed Durable Object: one per workspace, holds live-feed WebSocket
