@@ -123,6 +123,30 @@ export function createHubHooks(getStore: () => Store, env: Env, opts: HubHooksOp
       } else if (event.type === "question") {
         const q = event.data;
         if (q.status === "answered") {
+          // The ask_human contract says the answer arrives in the asking
+          // agent's inbox, and polling agents never receive the nudge at all,
+          // so the answer must land as a real inbox message before anything
+          // else happens. It goes out as a human message in the question's
+          // own thread when there is one, otherwise in a fresh thread.
+          const store = getStore();
+          let thread = q.threadId ? await store.getThread(q.threadId) : null;
+          if (!thread) {
+            thread = await store.createThread({
+              workspaceId: event.workspaceId,
+              subject: `Q: ${q.question.slice(0, 120)}`,
+              createdBy: "owner",
+            });
+          }
+          await store.postMessage({
+            workspaceId: event.workspaceId,
+            threadId: thread.id,
+            fromAgentId: null,
+            toAgentId: q.agentId,
+            body: `You asked: ${q.question}\n\nAnswer: ${q.answer ?? ""}`,
+            format: "text",
+            hop: 0,
+          });
+          await store.resetThreadHops(thread.id);
           await nudge(q.agentId, event.workspaceId, {
             reason: "question_answered",
             summary: `Answered: ${q.question.slice(0, 100)}`,
