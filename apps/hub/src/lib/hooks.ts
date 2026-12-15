@@ -11,11 +11,16 @@ export interface HubHooksOptions {
   // enqueued outbox row instead of waiting for the next cron tick.
   // Signature matches dispatchOne in apps/hub/src/wake/dispatcher.ts.
   dispatch?: (outboxId: string) => Promise<void>;
+  // Workers execution-context waitUntil, so fire-and-forget work survives the response.
+  waitUntil?: (promise: Promise<unknown>) => void;
   // Injected for tests: receive every event after processing.
   onProcessed?: (event: FeedEvent) => void;
 }
 
-export function createHubHooks(store: Store, env: Env, opts: HubHooksOptions = {}): StoreHooks {
+// The store is passed as a getter because of the construction cycle:
+//   const store = createD1Store(env.DB, createHubHooks(() => store, env, opts))
+// The getter is only ever called when events fire, after construction finishes.
+export function createHubHooks(getStore: () => Store, env: Env, opts: HubHooksOptions = {}): StoreHooks {
   async function publish(event: FeedEvent): Promise<void> {
     try {
       if (!env.WORKSPACE_FEED) return;
@@ -31,13 +36,14 @@ export function createHubHooks(store: Store, env: Env, opts: HubHooksOptions = {
   }
 
   async function nudge(agentId: string, workspaceId: string, payload: InboxNudgePayload): Promise<void> {
-    const agent = await store.getAgent(agentId);
+    const agent = await getStore().getAgent(agentId);
     if (!agent || agent.status !== "active") return;
     if (agent.wake.kind === "poll") return; // polls on its own schedule
-    const row = await store.enqueueWake({ workspaceId, agentId, payload });
+    const row = await getStore().enqueueWake({ workspaceId, agentId, payload });
     if (opts.dispatch) {
       // fire and forget; delivery failures are retried by cron
-      void opts.dispatch(row.id).catch(() => undefined);
+      const delivery = opts.dispatch(row.id).catch(() => undefined);
+      if (opts.waitUntil) opts.waitUntil(delivery);
     }
   }
 
@@ -49,7 +55,7 @@ export function createHubHooks(store: Store, env: Env, opts: HubHooksOptions = {
         if (msg.toAgentId) {
           recipients.add(msg.toAgentId);
         } else {
-          for (const id of await store.threadParticipants(msg.threadId)) recipients.add(id);
+          for (const id of await getStore().threadParticipants(msg.threadId)) recipients.add(id);
         }
         if (msg.fromAgentId) recipients.delete(msg.fromAgentId);
         const preview = msg.body.slice(0, 140);
