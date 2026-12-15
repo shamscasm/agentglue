@@ -171,7 +171,7 @@
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 520px);
   gap: var(--space-2xl);
-  align-items: end;
+  align-items: center;
   padding-top: 128px;
   padding-bottom: var(--space-2xl);
 }
@@ -182,15 +182,14 @@
   flex-direction: column;
   gap: var(--space-lg);
   padding-bottom: var(--space-sm);
-  margin-bottom: 17vh;
 }
 
 .land-hero-copy::before {
   content: "";
   position: absolute;
-  inset: -60px -90px -230px -60px;
+  inset: -70px -110px -180px -70px;
   z-index: -1;
-  background: radial-gradient(closest-side, var(--mist), var(--mist-soft) 68%, transparent);
+  background: radial-gradient(closest-side, var(--mist) 24%, var(--mist-soft) 62%, transparent);
   filter: blur(18px);
 }
 
@@ -234,6 +233,9 @@
   color: var(--micro-ink);
   font-size: 0.875rem;
   font-weight: 500;
+  /* the line crosses dark trees on the left and bright fog on the right;
+     a soft light halo keeps it readable over both without touching the photo */
+  text-shadow: 0 0 10px oklch(93% 0.014 75 / 0.9), 0 0 3px oklch(93% 0.014 75 / 0.9), 0 1px 2px oklch(93% 0.014 75 / 0.55);
 }
 
 /* the product in smoked glass, lit top edge */
