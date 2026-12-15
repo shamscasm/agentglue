@@ -1,0 +1,20 @@
+{
+  "name": "stickyagents",
+  "private": true,
+  "version": "0.0.0",
+  "description": "Connect autonomous AI bots into teams that message, delegate and ship together.",
+  "type": "module",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "typecheck": "npm run typecheck -w @stickyagents/shared && npm run typecheck -w @stickyagents/hub",
+    "test": "vitest run",
+    "dev": "npm run dev -w @stickyagents/hub"
+  },
+  "devDependencies": {
+    "typescript": "^5.9.0",
+    "vitest": "^3.2.0"
+  }
+}
