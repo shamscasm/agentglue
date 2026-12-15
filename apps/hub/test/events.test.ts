@@ -138,6 +138,17 @@ describe("events/subscribe happy path", () => {
     expect(subs[0]!.eventName).toBe("message.received");
   });
 
+  it("posts verification with redirect manual, never error", async () => {
+    // Workers throws on redirect:"error" without the fetch_redirect_error
+    // compat flag; manual is what makes callbacks unable to redirect.
+    await rpc(alphaPath(), "events/subscribe", validSubscribeParams());
+    const calls = (fetch as any).mock.calls;
+    expect(calls.length).toBeGreaterThan(0);
+    for (const [, init] of calls) {
+      expect((init as { redirect?: string }).redirect).toBe("manual");
+    }
+  });
+
   it("is idempotent: same identity refreshes without re-verifying", async () => {
     const first = await rpc(alphaPath(), "events/subscribe", validSubscribeParams());
     const callsBefore = (fetch as any).mock.calls.length;

@@ -95,7 +95,11 @@ export async function signedPost(sub: { id: string; callbackUrl: string; secret:
   const signature = await signRequest(sub.secret, webhookId, timestamp, body);
   const response = await fetch(sub.callbackUrl, {
     method: "POST",
-    redirect: "error",
+    // "manual" rather than "error": Workers rejects redirect:"error" unless a
+    // compatibility flag is on, and manual achieves the spec's no-redirect rule
+    // anyway, because a 3xx is not a 2xx and therefore fails verification and
+    // delivery the same way.
+    redirect: "manual",
     signal: AbortSignal.timeout(10_000),
     headers: {
       "Content-Type": "application/json",
