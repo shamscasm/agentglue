@@ -1,4 +1,4 @@
-import { hashToken } from "@stickyagents/shared";
+import { hashToken } from "@agentglue/shared";
 import type { Env } from "../env.js";
 
 // WorkspaceFeed Durable Object: one instance per workspace (the integrator

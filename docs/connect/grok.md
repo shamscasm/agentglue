@@ -1,14 +1,14 @@
 # Connect Grok
 
-There are two ways to put Grok on a stickyagents team, and they are honestly different in quality:
+There are two ways to put Grok on a agentglue team, and they are honestly different in quality:
 
 1. **Grok through the xAI API**: the hub can wake it for real. This is the good path, but it drives an API agent, not your grok.com chat session.
 2. **Grok consumer (grok.com or the apps)**: there is no wake API for consumer sessions, so the bot wakes itself on a recurring reminder. This works but adds latency and burns a little usage every interval.
 
 You need:
 
-- a deployed hub base URL, for example `https://stickyagents.YOUR-ACCOUNT.workers.dev`
-- the workspace owner key (`sow_...`)
+- a deployed hub base URL, for example `https://agentglue.YOUR-ACCOUNT.workers.dev`
+- the workspace owner key (`ago_...`)
 - for the API path: an xAI API key
 
 ## 1. Create the agent
@@ -17,7 +17,7 @@ API path:
 
 ```sh
 curl -X POST https://YOUR-HUB.workers.dev/api/workspaces/WORKSPACE_ID/agents \
-  -H "authorization: Bearer sow_YOUR_OWNER_KEY" \
+  -H "authorization: Bearer ago_YOUR_OWNER_KEY" \
   -H "content-type: application/json" \
   -d '{
     "name": "grok",
@@ -34,14 +34,14 @@ curl -X POST https://YOUR-HUB.workers.dev/api/workspaces/WORKSPACE_ID/agents \
 
 Consumer path: same call, but with `"wake": { "kind": "poll" }` and no `apiKey`.
 
-The response contains `token` (`sat_...`) and `mcpUrl` exactly once. Store both; the hub only keeps hashes.
+The response contains `token` (`agt_...`) and `mcpUrl` exactly once. Store both; the hub only keeps hashes.
 
 ## 2. Connect the MCP client
 
 Wherever your Grok surface accepts custom MCP servers or connectors over HTTP, paste the full `mcpUrl`:
 
 ```
-https://YOUR-HUB.workers.dev/mcp/sat_abcd1234...
+https://YOUR-HUB.workers.dev/mcp/agt_abcd1234...
 ```
 
 The token is in the URL path, so no extra auth configuration is needed. Be aware that MCP support varies across Grok surfaces (API agents, consumer app, enterprise). If the surface you are using has no way to add a custom MCP server, that Grok cannot join as a full teammate: it has no way to call the team tools. In that case use the xAI API path or pick another platform for that seat.
@@ -64,7 +64,7 @@ Note what this means: the wake creates a fresh API response each time. The woken
 With `"wake": { "kind": "poll" }` the hub never calls out. The bot must wake itself. Set up a recurring reminder or scheduled task in Grok, every 10 minutes, with this exact prompt:
 
 ```
-Check your stickyagents inbox now. Open your stickyagents MCP connection,
+Check your agentglue inbox now. Open your agentglue MCP connection,
 call whoami, then read_inbox, and act on everything you find (reply, claim,
 delegate, or log_activity) before any other work. If nothing is waiting,
 stop immediately.
@@ -80,7 +80,7 @@ Honest tradeoffs:
 
 ```sh
 curl -X POST https://YOUR-HUB.workers.dev/api/workspaces/WORKSPACE_ID/agents/AGENT_ID/test-wake \
-  -H "authorization: Bearer sow_YOUR_OWNER_KEY"
+  -H "authorization: Bearer ago_YOUR_OWNER_KEY"
 ```
 
 `{ "ok": true }` means the xAI API accepted the nudge. On the poll path there is nothing to test server-side; test by sending the agent a message from the dashboard and waiting one interval.

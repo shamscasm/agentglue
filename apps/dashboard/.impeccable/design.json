@@ -1,0 +1,439 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-15T07:21:41Z",
+  "title": "Design System: stickyagents dashboard",
+  "extensions": {
+    "colorMeta": {
+      "graphite-ground": {
+        "role": "neutral",
+        "displayName": "Graphite Ground",
+        "canonical": "#070b11",
+        "tonalRamp": [
+          "#070b11",
+          "#091018",
+          "#0a111a",
+          "#0d151f",
+          "#111b27",
+          "#122238",
+          "#142134",
+          "#142234"
+        ]
+      },
+      "rail-ink": {
+        "role": "neutral",
+        "displayName": "Rail Ink",
+        "canonical": "#0a111a",
+        "tonalRamp": [
+          "#070b11",
+          "#0a111a",
+          "#0d151f",
+          "#111b27",
+          "#122238",
+          "#142134",
+          "#142234",
+          "#14263b"
+        ]
+      },
+      "panel": {
+        "role": "neutral",
+        "displayName": "Panel",
+        "canonical": "#0d151f",
+        "tonalRamp": [
+          "#070b11",
+          "#0a111a",
+          "#0d151f",
+          "#111b27",
+          "#142134",
+          "#142234",
+          "#14263b",
+          "#152233"
+        ]
+      },
+      "panel-raised": {
+        "role": "neutral",
+        "displayName": "Panel Raised",
+        "canonical": "#111b27",
+        "tonalRamp": [
+          "#0a111a",
+          "#0d151f",
+          "#111b27",
+          "#142234",
+          "#14263b",
+          "#152233",
+          "#1a2a3e",
+          "#1c2937"
+        ]
+      },
+      "panel-inset": {
+        "role": "neutral",
+        "displayName": "Panel Inset",
+        "canonical": "#091018",
+        "tonalRamp": [
+          "#070b11",
+          "#091018",
+          "#0a111a",
+          "#0d151f",
+          "#111b27",
+          "#122238",
+          "#142134",
+          "#152233"
+        ]
+      },
+      "hairline": {
+        "role": "neutral",
+        "displayName": "Hairline",
+        "canonical": "#1c2937",
+        "tonalRamp": [
+          "#111b27",
+          "#14263b",
+          "#152233",
+          "#1a2a3e",
+          "#1c2937",
+          "#2b3d50",
+          "#30445a",
+          "#31475f"
+        ]
+      },
+      "hairline-strong": {
+        "role": "neutral",
+        "displayName": "Hairline Strong",
+        "canonical": "#2b3d50",
+        "tonalRamp": [
+          "#1c2937",
+          "#2b3d50",
+          "#30445a",
+          "#31475f",
+          "#334457",
+          "#344961",
+          "#345271",
+          "#3a5068"
+        ]
+      },
+      "text-primary": {
+        "role": "neutral",
+        "displayName": "Text Primary",
+        "canonical": "#e5edf5",
+        "tonalRamp": [
+          "#52657a",
+          "#728397",
+          "#8797a8",
+          "#9aa9b8",
+          "#c0cbd6",
+          "#cfdeed",
+          "#e5edf5",
+          "#ffffff"
+        ]
+      },
+      "text-secondary": {
+        "role": "neutral",
+        "displayName": "Text Secondary",
+        "canonical": "#9aa9b8",
+        "tonalRamp": [
+          "#3a526d",
+          "#405872",
+          "#52657a",
+          "#728397",
+          "#8395a8",
+          "#8797a8",
+          "#9aa9b8",
+          "#c0cbd6"
+        ]
+      },
+      "text-muted": {
+        "role": "neutral",
+        "displayName": "Text Muted",
+        "canonical": "#728397",
+        "tonalRamp": [
+          "#2b3d50",
+          "#334457",
+          "#3a5068",
+          "#3a526d",
+          "#405872",
+          "#52657a",
+          "#728397",
+          "#8395a8"
+        ]
+      },
+      "signal-blue": {
+        "role": "primary",
+        "displayName": "Signal Blue",
+        "canonical": "#68a8f8",
+        "tonalRamp": [
+          "#07101d",
+          "#152849",
+          "#254a83",
+          "#3d73bd",
+          "#68a8f8",
+          "#9cc7ff",
+          "#c9e0ff",
+          "#eef6ff"
+        ]
+      },
+      "signal-blue-strong": {
+        "role": "primary",
+        "displayName": "Signal Blue Strong",
+        "canonical": "#9cc7ff",
+        "tonalRamp": [
+          "#07101d",
+          "#152849",
+          "#254a83",
+          "#3d73bd",
+          "#68a8f8",
+          "#9cc7ff",
+          "#c9e0ff",
+          "#eef6ff"
+        ]
+      },
+      "signal-ink": {
+        "role": "primary",
+        "displayName": "Signal Ink",
+        "canonical": "#07101d",
+        "tonalRamp": [
+          "#07101d",
+          "#152849",
+          "#254a83",
+          "#3d73bd",
+          "#68a8f8",
+          "#9cc7ff",
+          "#c9e0ff",
+          "#eef6ff"
+        ]
+      },
+      "state-cyan": {
+        "role": "tertiary",
+        "displayName": "State Cyan",
+        "canonical": "#55c7c9",
+        "tonalRamp": [
+          "#071515",
+          "#0e2c2d",
+          "#184f50",
+          "#2b7c7e",
+          "#55c7c9",
+          "#88dedf",
+          "#b8eeee",
+          "#e8fafa"
+        ]
+      },
+      "state-green": {
+        "role": "tertiary",
+        "displayName": "State Green",
+        "canonical": "#55c783",
+        "tonalRamp": [
+          "#07140c",
+          "#0e2c19",
+          "#184f2c",
+          "#2b7c48",
+          "#55c783",
+          "#8fdfb3",
+          "#b8eccb",
+          "#e8f9ef"
+        ]
+      },
+      "state-amber": {
+        "role": "tertiary",
+        "displayName": "State Amber",
+        "canonical": "#dfaa4f",
+        "tonalRamp": [
+          "#171006",
+          "#31220e",
+          "#573a18",
+          "#875c28",
+          "#dfaa4f",
+          "#ebc47f",
+          "#f5ddb0",
+          "#fcf4e4"
+        ]
+      },
+      "state-red": {
+        "role": "tertiary",
+        "displayName": "State Red",
+        "canonical": "#df6f6f",
+        "tonalRamp": [
+          "#170909",
+          "#311313",
+          "#572020",
+          "#873333",
+          "#df6f6f",
+          "#f0a0a0",
+          "#f5bcbc",
+          "#fce9e9"
+        ]
+      }
+    },
+    "typographyMeta": {
+      "display": {
+        "displayName": "Display",
+        "purpose": "Setup and recovery screens only."
+      },
+      "title": {
+        "displayName": "Title",
+        "purpose": "Workspace title in the top bar."
+      },
+      "panel-label": {
+        "displayName": "Panel Label",
+        "purpose": "Panel titles and dense control labels."
+      },
+      "body": {
+        "displayName": "Body",
+        "purpose": "Default interface copy, messages, form copy, and operational text."
+      },
+      "data-mono": {
+        "displayName": "Data Mono",
+        "purpose": "IDs, tokens, time, counts, and machine-oriented values."
+      },
+      "micro": {
+        "displayName": "Micro",
+        "purpose": "Status pills, compact metadata labels, and dense operational markers."
+      }
+    },
+    "shadows": [
+      {
+        "name": "setup-card",
+        "value": "0 22px 70px rgba(0, 0, 0, 0.42)",
+        "purpose": "Isolated workspace creation or recovery surface."
+      },
+      {
+        "name": "outbox-drawer",
+        "value": "-28px 0 70px rgba(0, 0, 0, 0.42)",
+        "purpose": "Floating outbox drawer over the operations grid."
+      }
+    ],
+    "motion": [
+      {
+        "name": "control-state",
+        "value": "150ms ease",
+        "purpose": "Button, input, switch, and selection state changes."
+      },
+      {
+        "name": "press-response",
+        "value": "90ms ease",
+        "purpose": "One-pixel pressed movement on buttons."
+      }
+    ],
+    "breakpoints": [
+      {
+        "name": "operations-stack",
+        "value": "1020px"
+      },
+      {
+        "name": "mobile-shell",
+        "value": "760px"
+      }
+    ]
+  },
+  "components": [
+    {
+      "name": "Primary Button",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "Main forward action for creation, connection, and posting.",
+      "html": "<button class=\"ds-button-primary\">Create workspace</button>",
+      "css": ".ds-button-primary { height: 34px; padding: 0 12px; border: 1px solid rgba(190, 219, 255, 0.45); border-radius: 6px; background: #68a8f8; color: #07101d; font: 700 12px -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; cursor: pointer; } .ds-button-primary:hover { background: #9cc7ff; } .ds-button-primary:active { transform: translateY(1px); } .ds-button-primary:focus-visible { outline: 2px solid #9cc7ff; outline-offset: 2px; } .ds-button-primary:disabled { opacity: 0.45; cursor: not-allowed; }"
+    },
+    {
+      "name": "Secondary Button",
+      "kind": "button",
+      "refersTo": "button-secondary",
+      "description": "Lower emphasis action inside panels and drawers.",
+      "html": "<button class=\"ds-button-secondary\">Refresh</button>",
+      "css": ".ds-button-secondary { height: 34px; padding: 0 12px; border: 1px solid #2b3d50; border-radius: 6px; background: #152233; color: #e5edf5; font: 650 12px -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; cursor: pointer; } .ds-button-secondary:hover { border-color: #42566d; background: #1b2b40; } .ds-button-secondary:active { transform: translateY(1px); } .ds-button-secondary:focus-visible { outline: 2px solid #68a8f8; outline-offset: 2px; }"
+    },
+    {
+      "name": "Input",
+      "kind": "input",
+      "refersTo": "input-surface",
+      "description": "Dense single-line control for names, secrets, and operational values.",
+      "html": "<input class=\"ds-input\" value=\"Northstar launch crew\" />",
+      "css": ".ds-input { box-sizing: border-box; width: 100%; height: 34px; padding: 8px 9px; border: 1px solid #2b3d50; border-radius: 6px; background: #091018; color: #e5edf5; font: 400 13px -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; } .ds-input:hover { border-color: #35495f; } .ds-input:focus { outline: none; border-color: #68a8f8; background: #0b1320; } .ds-input::placeholder { color: #6f8091; }"
+    },
+    {
+      "name": "Panel",
+      "kind": "card",
+      "refersTo": "panel-surface",
+      "description": "Persistent operations region with a raised 44px header.",
+      "html": "<section class=\"ds-panel\"><header class=\"ds-panel-head\"><strong>Task board</strong><span>4 tasks</span></header><div class=\"ds-panel-body\">Panel content</div></section>",
+      "css": ".ds-panel { overflow: hidden; border: 1px solid #1c2937; border-radius: 8px; background: #0d151f; color: #e5edf5; font: 400 13px -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; } .ds-panel-head { box-sizing: border-box; display: flex; align-items: center; justify-content: space-between; min-height: 44px; padding: 8px 12px; border-bottom: 1px solid #1c2937; background: #111b27; } .ds-panel-head strong { font-size: 12px; font-weight: 760; } .ds-panel-head span { color: #728397; font-size: 11px; } .ds-panel-body { padding: 10px 12px; }"
+    },
+    {
+      "name": "Status Pill",
+      "kind": "chip",
+      "refersTo": "status-pill",
+      "description": "Compact state marker with text and color working together.",
+      "html": "<span class=\"ds-status ds-status-active\">Active</span>",
+      "css": ".ds-status { display: inline-flex; align-items: center; height: 20px; padding: 0 7px; border: 1px solid rgba(85, 199, 131, 0.42); border-radius: 999px; color: #55c783; background: rgba(85, 199, 131, 0.12); font: 720 9px ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: 0.08em; text-transform: uppercase; }"
+    },
+    {
+      "name": "Operations Strip",
+      "kind": "custom",
+      "refersTo": "operations-strip",
+      "description": "Signature compact record for prioritized work and wake delivery.",
+      "html": "<div class=\"ds-strip\"><span class=\"ds-priority\">P1</span><span class=\"ds-strip-main\"><strong>Reproduce first workspace failure</strong><small>Mouse</small></span><time>31m ago</time></div>",
+      "css": ".ds-strip { display: grid; grid-template-columns: 36px minmax(0, 1fr) auto; align-items: center; gap: 8px; min-height: 45px; padding: 5px 7px; border: 1px solid #233448; border-radius: 5px; background: #101a26; color: #e5edf5; font: 400 13px -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; } .ds-priority { display: grid; place-items: center; width: 30px; height: 22px; border: 1px solid #2b3d50; border-radius: 5px; color: #9cc7ff; font: 700 11px ui-monospace, SFMono-Regular, Menlo, monospace; } .ds-strip-main { display: grid; gap: 2px; min-width: 0; } .ds-strip-main strong { overflow: hidden; font-size: 13px; text-overflow: ellipsis; white-space: nowrap; } .ds-strip-main small, .ds-strip time { color: #728397; font: 400 11px ui-monospace, SFMono-Regular, Menlo, monospace; font-variant-numeric: tabular-nums; }"
+    },
+    {
+      "name": "Pause Switch",
+      "kind": "input",
+      "refersTo": "button-secondary",
+      "description": "Workspace pause control with an amber paused state.",
+      "html": "<label class=\"ds-switch\"><input type=\"checkbox\" /><span class=\"ds-track\"></span><span class=\"ds-label\">Running</span></label>",
+      "css": ".ds-switch { display: inline-flex; align-items: center; gap: 7px; color: #9aa9b8; font: 650 12px -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; cursor: pointer; } .ds-switch input { position: absolute; opacity: 0; } .ds-track { position: relative; width: 30px; height: 18px; border: 1px solid #2b3d50; border-radius: 999px; background: #152233; } .ds-track::after { content: ''; position: absolute; top: 2px; left: 2px; width: 12px; height: 12px; border-radius: 999px; background: #9aa9b8; } .ds-switch input:checked + .ds-track { border-color: rgba(223, 170, 79, 0.58); background: rgba(223, 170, 79, 0.16); } .ds-switch input:checked + .ds-track::after { left: 14px; background: #dfaa4f; } .ds-switch input:focus-visible + .ds-track { outline: 2px solid #68a8f8; outline-offset: 2px; }"
+    },
+    {
+      "name": "Rail Navigation Item",
+      "kind": "nav",
+      "refersTo": "button-secondary",
+      "description": "Text-first workspace navigation with mono count.",
+      "html": "<nav class=\"ds-railnav\"><a class=\"ds-active\" href=\"#\">Team <span>4</span></a><a href=\"#\">Connect <span>+</span></a></nav>",
+      "css": ".ds-railnav { display: grid; gap: 5px; font: 650 13px -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; } .ds-railnav a { display: flex; align-items: center; justify-content: space-between; height: 34px; padding: 0 10px; border: 1px solid transparent; border-radius: 6px; color: #9aa9b8; text-decoration: none; } .ds-railnav a:hover { color: #e5edf5; background: #101a26; } .ds-railnav a.ds-active { border-color: #2b3d50; color: #e5edf5; background: #142234; } .ds-railnav span { color: #728397; font: 400 11px ui-monospace, SFMono-Regular, Menlo, monospace; }"
+    }
+  ],
+  "narrative": {
+    "northStar": "The Operations Strip Rack",
+    "overview": "The dashboard is a dark operations room for people who need to understand and steer machine coordination quickly. Its visual discipline comes from flight progress strips: compact rectangular records where state, owner, priority, and time line up for scanning. The influence stays in typography, palette, density, and the strip rhythm. Controls remain ordinary web controls because the operator's task matters more than visual theater.\n\nThe interface rejects marketing-page scale, decorative heroes, loose cards, and novelty controls. Panels tile the work surface and persist. Color carries state, selection, and primary action only. Space is used to separate operational regions, not to make the product feel grand.",
+    "keyCharacteristics": [
+      "Graphite surfaces separated by one-pixel hairlines",
+      "Dense strips with fixed data columns and tabular time",
+      "Familiar buttons, inputs, selects, and switch controls",
+      "State colors used sparingly and consistently",
+      "No emojis, decorative illustration, or promotional copy"
+    ],
+    "rules": [
+      {
+        "name": "The State Before Decoration Rule",
+        "body": "Semantic color appears only where state changes a decision: status pills, connection state, errors, pause state, and selected work. It never colors large empty regions.",
+        "section": "colors"
+      },
+      {
+        "name": "The Hairline Separation Rule",
+        "body": "Panels separate through `#1c2937` and `#2b3d50` borders. Tonal layering is allowed, decorative glow is not.",
+        "section": "colors"
+      },
+      {
+        "name": "The Plain Label Rule",
+        "body": "Controls use sentence case and name their action. Type does not perform novelty work in product controls.",
+        "section": "typography"
+      },
+      {
+        "name": "The Flow Before Float Rule",
+        "body": "Work belongs in persistent panels. Floating surfaces are reserved for debugging infrastructure that must overlay the current operational context.",
+        "section": "elevation"
+      }
+    ],
+    "dos": [
+      "Do keep operational metadata in mono type at 11px with tabular numerals.",
+      "Do use strips for prioritized work and wake delivery records.",
+      "Do keep primary actions in Signal Blue and state meaning in the semantic state palette.",
+      "Do write empty states that tell the operator how the first object appears.",
+      "Do preserve the three-region operations grid on wide screens.",
+      "Do use full borders or tonal fills for selected rows."
+    ],
+    "donts": [
+      "Don't use display typography inside ordinary controls, tables, or dense metadata.",
+      "Don't use gradients, glow borders, decorative illustration, emojis, or marketing-style hero sections.",
+      "Don't use one-sided colored borders as state decoration.",
+      "Don't hide state behind color alone.",
+      "Don't place persistent secrets in the interface after their one-time reveal.",
+      "Don't invent nonstandard controls when a button, select, input, or switch already fits."
+    ]
+  }
+}

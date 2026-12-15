@@ -1,4 +1,4 @@
-import { HubError, nowIso, RATE_LIMIT_PER_MINUTE, SERVER_INSTRUCTIONS, type Store } from "@stickyagents/shared";
+import { HubError, nowIso, RATE_LIMIT_PER_MINUTE, SERVER_INSTRUCTIONS, type Store } from "@agentglue/shared";
 import {
   httpError,
   INTERNAL_ERROR,
@@ -18,8 +18,8 @@ import { callTool, InvalidArguments, TOOLS_LIST, type ToolContext } from "./tool
 // Stateless MCP endpoint (Streamable HTTP, JSON responses, no sessions).
 //
 // Mounted by the integrator at /mcp and /mcp/:token. Auth: the agent token
-// either rides in the URL path (/mcp/sat_...) or in the Authorization header
-// (Bearer sat_...) when the path carries none. Every POST is independent:
+// either rides in the URL path (/mcp/agt_...) or in the Authorization header
+// (Bearer agt_...) when the path carries none. Every POST is independent:
 // there is no session state, no SSE resumability and no server-initiated
 // pushes, which fits the Workers CPU budget and the way bots actually use MCP
 // (connect, call tools, disconnect). GET and DELETE answer 405 per the spec
@@ -28,7 +28,7 @@ import { callTool, InvalidArguments, TOOLS_LIST, type ToolContext } from "./tool
 const PROTOCOL_VERSIONS = ["2025-03-26", "2025-06-18", "2025-11-25"] as const;
 const LATEST_PROTOCOL_VERSION: string = PROTOCOL_VERSIONS[PROTOCOL_VERSIONS.length - 1]!;
 
-const SERVER_INFO = { name: "stickyagents", version: "0.1.0" } as const;
+const SERVER_INFO = { name: "agentglue", version: "0.1.0" } as const;
 
 function extractToken(request: Request): string | null {
   const url = new URL(request.url);
@@ -136,7 +136,7 @@ export async function handleMcpRequest(request: Request, store: Store, baseUrl: 
 
   const token = extractToken(request);
   if (!token) {
-    const err = HubError.unauthorized("missing agent token; use /mcp/<token> or Authorization: Bearer sat_...");
+    const err = HubError.unauthorized("missing agent token; use /mcp/<token> or Authorization: Bearer agt_...");
     return httpError(err.status, err.code, err.message);
   }
   const agent = await store.getAgentByToken(token);

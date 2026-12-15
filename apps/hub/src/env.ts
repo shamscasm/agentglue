@@ -10,7 +10,7 @@ export interface Env {
 
   // vars
   HUB_NAME?: string;
-  // Public base URL of this hub, e.g. https://stickyagents.<account>.workers.dev
+  // Public base URL of this hub, e.g. https://agentglue.<account>.workers.dev
   // Used to build per-agent MCP URLs. Falls back to the request origin.
   HUB_BASE_URL?: string;
 }

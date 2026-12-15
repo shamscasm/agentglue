@@ -1,5 +1,5 @@
-import { renderNudge } from "@stickyagents/shared";
-import type { WakeAdapter } from "@stickyagents/shared";
+import { renderNudge } from "@agentglue/shared";
+import type { WakeAdapter } from "@agentglue/shared";
 import { jsonHeaders, permanent, postWake } from "./util.js";
 
 // ChatGPT workspace agent wake adapter. Research facts (CONTRACT.md):

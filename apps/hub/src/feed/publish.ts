@@ -1,4 +1,4 @@
-import type { FeedEvent, OutboxStatus } from "@stickyagents/shared";
+import type { FeedEvent, OutboxStatus } from "@agentglue/shared";
 import type { Env } from "../env.js";
 
 // Publish a feed event to the workspace's Durable Object, which broadcasts it

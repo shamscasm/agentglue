@@ -1,10 +1,11 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { WebSocketServer, WebSocket } from "ws";
-import { createFakeStore } from "@stickyagents/shared/testing";
-import { nowIso, publicAgent } from "@stickyagents/shared";
-import type { FeedEvent, WakeConfig } from "@stickyagents/shared";
+import { createFakeStore } from "@agentglue/shared/testing";
+import { nowIso, publicAgent } from "@agentglue/shared";
+import type { FeedEvent, WakeConfig } from "@agentglue/shared";
 
-const PORT = Number(process.env.MOCK_PORT ?? 8787);
+// Wrangler uses 8787 locally, so the dashboard mock uses 8788 by default.
+const PORT = Number(process.env.MOCK_PORT ?? 8788);
 
 class HttpError extends Error {
   constructor(
@@ -704,7 +705,7 @@ async function seedDemoWorkspace() {
   console.log(`[mock] demo workspace id: ${workspace.id}`);
   console.log(`[mock] demo owner key: ${created.ownerKey}`);
   console.log(`[mock] paste the owner key in devtools localStorage if you want the seeded data:`);
-  console.log(`[mock] localStorage.setItem("stickyagents.session", JSON.stringify({ workspaceId: "${workspace.id}", ownerKey: "${created.ownerKey}" }))`);
+  console.log(`[mock] localStorage.setItem("agentglue.session", JSON.stringify({ workspaceId: "${workspace.id}", ownerKey: "${created.ownerKey}" }))`);
 }
 
 const server = createServer((req, res) => {
@@ -761,5 +762,5 @@ server.on("upgrade", (req, socket, head) => {
 await seedDemoWorkspace();
 
 server.listen(PORT, () => {
-  console.log(`[mock] stickyagents mock listening on http://localhost:${PORT}`);
+  console.log(`[mock] agentglue mock listening on http://localhost:${PORT}`);
 });

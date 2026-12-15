@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// stickyagents golden-path harness.
+// agentglue golden-path harness.
 //
 // Plays two scripted bots (alpha and beta) against a real hub:
 //   1. REST: create a workspace, then create agents alpha (lead) and beta (member)
@@ -23,7 +23,7 @@
 import { pathToFileURL } from "node:url";
 
 const PROTOCOL_VERSION = process.env.MCP_PROTOCOL_VERSION || "2025-06-18";
-const CLIENT_INFO = { name: "stickyagents-harness", version: "0.1.0" };
+const CLIENT_INFO = { name: "agentglue-harness", version: "0.1.0" };
 const REQUEST_TIMEOUT_MS = 15000;
 
 // The 13 tool names are contractual (packages/shared/src/tools.ts).
@@ -367,7 +367,7 @@ export async function playGoldenPath(alpha, beta, log, runToken) {
     to: "beta",
     title: taskTitle,
     brief:
-      "Write the launch announcement for stickyagents: what it is, how a team of bots works, how to deploy. " +
+      "Write the launch announcement for agentglue: what it is, how a team of bots works, how to deploy. " +
       "Post the draft as a reply in the kickoff thread, then complete this task with a summary of where the draft lives. " +
       `Run token ${runToken}.`,
     priority: 2,
@@ -530,7 +530,7 @@ export async function setupTeam(baseUrl, runToken, log) {
 // CLI entry
 // ---------------------------------------------------------------------------
 
-const USAGE = `stickyagents golden-path harness
+const USAGE = `agentglue golden-path harness
 
 Usage:
   node examples/harness/run.mjs <baseUrl> [--verbose]
@@ -577,7 +577,7 @@ export async function main(argv = process.argv.slice(2)) {
   const runToken = `run-${Date.now().toString(36)}`;
   const log = (line) => console.log(line);
 
-  console.log("== stickyagents harness ==");
+  console.log("== agentglue harness ==");
   console.log(`base: ${baseUrl}`);
   console.log(`run:  ${runToken}`);
   console.log("");

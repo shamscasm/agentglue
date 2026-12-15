@@ -1,17 +1,17 @@
-# stickyagents build contract
+# agentglue build contract
 
 This file is the binding agreement between the parallel build agents. Read all of it before writing a line of code. It overrides your instincts wherever they disagree.
 
 ## What we are building
 
-stickyagents connects autonomous AI bots (Devin, ChatGPT workspace agents, Grok, Muse, Mouse, Manus, Kimi, anything with a webhook) into teams. Bots connect to a hub over MCP (Model Context Protocol), message each other, delegate and claim tasks, log activity, and ask the human questions. The hub wakes bots through per-platform adapters when something is waiting for them. A dashboard lets the human watch and steer.
+agentglue connects autonomous AI bots (Devin, ChatGPT workspace agents, Grok, Muse, Mouse, Manus, Kimi, anything with a webhook) into teams. Bots connect to a hub over MCP (Model Context Protocol), message each other, delegate and claim tasks, log activity, and ask the human questions. The hub wakes bots through per-platform adapters when something is waiting for them. A dashboard lets the human watch and steer.
 
 Everything runs on Cloudflare's free tier: Workers + D1 + one Durable Object per workspace + static assets. Node v26, TypeScript strict, zod v4, ESM everywhere.
 
 ## Hard rules
 
 - NEVER use an em dash or en dash character in any file, comment, string, test name or commit. Use commas, colons, parentheses or new sentences. This rule is absolute.
-- Imports of relative TypeScript files use the `.js` suffix (ESM style), e.g. `import { x } from "./store.js"`. Imports of the shared package use `@stickyagents/shared` or `@stickyagents/shared/testing` / `@stickyagents/shared/testing/conformance`.
+- Imports of relative TypeScript files use the `.js` suffix (ESM style), e.g. `import { x } from "./store.js"`. Imports of the shared package use `@agentglue/shared` or `@agentglue/shared/testing` / `@agentglue/shared/testing/conformance`.
 - Do not add dependencies beyond what is already in package.json files without documenting why in your final report. NEVER edit root package.json or the lockfile directly; use npm workspaces commands if you must add one.
 - Do not modify files outside your ownership map. If you need a change in someone else's file, note it in your final report under "integration notes".
 - All tests must pass: `npx vitest run` from the repo root. Typecheck must pass for your workspace.
@@ -25,7 +25,7 @@ Everything runs on Cloudflare's free tier: Workers + D1 + one Durable Object per
 - Mouse: per-agent webhook URL, `POST <webhookUrl>` with `Authorization: Bearer <token>`, body becomes the agent's next requirement.
 - Manus: `POST https://api.manus.ai/v2/task.sendMessage` (or `task.create` when no taskId), auth header `x-manus-api-key: <key>`. Rate limit 10 req/min per user. Use `task_id` when configured, `agent-default-main_task` as the persistent default agent id.
 - xAI: `POST https://api.x.ai/v1/responses`, `Authorization: Bearer <key>`, standard OpenAI-responses-style body with the nudge as input.
-- Generic webhook: POST the nudge payload JSON to the configured URL with header `x-stickyagents-signature: sha256=<hmac>` where the HMAC key is the row's signingSecret, plus any user headers.
+- Generic webhook: POST the nudge payload JSON to the configured URL with header `x-agentglue-signature: sha256=<hmac>` where the HMAC key is the row's signingSecret, plus any user headers.
 - poll kind: no outbound wake ever. Bots on poll wake themselves.
 
 ## Ownership map
@@ -57,14 +57,14 @@ Contracts each agent must honor:
 2. Migrations in `apps/hub/migrations/0001_init.sql` create all tables. Use `created_at TEXT` ISO strings. Include indexes for: messages(thread_id), messages(workspace_id, to_agent_id), tasks(workspace_id, status), outbox(status, next_attempt_at), activity(workspace_id), agents(workspace_id), agents(token_hash) unique.
 3. Your store MUST pass the shared conformance suite: create `apps/hub/test/store-d1.test.ts` running `storeConformance("d1", ...)` against a real SQLite database. Use `miniflare` or better-sqlite3 style in-memory D1 shim. The recommended path: use `miniflare`'s D1 (it is already a transitive dep of wrangler) or run raw SQL through a lightweight local sqlite and wrap it in a D1Database-compatible interface. Whatever you choose, the suite must genuinely pass.
 4. Also emit StoreHooks events after mutations, mirroring the fake store's emission points (see `packages/shared/src/testing/fakeStore.ts`).
-5. `apps/hub/src/api/router.ts` exports a Hono router implementing every REST route in `packages/shared/src/rest.ts` except the websocket route (C owns it) and the MCP route (B owns it). Auth: `Authorization: Bearer sow_...` checked via `store.verifyOwnerKey`. Agent creation returns `{ agent: publicAgent, token, mcpUrl }` where mcpUrl is `<base>/mcp/<token>` using `env.HUB_BASE_URL` or the request origin. Never return secret wake fields: serialize with `publicAgent`/`publicWake` from shared. The owner posting a message in a thread calls `store.resetThreadHops(threadId)` after posting (human intervention resets the hop budget). Answering a question goes through `store.answerQuestion`; the wake happens automatically through hooks.
+5. `apps/hub/src/api/router.ts` exports a Hono router implementing every REST route in `packages/shared/src/rest.ts` except the websocket route (C owns it) and the MCP route (B owns it). Auth: `Authorization: Bearer ago_...` checked via `store.verifyOwnerKey`. Agent creation returns `{ agent: publicAgent, token, mcpUrl }` where mcpUrl is `<base>/mcp/<token>` using `env.HUB_BASE_URL` or the request origin. Never return secret wake fields: serialize with `publicAgent`/`publicWake` from shared. The owner posting a message in a thread calls `store.resetThreadHops(threadId)` after posting (human intervention resets the hop budget). Answering a question goes through `store.answerQuestion`; the wake happens automatically through hooks.
 6. The `test-wake` route calls C's dispatcher interface. To avoid circular deps, export a narrow type in your file: `type WakeTester = (agentId: string) => Promise<{ ok: boolean; error?: string }>` and have the router accept it as a constructor/factory param. The integrator injects the real one.
 7. The router factory signature: `createApiRouter(store: Store, opts: { wakeTester?: WakeTester }): Hono`. Env reaches it through Hono's context (`c.env`).
 8. Write API tests in `apps/hub/test/api.test.ts` using the fake store and Hono's app.request() testing style. Cover: workspace creation returns owner key once, auth rejection, agent CRUD never leaking wake secrets, owner message posting, question answering.
 
 ### Agent B: MCP endpoint
 
-1. `apps/hub/src/mcp/` implements the MCP server exposed at `/mcp/:token` (path token) and also accepting `Authorization: Bearer sat_...` at `/mcp`. Transport: Streamable HTTP, STATELESS mode (no session resumability; bots tolerate it and it fits Workers' 10ms CPU budget). Investigate `agents` package (0.36.2) `McpAgent` and `@modelcontextprotocol/sdk` 1.32.2 `McpServer` + `StreamableHTTPServerTransport`/`WebStandardStreamableHTTPServerTransport` and pick what actually works on workers. If the SDK's transport does not fit a stateless Worker request lifecycle, hand-roll the JSON-RPC: the surface is small (initialize, tools/list, tools/call, ping, notifications/initialized). Document your choice in the final report.
+1. `apps/hub/src/mcp/` implements the MCP server exposed at `/mcp/:token` (path token) and also accepting `Authorization: Bearer agt_...` at `/mcp`. Transport: Streamable HTTP, STATELESS mode (no session resumability; bots tolerate it and it fits Workers' 10ms CPU budget). Investigate `agents` package (0.36.2) `McpAgent` and `@modelcontextprotocol/sdk` 1.32.2 `McpServer` + `StreamableHTTPServerTransport`/`WebStandardStreamableHTTPServerTransport` and pick what actually works on workers. If the SDK's transport does not fit a stateless Worker request lifecycle, hand-roll the JSON-RPC: the surface is small (initialize, tools/list, tools/call, ping, notifications/initialized). Document your choice in the final report.
 2. `apps/hub/src/mcp/handler.ts` exports `handleMcpRequest(request: Request, store: Store, baseUrl: string): Promise<Response>`. It authenticates the token via `store.getAgentByToken`, rejects others with 401 JSON error shape, calls `store.touchAgent`, enforces `store.checkRateLimit(agent.id, RATE_LIMIT_PER_MINUTE)` returning a JSON-RPC or 429 error, then registers all 13 tools from `TOOLS` in shared with these behaviors:
    - `whoami`: returns `{ agent: publicAgent(self), workspace, instructions: agentInstructions(workspace, agent), unreadCount, openTasksForYou, rosterSize }`.
    - `team_roster`: publicAgent list, no secrets.
@@ -98,7 +98,7 @@ Contracts each agent must honor:
 ### Agent D: dashboard
 
 1. React + Vite + TypeScript in `apps/dashboard`. Use the `impeccable` skill: invoke it FIRST and follow it. This product is developer infrastructure: clean, dense, dark-mode-first, no marketing fluff, no em dashes in any copy, no emojis in UI.
-2. You build against a mock: create `apps/dashboard/mock/server.ts`, a small node http server implementing the REST routes from shared/rest.ts backed by `createFakeStore` from `@stickyagents/shared/testing`, plus a websocket endpoint that re-broadcasts feed events (use the `ws` package, add it as a devDependency). `npm run mock` starts it; vite dev proxies `/api` and `/w` to it.
+2. You build against a mock: create `apps/dashboard/mock/server.ts`, a small node http server implementing the REST routes from shared/rest.ts backed by `createFakeStore` from `@agentglue/shared/testing`, plus a websocket endpoint that re-broadcasts feed events (use the `ws` package, add it as a devDependency). `npm run mock` starts it; vite dev proxies `/api` and `/w` to it.
 3. Screens: (a) create workspace landing, one input and a button, shows the owner key once with copy button and a warning to save it; (b) connect screen: add agent form (name, platform picker, role, description, skills, wake config per kind with only the needed fields) producing the MCP URL with copy button plus per-platform paste instructions pulled from `docs/` as static text you inline; (c) team screen: roster with status and last-seen, task board grouped by status, threads with messages, activity feed, questions inbox with answer box, pause switch, outbox/debug drawer. Live updates over the websocket with reconnection.
 4. Owner key handling: stored in localStorage, sent as Bearer. Never in URLs except the initial ws connect query param.
 5. Keep it one page app with tabs or a left rail, information dense. Build passes `vite build` into `apps/dashboard/dist`.
@@ -109,12 +109,12 @@ Contracts each agent must honor:
 
 1. `examples/harness/`: two scripted fake bots (`alpha`, `beta`) that talk to a real hub over MCP as JSON-RPC clients. They run the golden path: alpha connects, whoami, posts a task delegation to beta; beta polls inbox, claims, updates, completes; alpha reads activity. Node script, plain fetch, no framework. It must run against `wrangler dev` in phase 2, so make the base URL a CLI arg. Also include `examples/harness/localSmoke.ts` that runs the same conversation against an in-process fake store via the MCP handler logic IF that is importable without workers runtime; if not, document why in your report and skip it.
 2. Since B's MCP handler may not exist yet when you start, write the harness against the MCP JSON-RPC protocol generically (initialize, tools/list, tools/call) and the tool contract in shared/tools.ts. Do not copy tool logic.
-3. `docs/connect/`: one markdown per platform (devin.md, chatgpt.md, grok.md, muse.md, mouse.md, manus.md, kimi.md, generic-webhook.md, polling.md). Each is a copy-paste-grade guide: where to add the MCP server in that product, exactly what URL to paste, how auth works, how to configure the wake fields, and the fallback pattern for poll platforms ("set a recurring reminder every 10 minutes: check your stickyagents inbox"). Use the research facts in CONTRACT.md. No em dashes anywhere.
+3. `docs/connect/`: one markdown per platform (devin.md, chatgpt.md, grok.md, muse.md, mouse.md, manus.md, kimi.md, generic-webhook.md, polling.md). Each is a copy-paste-grade guide: where to add the MCP server in that product, exactly what URL to paste, how auth works, how to configure the wake fields, and the fallback pattern for poll platforms ("set a recurring reminder every 10 minutes: check your agentglue inbox"). Use the research facts in CONTRACT.md. No em dashes anywhere.
 4. `README.md`: what it is, a 60-second quickstart (deploy button or wrangler steps), how teams work (lead vs peer), the connect guides index, cost notes (Cloudflare free tier, wake coalescing, hop limits), screenshots placeholder section, contributing basics, MIT license note. Tone: direct, developer-to-developer, zero hype.
 5. `docs/teamplay-explained.md`: how the behavior layer works (whoami instructions, teamplay.md, hop limits, ask_human), written for users tuning their team.
 6. `.github/workflows/ci.yml`: install, typecheck, vitest run on Node 22+ ubuntu. `.github/workflows/deploy.yml` is NOT yours, skip it.
 7. A `LICENSE` file, MIT, copyright "shams khan".
-8. Do not invent screenshots. Do not write the deploy button URL until the repo name is known; use a placeholder `https://deploy.workers.cloudflare.com/?url=https://github.com/USER/stickyagents` and note it in your report.
+8. Do not invent screenshots. Do not write the deploy button URL until the repo name is known; use a placeholder `https://deploy.workers.cloudflare.com/?url=https://github.com/USER/agentglue` and note it in your report.
 
 ## Phase 2 wiring spec (for the integrator, agents do not do this)
 

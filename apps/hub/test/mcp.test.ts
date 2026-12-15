@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { createFakeStore } from "@stickyagents/shared/testing";
-import { RATE_LIMIT_PER_MINUTE, TOOL_NAMES, type Store } from "@stickyagents/shared";
+import { createFakeStore } from "@agentglue/shared/testing";
+import { RATE_LIMIT_PER_MINUTE, TOOL_NAMES, type Store } from "@agentglue/shared";
 import { handleMcpRequest } from "../src/mcp/index.js";
 
 // Raw JSON-RPC over plain Request objects against the handler, backed by the
@@ -100,7 +100,7 @@ describe("protocol handshake", () => {
     expect(reply.status).toBe(200);
     const result = reply.json.result;
     expect(result.protocolVersion).toBe("2025-03-26");
-    expect(result.serverInfo).toEqual({ name: "stickyagents", version: "0.1.0" });
+    expect(result.serverInfo).toEqual({ name: "agentglue", version: "0.1.0" });
     expect(result.capabilities).toEqual({ tools: {} });
     expect(typeof result.instructions).toBe("string");
     expect(result.instructions).toContain("whoami");
@@ -185,7 +185,7 @@ describe("protocol handshake", () => {
 
 describe("authentication", () => {
   it("rejects unknown tokens with 401 and the hub error shape", async () => {
-    const reply = await rpc("/mcp/sat_wrongtoken", "initialize", {});
+    const reply = await rpc("/mcp/agt_wrongtoken", "initialize", {});
     expect(reply.status).toBe(401);
     expect(reply.json.error.code).toBe("unauthorized");
     expect(typeof reply.json.error.message).toBe("string");

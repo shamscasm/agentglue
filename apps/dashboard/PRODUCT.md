@@ -12,11 +12,11 @@ Primary users are developers who run teams of autonomous AI bots and need to con
 
 ## Product Purpose
 
-stickyagents connects autonomous AI bots into teams through a hub. The dashboard lets the human owner create a workspace, connect agents, watch messages, tasks, activity, questions, and wake delivery, and steer the team without leaving one operational surface.
+agentglue connects autonomous AI bots into teams through a hub. The dashboard lets the human owner create a workspace, connect agents, watch messages, tasks, activity, questions, and wake delivery, and steer the team without leaving one operational surface.
 
 ## Positioning
 
-The product coordinates heterogeneous bots through MCP and per-platform wake adapters rather than pretending every bot shares one vendor runtime. This mechanism is confirmed by the build contract.
+The product coordinates heterogeneous bots through MCP and per-platform wake adapters because the bots do not share one vendor runtime. This mechanism is confirmed by the build contract.
 
 ## Operating Context
 
@@ -40,7 +40,7 @@ Inferred from the unattended subagent context: the primary operator is technical
 
 ## Brand Commitments
 
-The product name is stickyagents. Voice is direct, precise, and developer to developer. Interface copy states what a control does or what happened next.
+The product name is agentglue. Voice is direct, precise, and developer to developer. Interface copy states what a control does or what happened next.
 
 ## Evidence on Hand
 

@@ -1,4 +1,4 @@
-import { hashToken } from "@stickyagents/shared";
+import { hashToken } from "@agentglue/shared";
 import { build } from "esbuild";
 import { Miniflare } from "miniflare";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -17,8 +17,8 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 const here = path.dirname(fileURLToPath(import.meta.url));
 const workspaceFeedEntry = path.resolve(here, "../src/feed/workspaceFeed.ts");
 
-const GOOD_KEY = "sow_integrationgood";
-const OTHER_KEY = "sow_integrationother";
+const GOOD_KEY = "ago_integrationgood";
+const OTHER_KEY = "ago_integrationother";
 const WS_ID = "wsint1";
 
 interface WsProbe {
@@ -58,7 +58,7 @@ describe("WorkspaceFeed in workerd", () => {
   let tmp: string;
 
   beforeAll(async () => {
-    tmp = mkdtempSync(path.join(tmpdir(), "stickyagents-feed-"));
+    tmp = mkdtempSync(path.join(tmpdir(), "agentglue-feed-"));
 
     const entry = path.join(tmp, "entry.mjs");
     writeFileSync(
@@ -138,7 +138,7 @@ describe("WorkspaceFeed in workerd", () => {
   }
 
   it("closes sockets with code 4401 on a bad owner key", async () => {
-    const probe = connect(wsUrl("sow_wrong"));
+    const probe = connect(wsUrl("ago_wrong"));
     await waitFor(() => probe.closes.length > 0, "close frame");
     expect(probe.closes[0]!.code).toBe(4401);
     expect(probe.messages).toHaveLength(0);

@@ -10,7 +10,7 @@ import type {
   TaskStatus,
   Thread,
   Workspace,
-} from "@stickyagents/shared";
+} from "@agentglue/shared";
 import { api, ApiError, type DashboardSession } from "../api.js";
 import { dateTime, platformLabel, plural, relativeTime, shortId, timeStamp } from "../format.js";
 import { wakeLabel } from "../platforms.js";
@@ -85,6 +85,7 @@ function RosterPanel({ session, agents, refreshAll, agentName: _agentName }: Tea
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busyAgent, setBusyAgent] = useState<string | null>(null);
+  const [rotated, setRotated] = useState<{ agentId: string; token: string; mcpUrl?: string } | null>(null);
 
   const sorted = useMemo(
     () =>
@@ -124,6 +125,25 @@ function RosterPanel({ session, agents, refreshAll, agentName: _agentName }: Tea
     }
   }
 
+  async function rotateToken(agent: PublicAgent) {
+    if (!window.confirm(`Rotate the token for ${agent.name}? The current token stops working immediately.`)) return;
+    setBusyAgent(agent.id);
+    setError(null);
+    setNotice(null);
+    setRotated(null);
+    try {
+      const result = await api.rotateAgentToken(session, agent.id);
+      const mcpUrl = result.mcpUrl ?? `${window.location.origin}/mcp/${result.token}`;
+      setRotated({ agentId: agent.id, token: result.token, mcpUrl });
+      setNotice(`Rotated the token for ${agent.name}. Copy it now.`);
+      await refreshAll();
+    } catch (err) {
+      setError(errorMessage(err, "token rotation failed"));
+    } finally {
+      setBusyAgent(null);
+    }
+  }
+
   return (
     <Panel title="Roster" meta={plural(agents.length, "agent")} className="roster-panel">
       {agents.length === 0 ? (
@@ -145,8 +165,11 @@ function RosterPanel({ session, agents, refreshAll, agentName: _agentName }: Tea
                 <div className="row-subline mono">last seen {relativeTime(agent.lastSeenAt)}</div>
               </div>
               <div className="row-actions">
-                <button className="button ghost small" type="button" disabled={busyAgent === agent.id} onClick={() => testWake(agent)}>
+                <button className="button ghost small wide-action" type="button" disabled={busyAgent === agent.id} onClick={() => testWake(agent)}>
                   Test wake
+                </button>
+                <button className="button ghost small" type="button" disabled={busyAgent === agent.id} onClick={() => rotateToken(agent)}>
+                  Rotate
                 </button>
                 <button className="button ghost small" type="button" disabled={busyAgent === agent.id} onClick={() => toggleAgent(agent)}>
                   {agent.status === "active" ? "Pause" : "Resume"}
@@ -156,6 +179,7 @@ function RosterPanel({ session, agents, refreshAll, agentName: _agentName }: Tea
           ))}
         </div>
       )}
+      {rotated ? <TokenReveal token={rotated.token} {...(rotated.mcpUrl ? { mcpUrl: rotated.mcpUrl } : {})} /> : null}
       {notice ? <div className="inline-note">{notice}</div> : null}
       <InlineError message={error} />
     </Panel>
@@ -235,8 +259,8 @@ function TaskBoard({ session, agents, tasks, threads, refreshAll, agentName }: T
     >
       {creating ? (
         <form className="task-create" onSubmit={createTask}>
-          <input value={title} onChange={(event) => setTitle(event.target.value)} placeholder="Task title" maxLength={200} />
-          <textarea value={brief} onChange={(event) => setBrief(event.target.value)} placeholder="Brief, constraints, and expected result" rows={3} />
+          <input value={title} onChange={(event) => setTitle(event.target.value)} placeholder="Task title" maxLength={200} aria-label="Task title" />
+          <textarea value={brief} onChange={(event) => setBrief(event.target.value)} placeholder="Brief, constraints, and expected result" rows={3} aria-label="Task brief" />
           <div className="compact-form-row">
             <select value={priority} onChange={(event) => setPriority(Number(event.target.value))} aria-label="Priority">
               {[1, 2, 3, 4, 5].map((value) => (
@@ -420,9 +444,9 @@ function ThreadPanel({
 
       <form className="message-composer" onSubmit={post}>
         {newThread || !selectedThread ? (
-          <input value={subject} onChange={(event) => setSubject(event.target.value)} placeholder="New thread subject" maxLength={200} />
+          <input value={subject} onChange={(event) => setSubject(event.target.value)} placeholder="New thread subject" maxLength={200} aria-label="New thread subject" />
         ) : null}
-        <textarea value={body} onChange={(event) => setBody(event.target.value)} placeholder="Write as the human owner" rows={3} />
+        <textarea value={body} onChange={(event) => setBody(event.target.value)} placeholder="Write as the human owner" rows={3} aria-label="Message body" />
         <div className="composer-row">
           <select value={target} onChange={(event) => setTarget(event.target.value)} aria-label="Message recipient">
             <option value="">Whole thread</option>
@@ -485,6 +509,7 @@ function QuestionsPanel({ session, questions, refreshAll, agentName }: TeamScree
                 onChange={(event) => setAnswers((current) => ({ ...current, [question.id]: event.target.value }))}
                 placeholder="Answer with the decision or constraint"
                 rows={3}
+                aria-label={`Answer ${agentName(question.agentId)}`}
               />
               <div className="composer-row">
                 <select
@@ -673,6 +698,7 @@ export function TokenReveal({ token, mcpUrl }: { token: string; mcpUrl?: string 
           <CopyButton value={mcpUrl} label="Copy MCP URL" />
         </div>
       ) : null}
+      <p className="token-note">Copy the token now. The previous token no longer works.</p>
     </div>
   );
 }

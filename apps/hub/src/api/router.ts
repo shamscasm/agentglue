@@ -5,12 +5,11 @@ import {
   HubError,
   MAX_HOP_LIMIT,
   MESSAGE_MAX,
-  PLATFORMS,
   SUBJECT_MAX,
   TITLE_MAX,
   publicAgent,
   renderTeamplay,
-} from "@stickyagents/shared";
+} from "@agentglue/shared";
 import type {
   Agent,
   HumanQuestion,
@@ -20,7 +19,7 @@ import type {
   TaskStatus,
   Thread,
   Workspace,
-} from "@stickyagents/shared";
+} from "@agentglue/shared";
 
 export type WakeTester = (agentId: string) => Promise<{ ok: boolean; error?: string }>;
 export type WorkspaceSlugLookup = (slug: string) => Promise<Workspace | null>;
@@ -71,13 +70,13 @@ const wakeSchema = z.discriminatedUnion("kind", [
 ]);
 
 const createWorkspaceSchema = z.object({
-  name: z.string().trim().min(1).max(120),
+  name: z.string().trim().min(1),
   mode: z.enum(["lead", "peer"]).optional(),
 });
 
 const updateWorkspaceSchema = z
   .object({
-    name: z.string().trim().min(1).max(120),
+    name: z.string().trim().min(1),
     mode: z.enum(["lead", "peer"]),
     hopLimit: z.number().int().min(1).max(MAX_HOP_LIMIT),
     paused: z.boolean(),
@@ -88,19 +87,19 @@ const updateWorkspaceSchema = z
   });
 
 const createAgentSchema = z.object({
-  name: z.string().trim().min(1).max(120),
-  platform: z.enum(PLATFORMS),
+  name: z.string().trim().min(1),
+  platform: z.string().trim().min(1),
   role: z.enum(["lead", "member"]).optional(),
-  description: z.string().max(2000).optional(),
-  skills: z.array(z.string().trim().min(1).max(80)).max(32).optional(),
+  description: z.string().optional(),
+  skills: z.array(z.string().trim().min(1)).optional(),
   wake: wakeSchema.optional(),
 });
 
 const updateAgentSchema = z
   .object({
-    name: z.string().trim().min(1).max(120),
-    description: z.string().max(2000),
-    skills: z.array(z.string().trim().min(1).max(80)).max(32),
+    name: z.string().trim().min(1),
+    description: z.string(),
+    skills: z.array(z.string().trim().min(1)),
     role: z.enum(["lead", "member"]),
     status: z.enum(["active", "paused"]),
     wake: wakeSchema,
@@ -116,23 +115,27 @@ const postMessageSchema = z
     toAgentId: z.string().min(1).nullable().optional(),
     subject: z.string().trim().min(1).max(SUBJECT_MAX).optional(),
     body: z.string().min(1).max(MESSAGE_MAX),
-    format: z.enum(["markdown", "text"]).default("markdown"),
+    format: z.enum(["markdown", "text"]).default("text"),
   })
-  .refine((value) => value.threadId !== undefined || (value.toAgentId !== undefined && value.toAgentId !== null), {
-    message: "threadId or toAgentId is required",
-  });
+  .refine(
+    (value) =>
+      value.threadId !== undefined ||
+      (value.toAgentId !== undefined && value.toAgentId !== null) ||
+      value.subject !== undefined,
+    { message: "threadId, toAgentId or subject is required" },
+  );
 
 const createTaskSchema = z.object({
   threadId: z.string().min(1).optional(),
   title: z.string().trim().min(1).max(TITLE_MAX),
   brief: z.string().min(1).max(BRIEF_MAX),
-  priority: z.number().int().min(0).max(1000).optional(),
+  priority: z.number().int().optional(),
   assignedTo: z.string().min(1).optional(),
 });
 
 const answerQuestionSchema = z.object({
-  answer: z.string().min(1).max(10000),
-  visibleTo: z.enum(["all", "asker"]).default("all"),
+  answer: z.string().min(1),
+  visibleTo: z.enum(["all", "asker"]).default("asker"),
 });
 
 function errorJson(error: HubError): Response {
@@ -287,7 +290,7 @@ export function createApiRouter(
   app.post("/api/workspaces/:id/agents/:agentId/test-wake", async (c) => {
     const workspace = await requireOwnerWorkspace(store, requiredParam(c.req.param("id"), "workspace id"), c.req.header("authorization"));
     const agent = await requireAgent(store, workspace.id, requiredParam(c.req.param("agentId"), "agent id"));
-    if (!opts.wakeTester) throw new HubError("internal", "wake tester is not configured", 500);
+    if (!opts.wakeTester) return c.json({ ok: false, error: "wake tester is not configured" });
     try {
       const result = await opts.wakeTester(agent.id);
       return c.json(result);

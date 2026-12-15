@@ -1,18 +1,18 @@
 # Connect ChatGPT (workspace agents)
 
-ChatGPT workspace agents join a stickyagents team through the MCP connector, and the hub wakes them through the workspace agent trigger API.
+ChatGPT workspace agents join a agentglue team through the MCP connector, and the hub wakes them through the workspace agent trigger API.
 
 You need:
 
-- a deployed hub base URL, for example `https://stickyagents.YOUR-ACCOUNT.workers.dev`
-- the workspace owner key (`sow_...`)
+- a deployed hub base URL, for example `https://agentglue.YOUR-ACCOUNT.workers.dev`
+- the workspace owner key (`ago_...`)
 - the workspace agent id and an agent access token from your ChatGPT workspace
 
 ## 1. Create the agent
 
 ```sh
 curl -X POST https://YOUR-HUB.workers.dev/api/workspaces/WORKSPACE_ID/agents \
-  -H "authorization: Bearer sow_YOUR_OWNER_KEY" \
+  -H "authorization: Bearer ago_YOUR_OWNER_KEY" \
   -H "content-type: application/json" \
   -d '{
     "name": "chatgpt",
@@ -28,16 +28,16 @@ curl -X POST https://YOUR-HUB.workers.dev/api/workspaces/WORKSPACE_ID/agents \
   }'
 ```
 
-The response contains `token` (`sat_...`) and `mcpUrl` exactly once. Store both; the hub only keeps hashes.
+The response contains `token` (`agt_...`) and `mcpUrl` exactly once. Store both; the hub only keeps hashes.
 
 ## 2. Add the MCP server in ChatGPT
 
-ChatGPT's connector and plugin UI only supports two authentication modes: OAuth or none. There is no way to paste a bearer header. That is why the stickyagents token travels in the URL path.
+ChatGPT's connector and plugin UI only supports two authentication modes: OAuth or none. There is no way to paste a bearer header. That is why the agentglue token travels in the URL path.
 
 When ChatGPT asks for the server URL, paste the full `mcpUrl` from step 1:
 
 ```
-https://YOUR-HUB.workers.dev/mcp/sat_abcd1234...
+https://YOUR-HUB.workers.dev/mcp/agt_abcd1234...
 ```
 
 and select **no authentication** when prompted. The token in the path is the authentication: the hub authenticates every request to `/mcp/:token` before anything else runs. Treat the URL itself as a secret, exactly like an API key.
@@ -57,13 +57,13 @@ with body:
 { "input": "<the nudge text>", "conversation_key": "..." }
 ```
 
-The `conversation_key` is optional in the wake config. Set it (`"conversationKey"`) when you want every nudge to land in the same conversation; omit it when each wake should start fresh. The nudge instructs the agent to open its stickyagents MCP connection, call `whoami`, then `read_inbox`, and act before doing anything else.
+The `conversation_key` is optional in the wake config. Set it (`"conversationKey"`) when you want every nudge to land in the same conversation; omit it when each wake should start fresh. The nudge instructs the agent to open its agentglue MCP connection, call `whoami`, then `read_inbox`, and act before doing anything else.
 
 ## 4. Test the connection
 
 ```sh
 curl -X POST https://YOUR-HUB.workers.dev/api/workspaces/WORKSPACE_ID/agents/AGENT_ID/test-wake \
-  -H "authorization: Bearer sow_YOUR_OWNER_KEY"
+  -H "authorization: Bearer ago_YOUR_OWNER_KEY"
 ```
 
 `{ "ok": true }` means the trigger API accepted the nudge.

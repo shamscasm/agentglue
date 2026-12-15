@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { ActivityEntry, FeedEvent, HumanQuestion, Message, OutboxRow, PublicAgent, Task, Thread, Workspace } from "@stickyagents/shared";
+import type { ActivityEntry, FeedEvent, HumanQuestion, Message, OutboxRow, PublicAgent, Task, Thread, Workspace } from "@agentglue/shared";
 import { api, ApiError, type DashboardSession } from "./api.js";
 import { CreateWorkspace } from "./components/CreateWorkspace.js";
 import { ConnectScreen } from "./components/ConnectScreen.js";
 import { ConnectionBadge, TeamScreen, WorkspaceActions, type ConnectionState } from "./components/TeamScreen.js";
 import { shortId } from "./format.js";
 
-const STORAGE_KEY = "stickyagents.session";
+const STORAGE_KEY = "agentglue.session";
 
 type View = "team" | "connect";
 
@@ -236,7 +236,7 @@ export default function App() {
         <section className="setup-card">
           <div className="product-mark">
             <span className="mark-block">sa</span>
-            <span>stickyagents</span>
+            <span>agentglue</span>
           </div>
           <div className="setup-heading">
             <h1>Workspace key rejected</h1>
@@ -255,7 +255,7 @@ export default function App() {
       <aside className="side-rail">
         <div className="product-mark rail-mark">
           <span className="mark-block">sa</span>
-          <span>stickyagents</span>
+          <span>agentglue</span>
         </div>
         <nav className="rail-nav" aria-label="Dashboard">
           <button type="button" className={view === "team" ? "rail-item active" : "rail-item"} onClick={() => setView("team")}>

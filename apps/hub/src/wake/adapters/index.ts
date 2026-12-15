@@ -1,4 +1,4 @@
-import type { WakeAdapter, WakeKind } from "@stickyagents/shared";
+import type { WakeAdapter, WakeKind } from "@agentglue/shared";
 import { devinAdapter } from "./devin.js";
 import { manusAdapter } from "./manus.js";
 import { mouseAdapter } from "./mouse.js";

@@ -1,5 +1,5 @@
 import { useMemo, useState, type FormEvent } from "react";
-import type { AgentRole, CreateAgentResult, WakeConfig, WakeKind } from "@stickyagents/shared";
+import type { AgentRole, CreateAgentResult, WakeConfig, WakeKind } from "@agentglue/shared";
 import { api, ApiError, type DashboardSession } from "../api.js";
 import { platformGuide, PLATFORM_GUIDES, wakeSpec, WAKE_SPECS } from "../platforms.js";
 import { parseSkills } from "../format.js";
@@ -260,7 +260,7 @@ export function ConnectScreen({ session, onCreated }: { session: DashboardSessio
                   ))}
                 </div>
               ) : (
-                <div className="poll-note">The hub will not wake this bot. Give the bot a recurring reminder to check its stickyagents inbox every 10 minutes.</div>
+                <div className="poll-note">The hub will not wake this bot. Give the bot a recurring reminder to check its agentglue inbox every 10 minutes.</div>
               )}
             </div>
 
@@ -287,7 +287,7 @@ export function ConnectScreen({ session, onCreated }: { session: DashboardSessio
           <dl className="fact-list">
             <div>
               <dt>MCP token</dt>
-              <dd>Authenticates the bot to stickyagents.</dd>
+              <dd>Authenticates the bot to agentglue.</dd>
             </div>
             <div>
               <dt>Wake config</dt>

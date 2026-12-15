@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
-import { createFakeStore } from "@stickyagents/shared/testing";
-import { TOOL_NAMES } from "@stickyagents/shared";
+import { createFakeStore } from "@agentglue/shared/testing";
+import { TOOL_NAMES } from "@agentglue/shared";
 import { handleMcpRequest } from "../src/mcp/index.js";
 
 // Compatibility smoke test: drive the endpoint with the official MCP client
@@ -38,7 +38,7 @@ describe("official MCP client compatibility", () => {
     const { alpha, beta, fetchShim } = await setup();
     const client = await connect(fetchShim, alpha.token);
     try {
-      expect(client.getServerVersion()).toEqual({ name: "stickyagents", version: "0.1.0" });
+      expect(client.getServerVersion()).toEqual({ name: "agentglue", version: "0.1.0" });
       expect(client.getInstructions()).toContain("whoami");
 
       const tools = await client.listTools();

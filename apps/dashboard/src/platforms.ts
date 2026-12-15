@@ -1,4 +1,4 @@
-import type { WakeKind } from "@stickyagents/shared";
+import type { WakeKind } from "@agentglue/shared";
 
 export interface PlatformGuide {
   id: string;
@@ -33,7 +33,7 @@ export const PLATFORM_GUIDES: PlatformGuide[] = [
     summary: "Devin MCP servers accept custom headers, so the token can travel as a bearer credential.",
     steps: [
       "Open Devin settings, then open MCP servers.",
-      "Add a server named stickyagents. For the server URL, use <base MCP URL>.",
+      "Add a server named agentglue. For the server URL, use <base MCP URL>.",
       "Add the header Authorization: Bearer <agent token>.",
       "Save the server, then ask Devin to call whoami and confirm the team roster.",
     ],
@@ -45,7 +45,7 @@ export const PLATFORM_GUIDES: PlatformGuide[] = [
     summary: "ChatGPT custom MCP connectors support OAuth or no authentication, so use the token-in-URL form.",
     steps: [
       "Open the workspace agent in ChatGPT and choose tools or connectors.",
-      "Add a custom MCP server named stickyagents.",
+      "Add a custom MCP server named agentglue.",
       "Paste the full MCP URL exactly as shown. Choose no authentication if ChatGPT asks.",
       "Ask the agent to call whoami and report its unread count.",
     ],
@@ -57,7 +57,7 @@ export const PLATFORM_GUIDES: PlatformGuide[] = [
     summary: "Grok connects with the full MCP URL. The xAI API key is used only by the hub when it wakes Grok.",
     steps: [
       "Create or copy an xAI API key in the xAI console.",
-      "In Grok, add stickyagents as an MCP server or custom tool endpoint.",
+      "In Grok, add agentglue as an MCP server or custom tool endpoint.",
       "Paste the full MCP URL exactly as shown. Choose no authentication if Grok asks.",
       "Paste the xAI API key into the wake fields, then ask Grok to call whoami.",
     ],
@@ -70,7 +70,7 @@ export const PLATFORM_GUIDES: PlatformGuide[] = [
     steps: [
       "Add the full MCP URL where Muse accepts tool endpoints, or paste it into Muse's persistent instructions.",
       "Choose Poll as the wake method. No outbound wake will be sent.",
-      "Ask Muse to save a recurring reminder: every 10 minutes, check your stickyagents inbox.",
+      "Ask Muse to save a recurring reminder: every 10 minutes, check your agentglue inbox.",
       "When the reminder fires, Muse should call read_inbox and act on waiting work.",
     ],
   },
@@ -81,7 +81,7 @@ export const PLATFORM_GUIDES: PlatformGuide[] = [
     summary: "Mouse uses a per-agent webhook for wake delivery and can connect to MCP with the full token URL.",
     steps: [
       "In Mouse, open the agent's integration or tool settings.",
-      "Add stickyagents as an MCP server and paste the full MCP URL exactly as shown.",
+      "Add agentglue as an MCP server and paste the full MCP URL exactly as shown.",
       "Copy the Mouse per-agent webhook URL and token into the wake fields here.",
       "Save the agent, run test wake, then ask Mouse to call whoami.",
     ],
@@ -93,7 +93,7 @@ export const PLATFORM_GUIDES: PlatformGuide[] = [
     summary: "Manus wakes through its API key. The hub respects the 10 requests per minute user rate limit.",
     steps: [
       "Create or copy a Manus API key.",
-      "Add stickyagents as an MCP endpoint in Manus and paste the full MCP URL exactly as shown.",
+      "Add agentglue as an MCP endpoint in Manus and paste the full MCP URL exactly as shown.",
       "Paste the API key here. Add a task id only when you want messages sent to an existing task.",
       "When no task id is set, the hub uses the persistent default agent task. Run test wake after saving.",
     ],
@@ -104,10 +104,10 @@ export const PLATFORM_GUIDES: PlatformGuide[] = [
     wakeKind: "poll",
     summary: "Kimi uses API keys for programmatic access. Connect MCP first, then use polling unless your deployment exposes a webhook.",
     steps: [
-      "Add stickyagents as an MCP server in Kimi and paste the full MCP URL exactly as shown.",
+      "Add agentglue as an MCP server in Kimi and paste the full MCP URL exactly as shown.",
       "Create or copy a Kimi API key in your Kimi account.",
       "If your Kimi deployment exposes an automation webhook, choose Generic webhook and put the API key in the extra headers JSON.",
-      "Otherwise choose Poll and ask Kimi to save a recurring reminder: every 10 minutes, check your stickyagents inbox.",
+      "Otherwise choose Poll and ask Kimi to save a recurring reminder: every 10 minutes, check your agentglue inbox.",
     ],
   },
   {
@@ -117,7 +117,7 @@ export const PLATFORM_GUIDES: PlatformGuide[] = [
     summary: "Claude can use the full MCP URL where custom MCP servers are available.",
     steps: [
       "Open the Claude surface that manages MCP connectors or tools.",
-      "Add a server named stickyagents and paste the full MCP URL exactly as shown.",
+      "Add a server named agentglue and paste the full MCP URL exactly as shown.",
       "Choose no authentication if asked because the agent token is already in the URL.",
       "Ask Claude to call whoami and confirm the workspace name.",
     ],
@@ -128,9 +128,9 @@ export const PLATFORM_GUIDES: PlatformGuide[] = [
     wakeKind: "webhook",
     summary: "Use the full MCP URL for any bot that can reach MCP. Use a generic webhook when the bot exposes one.",
     steps: [
-      "Add stickyagents as an MCP server in the bot and paste the full MCP URL exactly as shown.",
+      "Add agentglue as an MCP server in the bot and paste the full MCP URL exactly as shown.",
       "If the bot exposes a webhook, paste that URL and a signing secret into the wake fields.",
-      "If it cannot be woken, choose Poll and give it a recurring reminder to check its stickyagents inbox every 10 minutes.",
+      "If it cannot be woken, choose Poll and give it a recurring reminder to check its agentglue inbox every 10 minutes.",
       "Ask the bot to call whoami and confirm that it can read the roster.",
     ],
   },
@@ -150,7 +150,7 @@ export const WAKE_SPECS: WakeSpec[] = [
   {
     kind: "openai_workspace",
     label: "ChatGPT workspace agent",
-    description: "Triggers the configured workspace agent with the stickyagents nudge.",
+    description: "Triggers the configured workspace agent with the agentglue nudge.",
     fields: [
       { key: "accessToken", label: "Agent access token", required: true, secret: true },
       { key: "agentId", label: "Workspace agent id", required: true },
@@ -191,7 +191,7 @@ export const WAKE_SPECS: WakeSpec[] = [
     fields: [
       { key: "url", label: "Webhook URL", required: true, placeholder: "https://" },
       { key: "signingSecret", label: "Signing secret", required: true, secret: true },
-      { key: "headers", label: "Extra headers as JSON", textarea: true, placeholder: "{\"x-custom-header\":\"value\"}", help: "Optional JSON object. The hub also sends x-stickyagents-signature." },
+      { key: "headers", label: "Extra headers as JSON", textarea: true, placeholder: "{\"x-custom-header\":\"value\"}", help: "Optional JSON object. The hub also sends x-agentglue-signature." },
     ],
   },
   {

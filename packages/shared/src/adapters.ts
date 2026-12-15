@@ -29,9 +29,9 @@ export interface WakeAdapter {
 // session messages at 2083 chars. It must tell the bot exactly what to do next.
 export function renderNudge(agentName: string, payload: InboxNudgePayload): string {
   const lines = [
-    `[stickyagents] ${agentName}, you have a new ${payload.reason === "message" ? "message" : payload.reason === "task_assigned" ? "task assignment" : payload.reason === "question_answered" ? "answer from the human" : "notification"} on your team hub.`,
+    `[agentglue] ${agentName}, you have a new ${payload.reason === "message" ? "message" : payload.reason === "task_assigned" ? "task assignment" : payload.reason === "question_answered" ? "answer from the human" : "notification"} on your team hub.`,
     `Summary: ${payload.summary}`,
-    `Open your stickyagents MCP connection now: call whoami, then read_inbox, and act on what you find (reply, claim, delegate, or log_activity). Do this before any other work.`,
+    `Open your agentglue MCP connection now: call whoami, then read_inbox, and act on what you find (reply, claim, delegate, or log_activity). Do this before any other work.`,
   ];
   return lines.join("\n").slice(0, 1800);
 }

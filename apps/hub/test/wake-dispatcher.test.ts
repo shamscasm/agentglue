@@ -1,5 +1,5 @@
-import type { WakeConfig } from "@stickyagents/shared";
-import { createFakeStore } from "@stickyagents/shared/testing";
+import type { WakeConfig } from "@agentglue/shared";
+import { createFakeStore } from "@agentglue/shared/testing";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Env } from "../src/env.js";
 import { dispatchOne, flushOutbox } from "../src/wake/index.js";

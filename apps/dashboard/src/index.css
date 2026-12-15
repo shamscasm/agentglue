@@ -17,7 +17,6 @@
   --green: #55c783;
   --amber: #dfaa4f;
   --red: #df6f6f;
-  --violet: #9a8fe8;
   --shadow: rgba(0, 0, 0, 0.42);
   --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
   --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
@@ -717,7 +716,7 @@ code,
   grid-template-columns: minmax(0, 1fr) auto;
   gap: 8px;
   border-bottom: 1px solid var(--line);
-  padding: 10px 11px;
+  padding: 9px 11px;
 }
 
 .roster-row:last-child {
@@ -756,9 +755,15 @@ code,
 }
 
 .row-actions {
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, auto));
   gap: 5px;
+  align-content: center;
+  justify-content: end;
+}
+
+.row-actions .wide-action {
+  grid-column: 1 / -1;
 }
 
 .status-pill {
@@ -1224,7 +1229,7 @@ code,
 }
 
 .drawer-header h2 {
-  font-size: 15px;
+  font-size: 16px;
 }
 
 .drawer-header p {
@@ -1466,6 +1471,17 @@ code,
   gap: 10px;
 }
 
+.roster-panel .token-reveal {
+  border-top: 1px solid var(--line);
+  padding: 10px 11px;
+}
+
+.token-note {
+  color: #e8c07a;
+  font-size: 11px;
+  line-height: 1.4;
+}
+
 @media (max-width: 1260px) {
   .team-grid {
     grid-template-columns: 280px minmax(360px, 1fr) 310px;
@@ -1556,6 +1572,7 @@ code,
   }
 
   .row-actions {
+    display: flex;
     flex-direction: row;
     justify-content: flex-end;
   }

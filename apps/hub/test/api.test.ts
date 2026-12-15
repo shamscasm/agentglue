@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { createFakeStore } from "@stickyagents/shared/testing";
-import type { Store, Workspace } from "@stickyagents/shared";
+import { createFakeStore } from "@agentglue/shared/testing";
+import type { Store, Workspace } from "@agentglue/shared";
 import { createApiRouter } from "../src/api/router.js";
 
 type ApiApp = ReturnType<typeof createApiRouter>;
@@ -41,7 +41,7 @@ describe("REST API", () => {
     const store = createFakeStore();
     const app = createApiRouter(store);
     const created = await createWorkspaceThroughApi(app);
-    expect(created.ownerKey).toMatch(/^sow_[a-f0-9]+$/);
+    expect(created.ownerKey).toMatch(/^ago_[a-f0-9]+$/);
     expect(created.workspace.name).toBe("API Team");
     expect("ownerKey" in created.workspace).toBe(false);
 
@@ -64,7 +64,7 @@ describe("REST API", () => {
     });
 
     const wrong = await app.request(`/api/workspaces/${workspace.id}`, {
-      headers: authHeaders("sow_wrong"),
+      headers: authHeaders("ago_wrong"),
     });
     expect(wrong.status).toBe(401);
     expect(await wrong.json()).toEqual({
@@ -96,7 +96,7 @@ describe("REST API", () => {
       token: string;
       mcpUrl: string;
     };
-    expect(created.token).toMatch(/^sat_/);
+    expect(created.token).toMatch(/^agt_/);
     expect(created.mcpUrl).toBe(`https://hub.test/mcp/${created.token}`);
     expect(created.agent.wake).toEqual({
       kind: "devin",
@@ -182,6 +182,19 @@ describe("REST API", () => {
     expect(thread?.createdBy).toBe("owner");
   });
 
+  it("creates a broadcast thread when the owner supplies only a subject", async () => {
+    const { store, app, workspace, ownerKey } = await setup();
+    const response = await app.request(
+      `/api/workspaces/${workspace.id}/messages`,
+      jsonRequest("POST", { subject: "team broadcast", toAgentId: null, body: "hello everyone" }, ownerKey),
+    );
+    expect(response.status).toBe(201);
+    const message = (await response.json()) as { threadId: string; toAgentId: string | null; format: string };
+    expect(message.toAgentId).toBeNull();
+    expect(message.format).toBe("text");
+    expect((await store.getThread(message.threadId))?.subject).toBe("team broadcast");
+  });
+
   it("answers human questions through the store", async () => {
     const { store, app, workspace, ownerKey } = await setup();
     const agent = await store.createAgent(workspace.id, { name: "alpha", platform: "devin" });
@@ -227,6 +240,17 @@ describe("REST API", () => {
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({ ok: true });
     expect(calls).toEqual([agent.agent.id]);
+  });
+
+  it("reports when the wake tester is not configured", async () => {
+    const { store, app, workspace, ownerKey } = await setup();
+    const agent = await store.createAgent(workspace.id, { name: "alpha", platform: "devin" });
+    const response = await app.request(
+      `/api/workspaces/${workspace.id}/agents/${agent.agent.id}/test-wake`,
+      { method: "POST", headers: authHeaders(ownerKey) },
+    );
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ ok: false, error: "wake tester is not configured" });
   });
 
   it("serves teamplay markdown by workspace slug without auth", async () => {
@@ -282,7 +306,7 @@ describe("REST API", () => {
     );
     expect(response.status).toBe(200);
     const rotated = (await response.json()) as { token: string };
-    expect(rotated.token).toMatch(/^sat_/);
+    expect(rotated.token).toMatch(/^agt_/);
     expect(await store.getAgentByToken(agent.token)).toBeNull();
     expect((await store.getAgentByToken(rotated.token))?.id).toBe(agent.agent.id);
   });

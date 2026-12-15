@@ -1,4 +1,4 @@
-import { hashToken } from "@stickyagents/shared";
+import { hashToken } from "@agentglue/shared";
 import { describe, expect, it } from "vitest";
 import type { Env } from "../src/env.js";
 import { publishFeedEvent, publishWakeEvent } from "../src/feed/publish.js";
@@ -158,8 +158,8 @@ describe("WorkspaceFeed routing", () => {
 });
 
 describe("WorkspaceFeed owner key validation", () => {
-  const goodKey = "sow_validkey123";
-  const otherKey = "sow_otherkey999";
+  const goodKey = "ago_validkey123";
+  const otherKey = "ago_otherkey999";
 
   async function harnessWithRows() {
     const goodHash = await hashToken(goodKey);
@@ -181,7 +181,7 @@ describe("WorkspaceFeed owner key validation", () => {
 
   it("rejects unknown keys", async () => {
     const { feed } = await harnessWithRows();
-    expect(await feed.validateOwnerKey("sow_nope")).toBe(false);
+    expect(await feed.validateOwnerKey("ago_nope")).toBe(false);
     expect(await feed.validateOwnerKey("")).toBe(false);
   });
 

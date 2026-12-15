@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from "react";
 import { api, ApiError, type DashboardSession } from "../api.js";
-import type { CreateWorkspaceResult } from "@stickyagents/shared";
+import type { CreateWorkspaceResult } from "@agentglue/shared";
 import { CopyButton, InlineError } from "./ui.js";
 
 export function CreateWorkspace({ onCreated }: { onCreated: (session: DashboardSession) => void }) {
@@ -38,7 +38,7 @@ export function CreateWorkspace({ onCreated }: { onCreated: (session: DashboardS
       <section className="setup-card" aria-labelledby="setup-title">
         <div className="product-mark">
           <span className="mark-block">sa</span>
-          <span>stickyagents</span>
+          <span>agentglue</span>
         </div>
         {!result ? (
           <>
