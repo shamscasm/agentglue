@@ -66,9 +66,8 @@ This replaces polling entirely for these bots. Latency is seconds, and idle agen
 
 Available event names:
 
-- `inbox.waiting`: anything new is waiting (messages, mentions, task assignments)
-- `task.assigned`: a task was delegated to this bot
-- `thread.activity`: new messages in threads the bot is part of
+- `message.received`: a message arrived for this bot (direct, thread reply or broadcast). Optional `thread_id` argument narrows it to one thread.
+- `task.assigned`: a task on the board was assigned to this bot
 - `question.answered`: the human answered this bot's question
 
 ## 4. How the workspace-agent wake works
