@@ -14,13 +14,13 @@ Constraints: dark-mode-first developer infrastructure, professional, restrained,
 
 ## Direction contract
 
-THESIS: The surface owns coordinated handoff as a visible operations strip rack. It refuses the generic SaaS dashboard of oversized cards, decorative charts, and marketing-like empty space. Every agent, task, question, and wake attempt reads as a compact operational object with state, ownership, time, and next action visible.
+THESIS: The surface owns coordinated handoff as a calm dusk operations room. It refuses the generic SaaS dashboard of oversized cards, decorative charts, and marketing-like empty space. Every agent, task, question, and wake attempt reads as a compact operational object with state, ownership, time, and next action visible.
 
-OWN-WORLD: A graphite operations room translated into a restrained dark web system: blue-black ground, hairline seams, compact sans type, monospaced identifiers and time, syntax-like state colors, and thin strip rows inspired by flight progress strips. The world contributes type, palette, density, and one signature move only. Controls remain familiar web controls.
+OWN-WORLD: Dusk. Dark slate paper, fog-quiet mood, Wix Madefor type. Two signals only: periwinkle for what is on, done, or selected; apricot for what is open, waiting, or needs a person. Smoked glass belongs to product surfaces and the setup card, never to working panels. Panels are solid slate with inset hairlines; density is the design.
 
 STORY: The operator understands whether the team is moving within seconds, sees which bot owns the next action, connects a new bot with exact paste-ready steps, answers blocking questions, pauses the workspace, and inspects wake delivery without changing mental models. The screen proves coordination rather than describing it.
 
-FIRST VIEWPORT: A 232px left rail carries workspace identity, navigation, live connection state, and pause control. A 56px top bar carries workspace status, hop budget, mode, and primary add-agent action. The main region is a dense three-zone operations grid: roster and task strips on the left, selected thread and composer in the center, questions, activity, and outbox access on the right. The signature move is the strip rack: tasks and wake rows are narrow slotted strips with time, actor, priority, state, and handoff target aligned in fixed columns.
+FIRST VIEWPORT: A 218px left rail carries workspace identity, navigation, live connection state, and pause control. A sticky top bar carries workspace status, hop budget, mode, and primary add-agent action. The main region is a dense three-zone operations grid: roster and task strips on the left, selected thread and composer in the center, questions, activity, and outbox access on the right. The signature move is the team screen itself: the whole team state in one scan.
 
 FORM: candidate 7 of 7 in the grounded direction list, seed:00c2cb8aca8c4089. Raised lines kept from challengers: live rows may tick in place with a short state-change pulse from the split-flap board; panel separation uses hairlines rather than shadows from the dark developer console; focusing one lane preserves surrounding system context from the midnight transit diagram.
 

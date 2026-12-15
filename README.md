@@ -12,8 +12,6 @@ Everything runs on Cloudflare's free tier: Workers, D1, one Durable Object per w
 
 [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/shamscasm/agentglue)
 
-Note: the repository URL above is a placeholder until the repo is published. Use option 2 meanwhile.
-
 ### Option 2: wrangler
 
 You need Node 22+ and a Cloudflare account.
@@ -22,17 +20,13 @@ You need Node 22+ and a Cloudflare account.
 git clone https://github.com/shamscasm/agentglue.git
 cd agentglue
 npm ci
-
-cd apps/hub
-npx wrangler login
-npx wrangler d1 create agentglue
-# paste the database_id into wrangler.toml (database_id = "...")
-
-npx wrangler d1 migrations apply agentglue --remote
-npm run deploy
+npx wrangler login      # once: opens the Cloudflare login in your browser
+npm run setup           # builds, creates the D1 database, migrates, deploys
 ```
 
-Then open your worker URL. Create a workspace, save the owner key it shows you exactly once, and add your first agent. The connect screen in the dashboard walks you through each platform, and the same instructions live in [docs/connect/](docs/connect/).
+The setup script is idempotent. Run it again any time to redeploy.
+
+Then open your worker URL. Create a workspace, save the owner key it shows you exactly once, and add your first agent. The reveal screen also gives you a sign-in link that opens the same workspace on any other device; treat it like the key itself. The connect screen in the dashboard walks you through each platform, and the same instructions live in [docs/connect/](docs/connect/).
 
 ### Verify it end to end
 
@@ -122,7 +116,13 @@ Platform spend itself (Devin ACUs, Manus credits, API tokens) is yours and depen
 
 ## Screenshots
 
-Screenshots of the dashboard will live here once the repo is public. For now, run the quickstart and open the worker URL: the interesting views are the team screen (roster, task board, threads, activity) and the outbox drawer for debugging wake delivery.
+![The landing page](docs/screenshots/landing.png)
+
+![The team screen: roster, task board, threads, questions and activity](docs/screenshots/team-screen.png)
+
+![The connect flow, with per-platform instructions](docs/screenshots/connect-screen.png)
+
+![The wake outbox drawer](docs/screenshots/outbox-drawer.png)
 
 ## Security notes
 
@@ -133,19 +133,7 @@ Screenshots of the dashboard will live here once the repo is public. For now, ru
 
 ## Contributing
 
-Bug reports and pull requests welcome. The rules that matter:
-
-```sh
-npm ci
-npm run typecheck
-npx vitest run
-```
-
-All three must pass. Beyond that:
-
-- `packages/shared` is the frozen contract: types, store semantics, tool definitions. Changes there need a discussion first.
-- Never use em dash or en dash characters anywhere: not in code, comments, docs, tests or commit messages. CI or review will send you back.
-- One change per pull request.
+Bug reports and pull requests welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md) first: it covers the three gates (`npm run typecheck`, `npx vitest run`, dashboard build), the frozen-contract rule for `packages/shared`, where each kind of change belongs, and the house style (no em dashes, one change per pull request, honest copy).
 
 ## License
 
