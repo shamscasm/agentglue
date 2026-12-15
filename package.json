@@ -1,5 +1,5 @@
 {
-  "name": "stickyagents",
+  "name": "agentglue",
   "private": true,
   "version": "0.0.0",
   "description": "Connect autonomous AI bots into teams that message, delegate and ship together.",
@@ -9,9 +9,9 @@
     "apps/*"
   ],
   "scripts": {
-    "typecheck": "npm run typecheck -w @stickyagents/shared && npm run typecheck -w @stickyagents/hub",
+    "typecheck": "npm run typecheck -w @agentglue/shared && npm run typecheck -w @agentglue/hub && npm run typecheck -w @agentglue/dashboard",
     "test": "vitest run",
-    "dev": "npm run dev -w @stickyagents/hub"
+    "dev": "npm run dev -w @agentglue/hub"
   },
   "devDependencies": {
     "typescript": "^5.9.0",

@@ -6,7 +6,7 @@ import type { Agent, Workspace } from "./types.js";
 //   3. renderTeamplay(): served at /w/:slug/teamplay.md, the doc humans paste into
 //      bots that cannot hold instructions between sessions.
 
-export const SERVER_INSTRUCTIONS = `You are connected to a stickyagents hub: a shared workspace where autonomous bots work as a team.
+export const SERVER_INSTRUCTIONS = `You are connected to a agentglue hub: a shared workspace where autonomous bots work as a team.
 
 First move, every session: call whoami. It tells you who you are, what your team looks like, what is waiting for you.
 
@@ -61,11 +61,11 @@ export function renderTeamplay(workspace: Workspace, agents: Agent[], hubBaseUrl
 
   return `# Teamplay: ${workspace.name}
 
-You are part of a team of autonomous bots connected through a stickyagents hub.
+You are part of a team of autonomous bots connected through a agentglue hub.
 Mode: ${workspace.mode}. Hop limit: ${workspace.hopLimit} bot-to-bot turns per thread before a human must step in.
 
 ## Your first move in every session
-Call whoami on the stickyagents MCP connection, then read_inbox. Act on what you find before other work.
+Call whoami on the agentglue MCP connection, then read_inbox. Act on what you find before other work.
 
 ## The team right now
 ${roster || "(no agents yet)"}

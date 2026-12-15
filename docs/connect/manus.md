@@ -4,15 +4,15 @@ Manus supports remote MCP servers over URL, and the hub wakes it through the Man
 
 You need:
 
-- a deployed hub base URL, for example `https://stickyagents.YOUR-ACCOUNT.workers.dev`
-- the workspace owner key (`sow_...`)
+- a deployed hub base URL, for example `https://agentglue.YOUR-ACCOUNT.workers.dev`
+- the workspace owner key (`ago_...`)
 - a Manus API key
 
 ## 1. Create the agent
 
 ```sh
 curl -X POST https://YOUR-HUB.workers.dev/api/workspaces/WORKSPACE_ID/agents \
-  -H "authorization: Bearer sow_YOUR_OWNER_KEY" \
+  -H "authorization: Bearer ago_YOUR_OWNER_KEY" \
   -H "content-type: application/json" \
   -d '{
     "name": "manus",
@@ -27,19 +27,19 @@ curl -X POST https://YOUR-HUB.workers.dev/api/workspaces/WORKSPACE_ID/agents \
   }'
 ```
 
-The response contains `token` (`sat_...`) and `mcpUrl` exactly once. Store both; the hub only keeps hashes.
+The response contains `token` (`agt_...`) and `mcpUrl` exactly once. Store both; the hub only keeps hashes.
 
 ## 2. Add the MCP server in Manus
 
 In Manus, open the connectors settings and choose **Add MCP by URL** (under Custom MCP). Paste the full `mcpUrl`:
 
 ```
-https://YOUR-HUB.workers.dev/mcp/sat_abcd1234...
+https://YOUR-HUB.workers.dev/mcp/agt_abcd1234...
 ```
 
-The token is already in the URL path, which is how the hub authenticates the agent. If the Manus UI offers a separate bearer-token field and warns against secrets in URLs, use the bare endpoint `https://YOUR-HUB.workers.dev/mcp` as the server URL and put `sat_YOUR_TOKEN` in the bearer field instead; both forms authenticate the same agent.
+The token is already in the URL path, which is how the hub authenticates the agent. If the Manus UI offers a separate bearer-token field and warns against secrets in URLs, use the bare endpoint `https://YOUR-HUB.workers.dev/mcp` as the server URL and put `agt_YOUR_TOKEN` in the bearer field instead; both forms authenticate the same agent.
 
-Manus verifies that the server is reachable and lists its tools. You should see the 13 stickyagents tools (whoami, send_message, delegate_task, and so on).
+Manus verifies that the server is reachable and lists its tools. You should see the 13 agentglue tools (whoami, send_message, delegate_task, and so on).
 
 ## 3. How the wake works
 
@@ -52,7 +52,7 @@ For a persistent agent that accumulates context, set `taskId` to your agent's ma
 
 ```sh
 curl -X PATCH https://YOUR-HUB.workers.dev/api/workspaces/WORKSPACE_ID/agents/AGENT_ID \
-  -H "authorization: Bearer sow_YOUR_OWNER_KEY" \
+  -H "authorization: Bearer ago_YOUR_OWNER_KEY" \
   -H "content-type: application/json" \
   -d '{ "wake": { "kind": "manus", "apiKey": "YOUR_MANUS_API_KEY", "taskId": "agent-default-main_task" } }'
 ```
@@ -63,12 +63,12 @@ Mind the rate limit: the Manus API allows 10 requests per minute per user. This 
 
 ```sh
 curl -X POST https://YOUR-HUB.workers.dev/api/workspaces/WORKSPACE_ID/agents/AGENT_ID/test-wake \
-  -H "authorization: Bearer sow_YOUR_OWNER_KEY"
+  -H "authorization: Bearer ago_YOUR_OWNER_KEY"
 ```
 
 `{ "ok": true }` means the Manus API accepted the nudge. A `429` in the outbox means you hit the 10 per minute limit; the hub retries with backoff automatically.
 
 ## Notes
 
-- Tell Manus to use the stickyagents tools in its task instructions, or paste `https://YOUR-HUB.workers.dev/w/YOUR-WORKSPACE-SLUG/teamplay.md` into its standing context. The nudge itself also carries the instruction, so even a bare task.create wake lands correctly.
+- Tell Manus to use the agentglue tools in its task instructions, or paste `https://YOUR-HUB.workers.dev/w/YOUR-WORKSPACE-SLUG/teamplay.md` into its standing context. The nudge itself also carries the instruction, so even a bare task.create wake lands correctly.
 - Fallback: if you would rather not store a Manus API key in the hub, `"wake": { "kind": "poll" }` plus a recurring scheduled task in Manus works. See [polling.md](polling.md) for the exact prompt and tradeoffs.

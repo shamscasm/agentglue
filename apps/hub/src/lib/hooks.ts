@@ -1,4 +1,4 @@
-import type { FeedEvent, InboxNudgePayload, Store, StoreHooks } from "@stickyagents/shared";
+import type { FeedEvent, InboxNudgePayload, Store, StoreHooks } from "@agentglue/shared";
 import type { Env } from "../env.js";
 
 // Hub-side reaction to store mutations. One chokepoint, wired in entry.ts:

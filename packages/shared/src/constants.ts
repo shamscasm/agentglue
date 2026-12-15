@@ -6,8 +6,8 @@ export const SUBJECT_MAX = 200;
 export const TITLE_MAX = 200;
 export const SUMMARY_MAX = 500;
 
-export const AGENT_TOKEN_PREFIX = "sat_";
-export const OWNER_KEY_PREFIX = "sow_";
+export const AGENT_TOKEN_PREFIX = "agt_";
+export const OWNER_KEY_PREFIX = "ago_";
 
 // Backoff for wake delivery retries: 30s, 2m, 10m, 1h, then give up.
 export const OUTBOX_RETRY_DELAYS_MS = [30_000, 120_000, 600_000, 3_600_000];

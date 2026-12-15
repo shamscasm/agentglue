@@ -1,8 +1,8 @@
 // REST contract between the dashboard and the hub. The MCP endpoint is separate
 // (agents use it); these routes are for humans and workspace administration.
 //
-// Auth: the owner key is sent as "Authorization: Bearer sow_..." or as ?key= on
-// the websocket connect. Agent tokens (sat_) are NOT valid on these routes,
+// Auth: the owner key is sent as "Authorization: Bearer ago_..." or as ?key= on
+// the websocket connect. Agent tokens (agt_) are NOT valid on these routes,
 // except where marked "agent".
 //
 // All routes return JSON. Errors use the shape { error: { code, message } }

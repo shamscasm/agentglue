@@ -1,5 +1,5 @@
-import { renderNudge } from "@stickyagents/shared";
-import type { Agent, InboxNudgePayload, WakeConfig } from "@stickyagents/shared";
+import { renderNudge } from "@agentglue/shared";
+import type { Agent, InboxNudgePayload, WakeConfig } from "@agentglue/shared";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { devinAdapter } from "../src/wake/adapters/devin.js";
 import { manusAdapter } from "../src/wake/adapters/manus.js";
@@ -247,7 +247,7 @@ describe("webhookAdapter", () => {
     expect(parsed.agent).toEqual({ id: "ag_test1", name: "alpha" });
     expect(parsed.payload).toEqual(payload);
     const expectedSig = `sha256=${await hmacHex("secret123", body)}`;
-    expect(headers["x-stickyagents-signature"]).toBe(expectedSig);
+    expect(headers["x-agentglue-signature"]).toBe(expectedSig);
   });
 
   it("signs the exact raw body bytes", async () => {
@@ -256,7 +256,7 @@ describe("webhookAdapter", () => {
     const body = calls[0]!.init.body as string;
     // recompute over the untouched string; any reserialization would change the digest
     const sig = `sha256=${await hmacHex("secret123", body)}`;
-    expect(headersOf(calls[0]!)["x-stickyagents-signature"]).toBe(sig);
+    expect(headersOf(calls[0]!)["x-agentglue-signature"]).toBe(sig);
   });
 
   it("does not let user headers override the signature or content-type", async () => {
@@ -265,11 +265,11 @@ describe("webhookAdapter", () => {
       kind: "webhook",
       url: "https://hooks.example.com/wake/abc",
       signingSecret: "secret123",
-      headers: { "x-stickyagents-signature": "sha256=forged", "content-type": "text/plain" },
+      headers: { "x-agentglue-signature": "sha256=forged", "content-type": "text/plain" },
     };
     await webhookAdapter.wake(agentWith(evil), payload, { env: {} });
     const headers = headersOf(calls[0]!);
-    expect(headers["x-stickyagents-signature"]).not.toBe("sha256=forged");
+    expect(headers["x-agentglue-signature"]).not.toBe("sha256=forged");
     expect(headers["content-type"]).toBe("application/json");
   });
 
@@ -284,7 +284,7 @@ describe("webhookAdapter", () => {
     await webhookAdapter.wake(agentWith(evil), payload, { env: {} });
     const headers = headersOf(calls[0]!);
     const names = Object.keys(headers).map((h) => h.toLowerCase());
-    expect(names.filter((n) => n === "x-stickyagents-signature")).toHaveLength(1);
+    expect(names.filter((n) => n === "x-agentglue-signature")).toHaveLength(1);
     expect(names.filter((n) => n === "content-type")).toHaveLength(1);
     expect(headers["x-real"]).toBe("kept");
   });
@@ -303,7 +303,7 @@ describe("webhookAdapter", () => {
     });
     expect(res.ok).toBe(true);
     const body = calls[0]!.init.body as string;
-    expect(headersOf(calls[0]!)["x-stickyagents-signature"]).toBe(`sha256=${await hmacHex("envsecret", body)}`);
+    expect(headersOf(calls[0]!)["x-agentglue-signature"]).toBe(`sha256=${await hmacHex("envsecret", body)}`);
   });
 });
 

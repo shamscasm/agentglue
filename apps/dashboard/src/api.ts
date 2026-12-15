@@ -12,7 +12,7 @@ import type {
   TaskEvent,
   Thread,
   Workspace,
-} from "@stickyagents/shared";
+} from "@agentglue/shared";
 
 export interface DashboardSession {
   workspaceId: string;

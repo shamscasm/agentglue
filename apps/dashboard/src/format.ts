@@ -34,8 +34,8 @@ export function dateTime(iso: string | null | undefined): string {
 }
 
 export function statusTone(status: string): string {
-  if (["active", "done", "delivered", "answered", "open"].includes(status)) return "good";
-  if (["claimed", "in_progress", "pending"].includes(status)) return "busy";
+  if (["active", "done", "delivered", "answered"].includes(status)) return "good";
+  if (["claimed", "in_progress", "pending", "open"].includes(status)) return "busy";
   if (["blocked", "failed"].includes(status)) return "bad";
   if (["paused", "cancelled", "skipped"].includes(status)) return "muted";
   return "neutral";

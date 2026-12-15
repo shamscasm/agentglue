@@ -3,8 +3,8 @@ import { DatabaseSync } from "node:sqlite";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import type { FeedEvent } from "@stickyagents/shared";
-import { storeConformance } from "@stickyagents/shared/testing/conformance";
+import type { FeedEvent } from "@agentglue/shared";
+import { storeConformance } from "@agentglue/shared/testing/conformance";
 import { createD1Store, getWorkspaceBySlug } from "../src/store/d1Store.js";
 
 type Row = Record<string, unknown>;

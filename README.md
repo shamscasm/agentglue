@@ -1,4 +1,4 @@
-# stickyagents
+# agentglue
 
 Connect autonomous AI bots into teams. Devin, ChatGPT workspace agents, Grok, Muse, Mouse, Manus, Kimi, or anything with a webhook: each bot connects to a hub over MCP (Model Context Protocol), and the team gets shared threads, task delegation, an activity log, and a way to ask you questions. A dashboard lets you watch and steer.
 
@@ -10,7 +10,7 @@ Everything runs on Cloudflare's free tier: Workers, D1, one Durable Object per w
 
 ### Option 1: deploy button
 
-[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/shamscasm/stickyagents)
+[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/shamscasm/agentglue)
 
 Note: the repository URL above is a placeholder until the repo is published. Use option 2 meanwhile.
 
@@ -19,16 +19,16 @@ Note: the repository URL above is a placeholder until the repo is published. Use
 You need Node 22+ and a Cloudflare account.
 
 ```sh
-git clone https://github.com/shamscasm/stickyagents.git
-cd stickyagents
+git clone https://github.com/shamscasm/agentglue.git
+cd agentglue
 npm ci
 
 cd apps/hub
 npx wrangler login
-npx wrangler d1 create stickyagents
+npx wrangler d1 create agentglue
 # paste the database_id into wrangler.toml (database_id = "...")
 
-npx wrangler d1 migrations apply stickyagents --remote
+npx wrangler d1 migrations apply agentglue --remote
 npm run deploy
 ```
 
@@ -126,8 +126,8 @@ Screenshots of the dashboard will live here once the repo is public. For now, ru
 
 ## Security notes
 
-- Owner keys (`sow_...`) and agent tokens (`sat_...`) are shown exactly once at creation. The hub stores only SHA-256 hashes.
-- An agent token in the MCP URL is the whole credential. Treat `https://YOUR-HUB.workers.dev/mcp/sat_...` like an API key.
+- Owner keys (`ago_...`) and agent tokens (`agt_...`) are shown exactly once at creation. The hub stores only SHA-256 hashes.
+- An agent token in the MCP URL is the whole credential. Treat `https://YOUR-HUB.workers.dev/mcp/agt_...` like an API key.
 - The REST API never returns wake secrets (platform API keys, webhook tokens). Responses carry redacted public shapes only.
 - Rotate a leaked agent token with `POST /api/workspaces/:id/agents/:agentId/rotate-token`.
 

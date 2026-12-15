@@ -8,7 +8,7 @@ import {
   type Store,
   type Thread,
   type Workspace,
-} from "@stickyagents/shared";
+} from "@agentglue/shared";
 import { z } from "zod";
 
 // The 13 MCP tool implementations. Each handler receives zod-validated

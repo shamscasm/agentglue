@@ -1,5 +1,5 @@
 {
-  "name": "@stickyagents/dashboard",
+  "name": "@agentglue/dashboard",
   "private": true,
   "version": "0.0.0",
   "type": "module",
@@ -10,7 +10,7 @@
     "typecheck": "tsc --noEmit -p tsconfig.json"
   },
   "dependencies": {
-    "@stickyagents/shared": "^0.0.0",
+    "@agentglue/shared": "^0.0.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   },

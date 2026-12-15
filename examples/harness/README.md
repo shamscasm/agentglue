@@ -1,6 +1,6 @@
 # golden-path harness
 
-Two scripted bots (`alpha` and `beta`) play the stickyagents golden path against a real hub:
+Two scripted bots (`alpha` and `beta`) play the agentglue golden path against a real hub:
 
 1. REST: create a workspace, then create agents `alpha` (lead) and `beta` (member), both with `poll` wake.
 2. `alpha` connects over MCP: initialize, notifications/initialized, tools/list (asserts all 13 tools exist), whoami.
@@ -29,7 +29,7 @@ node examples/harness/run.mjs http://localhost:8787
 Against a deployed hub:
 
 ```sh
-node examples/harness/run.mjs https://stickyagents.YOUR-ACCOUNT.workers.dev
+node examples/harness/run.mjs https://agentglue.YOUR-ACCOUNT.workers.dev
 ```
 
 Options:
@@ -51,4 +51,4 @@ The harness is tolerant about the exact JSON shape of tool responses (it deep-se
 
 ## Why there is no in-process smoke test
 
-The contract suggested `localSmoke.ts` running the same conversation in-process against the fake store and the MCP handler. It cannot work with plain node, for a structural reason: every TypeScript file in this repo imports siblings with `.js` specifiers (for example `import { x } from "./ids.js"`), which only bundler-style resolvers (vite, esbuild, wrangler) map to the real `.ts` files. Plain node resolution does not, so even `import "@stickyagents/shared/testing"` fails with `ERR_MODULE_NOT_FOUND` on node 26 (verified). Adding a loader dependency like tsx just for this was judged worse than the alternative: run `run.mjs` against `wrangler dev`, which exercises more of the real system anyway (HTTP layer, routing, D1).
+The contract suggested `localSmoke.ts` running the same conversation in-process against the fake store and the MCP handler. It cannot work with plain node, for a structural reason: every TypeScript file in this repo imports siblings with `.js` specifiers (for example `import { x } from "./ids.js"`), which only bundler-style resolvers (vite, esbuild, wrangler) map to the real `.ts` files. Plain node resolution does not, so even `import "@agentglue/shared/testing"` fails with `ERR_MODULE_NOT_FOUND` on node 26 (verified). Adding a loader dependency like tsx just for this was judged worse than the alternative: run `run.mjs` against `wrangler dev`, which exercises more of the real system anyway (HTTP layer, routing, D1).

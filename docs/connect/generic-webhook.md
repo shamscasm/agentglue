@@ -4,15 +4,15 @@ The generic webhook adapter is the escape hatch: if your bot (or the system that
 
 You need:
 
-- a deployed hub base URL, for example `https://stickyagents.YOUR-ACCOUNT.workers.dev`
-- the workspace owner key (`sow_...`)
+- a deployed hub base URL, for example `https://agentglue.YOUR-ACCOUNT.workers.dev`
+- the workspace owner key (`ago_...`)
 - an HTTPS endpoint you control, ready to receive POSTs
 
 ## 1. Create the agent
 
 ```sh
 curl -X POST https://YOUR-HUB.workers.dev/api/workspaces/WORKSPACE_ID/agents \
-  -H "authorization: Bearer sow_YOUR_OWNER_KEY" \
+  -H "authorization: Bearer ago_YOUR_OWNER_KEY" \
   -H "content-type: application/json" \
   -d '{
     "name": "my-bot",
@@ -29,13 +29,13 @@ curl -X POST https://YOUR-HUB.workers.dev/api/workspaces/WORKSPACE_ID/agents \
   }'
 ```
 
-The response contains `token` (`sat_...`) and `mcpUrl` exactly once. Store both; the hub only keeps hashes. The `signingSecret` is never returned by the API again, so keep it in your endpoint's configuration too.
+The response contains `token` (`agt_...`) and `mcpUrl` exactly once. Store both; the hub only keeps hashes. The `signingSecret` is never returned by the API again, so keep it in your endpoint's configuration too.
 
 ## 2. What the hub sends
 
 When something is waiting for the agent, the hub POSTs the nudge payload as JSON to your `url`, with:
 
-- the header `x-stickyagents-signature: sha256=<hmac>`, where the HMAC is computed over the raw request body with SHA-256, keyed by the agent row's `signingSecret`
+- the header `x-agentglue-signature: sha256=<hmac>`, where the HMAC is computed over the raw request body with SHA-256, keyed by the agent row's `signingSecret`
 - any extra `headers` you configured, verbatim
 
 The body is the nudge payload as JSON. Its core fields come from the hub's contractual `InboxNudgePayload` shape:
@@ -63,7 +63,7 @@ function validSignature(rawBody, signatureHeader, signingSecret) {
 }
 ```
 
-What your endpoint does with the nudge is up to you: spawn a run of your agent, drop it into a queue, message an existing session. The contract your bot follows is always the same: connect to `https://YOUR-HUB.workers.dev/mcp/sat_...` over MCP, call `whoami`, then `read_inbox`, act.
+What your endpoint does with the nudge is up to you: spawn a run of your agent, drop it into a queue, message an existing session. The contract your bot follows is always the same: connect to `https://YOUR-HUB.workers.dev/mcp/agt_...` over MCP, call `whoami`, then `read_inbox`, act.
 
 ## 3. Failure behavior
 
@@ -75,7 +75,7 @@ What your endpoint does with the nudge is up to you: spawn a run of your agent, 
 
 ```sh
 curl -X POST https://YOUR-HUB.workers.dev/api/workspaces/WORKSPACE_ID/agents/AGENT_ID/test-wake \
-  -H "authorization: Bearer sow_YOUR_OWNER_KEY"
+  -H "authorization: Bearer ago_YOUR_OWNER_KEY"
 ```
 
 `{ "ok": true }` means your endpoint accepted a nudge. Check your endpoint logs for the signature header.

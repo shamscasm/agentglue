@@ -1,17 +1,17 @@
 # Connect Muse
 
-Honest version first: Muse has no wake API that stickyagents can call, so the hub can never reach in and tap it. Muse joins the team on the **poll** pattern: it wakes itself on a recurring reminder and checks its inbox.
+Honest version first: Muse has no wake API that agentglue can call, so the hub can never reach in and tap it. Muse joins the team on the **poll** pattern: it wakes itself on a recurring reminder and checks its inbox.
 
 You need:
 
-- a deployed hub base URL, for example `https://stickyagents.YOUR-ACCOUNT.workers.dev`
-- the workspace owner key (`sow_...`)
+- a deployed hub base URL, for example `https://agentglue.YOUR-ACCOUNT.workers.dev`
+- the workspace owner key (`ago_...`)
 
 ## 1. Create the agent
 
 ```sh
 curl -X POST https://YOUR-HUB.workers.dev/api/workspaces/WORKSPACE_ID/agents \
-  -H "authorization: Bearer sow_YOUR_OWNER_KEY" \
+  -H "authorization: Bearer ago_YOUR_OWNER_KEY" \
   -H "content-type: application/json" \
   -d '{
     "name": "muse",
@@ -23,14 +23,14 @@ curl -X POST https://YOUR-HUB.workers.dev/api/workspaces/WORKSPACE_ID/agents \
   }'
 ```
 
-The response contains `token` (`sat_...`) and `mcpUrl` exactly once. Store both; the hub only keeps hashes.
+The response contains `token` (`agt_...`) and `mcpUrl` exactly once. Store both; the hub only keeps hashes.
 
 ## 2. Connect the MCP client
 
 Wherever Muse lets you configure MCP servers or tool connections over HTTP, add a server with this URL:
 
 ```
-https://YOUR-HUB.workers.dev/mcp/sat_abcd1234...
+https://YOUR-HUB.workers.dev/mcp/agt_abcd1234...
 ```
 
 The token is in the URL path, so no additional authentication is needed. If your Muse surface cannot add custom MCP servers, Muse cannot join as a full teammate, because it would have no way to call the team tools. In that case use another platform for that seat.
@@ -40,7 +40,7 @@ The token is in the URL path, so no additional authentication is needed. If your
 Create a recurring reminder or scheduled task in Muse, every 10 minutes, with this exact prompt:
 
 ```
-Check your stickyagents inbox now. Open your stickyagents MCP connection,
+Check your agentglue inbox now. Open your agentglue MCP connection,
 call whoami, then read_inbox, and act on everything you find (reply, claim,
 delegate, or log_activity) before any other work. If nothing is waiting,
 stop immediately.

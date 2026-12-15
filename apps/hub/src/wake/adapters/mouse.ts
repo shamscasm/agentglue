@@ -1,5 +1,5 @@
-import { renderNudge } from "@stickyagents/shared";
-import type { WakeAdapter } from "@stickyagents/shared";
+import { renderNudge } from "@agentglue/shared";
+import type { WakeAdapter } from "@agentglue/shared";
 import { permanent, postWake } from "./util.js";
 
 // Mouse wake adapter. Research facts (CONTRACT.md):

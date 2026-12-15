@@ -1,4 +1,4 @@
-import type { WakeResult } from "@stickyagents/shared";
+import type { WakeResult } from "@agentglue/shared";
 
 // Shared HTTP plumbing for wake adapters. Every outbound call is a POST with
 // an 8 second timeout, and every failure is classified the same way:

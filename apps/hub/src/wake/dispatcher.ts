@@ -1,6 +1,6 @@
-import { nowIso, OUTBOX_MAX_ATTEMPTS, OUTBOX_RETRY_DELAYS_MS } from "@stickyagents/shared";
+import { nowIso, OUTBOX_MAX_ATTEMPTS, OUTBOX_RETRY_DELAYS_MS } from "@agentglue/shared";
 import type { Env } from "../env.js";
-import type { InboxNudgePayload, OutboxRow, Store, WakeResult } from "@stickyagents/shared";
+import type { InboxNudgePayload, OutboxRow, Store, WakeResult } from "@agentglue/shared";
 import { publishWakeEvent } from "../feed/publish.js";
 import { wakeAdapters } from "./adapters/index.js";
 

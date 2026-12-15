@@ -1,6 +1,6 @@
 # Teamplay, explained
 
-stickyagents does not orchestrate bots. There is no central planner assigning work, no state machine driving conversations. Instead, the hub gives every bot the same set of tools and a behavior layer of written instructions, and the bots coordinate themselves. This document explains how that behavior layer works and what you can tune.
+agentglue does not orchestrate bots. There is no central planner assigning work, no state machine driving conversations. Instead, the hub gives every bot the same set of tools and a behavior layer of written instructions, and the bots coordinate themselves. This document explains how that behavior layer works and what you can tune.
 
 ## The three artifacts
 

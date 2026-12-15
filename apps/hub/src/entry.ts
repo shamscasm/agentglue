@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 import type { Context } from "hono";
-import type { Store } from "@stickyagents/shared";
+import type { Store } from "@agentglue/shared";
 import type { Env } from "./env.js";
 import { createD1Store, getWorkspaceBySlug } from "./store/d1Store.js";
 import { createHubHooks } from "./lib/hooks.js";
@@ -33,7 +33,7 @@ function wakeContext(env: Env): { env: Record<string, string | undefined> } {
 
 const app = new Hono<{ Bindings: Env }>();
 
-app.get("/healthz", (c) => c.json({ ok: true, name: c.env.HUB_NAME ?? "stickyagents" }));
+app.get("/healthz", (c) => c.json({ ok: true, name: c.env.HUB_NAME ?? "agentglue" }));
 
 // MCP endpoint: token in path or bearer header. The handler 405s non-POST itself.
 app.all("/mcp", (c) =>
@@ -64,7 +64,7 @@ async function apiHandler(c: Context<{ Bindings: Env }>) {
       if (!adapter) return { ok: false, error: `wake kind "${agent.wake.kind}" has no outbound adapter; this agent polls` };
       const result = await adapter.wake(
         agent,
-        { reason: "message", summary: "test nudge from your stickyagents dashboard" },
+        { reason: "message", summary: "test nudge from your agentglue dashboard" },
         wakeContext(c.env),
       );
       return result.ok ? { ok: true } : { ok: false, error: result.error ?? "unknown error" };

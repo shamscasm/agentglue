@@ -3,7 +3,7 @@ import type { Store } from "../store.js";
 
 // The conformance suite every Store implementation must pass. Run it against a
 // candidate with:
-//   import { storeConformance } from "@stickyagents/shared/testing/conformance";
+//   import { storeConformance } from "@agentglue/shared/testing/conformance";
 //   storeConformance("d1", () => createD1Store(...));
 export function storeConformance(label: string, makeStore: () => Promise<Store> | Store) {
   describe(`Store conformance: ${label}`, () => {
@@ -18,7 +18,7 @@ export function storeConformance(label: string, makeStore: () => Promise<Store> 
     it("creates workspaces and verifies owner keys", async () => {
       const { store, workspace, ownerKey } = await setup();
       expect(await store.verifyOwnerKey(workspace.id, ownerKey)).toBe(true);
-      expect(await store.verifyOwnerKey(workspace.id, "sow_wrong")).toBe(false);
+      expect(await store.verifyOwnerKey(workspace.id, "ago_wrong")).toBe(false);
       expect((await store.getWorkspace(workspace.id))?.name).toBe("Test Team");
     });
 

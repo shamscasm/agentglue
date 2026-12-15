@@ -5,7 +5,7 @@ import {
   newOwnerKey,
   nowIso,
   publicAgent,
-} from "@stickyagents/shared";
+} from "@agentglue/shared";
 import type {
   ActivityEntry,
   Agent,
@@ -20,7 +20,7 @@ import type {
   Thread,
   WakeConfig,
   Workspace,
-} from "@stickyagents/shared";
+} from "@agentglue/shared";
 
 interface WorkspaceRow {
   id: string;
@@ -569,8 +569,8 @@ export function createD1Store(db: D1Database, hooks?: StoreHooks): Store {
       let sql = "SELECT * FROM threads WHERE workspace_id = ?";
       if (opts?.cursor) {
         const cursor = await first<{ last_message_at: string; seq: number }>(
-          "SELECT last_message_at, rowid AS seq FROM threads WHERE id = ?",
-          [opts.cursor],
+          "SELECT last_message_at, rowid AS seq FROM threads WHERE id = ? AND workspace_id = ?",
+          [opts.cursor, workspaceId],
         );
         if (cursor) {
           sql += " AND (last_message_at < ? OR (last_message_at = ? AND rowid < ?))";
@@ -716,7 +716,18 @@ export function createD1Store(db: D1Database, hooks?: StoreHooks): Store {
       const messages = rows.map(messageFromRow);
       const markRead = opts?.markRead ?? true;
       if (markRead && messages.length) {
-        await run("UPDATE agents SET read_cursor = ? WHERE id = ?", [messages[messages.length - 1]!.id, agentId]);
+        const newestId = messages[messages.length - 1]!.id;
+        await run(
+          `UPDATE agents
+           SET read_cursor = ?
+           WHERE id = ?
+             AND (
+               read_cursor IS NULL
+               OR COALESCE((SELECT rowid FROM messages WHERE id = read_cursor), 0)
+                  < COALESCE((SELECT rowid FROM messages WHERE id = ?), 0)
+             )`,
+          [newestId, agentId, newestId],
+        );
       }
       return messages;
     },
@@ -802,8 +813,8 @@ export function createD1Store(db: D1Database, hooks?: StoreHooks): Store {
       }
       if (opts?.cursor) {
         const cursor = await first<{ created_at: string; seq: number }>(
-          "SELECT created_at, rowid AS seq FROM tasks WHERE id = ?",
-          [opts.cursor],
+          "SELECT created_at, rowid AS seq FROM tasks WHERE id = ? AND workspace_id = ?",
+          [opts.cursor, workspaceId],
         );
         if (cursor) {
           sql += " AND (created_at < ? OR (created_at = ? AND rowid < ?))";

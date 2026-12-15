@@ -1,10 +1,10 @@
-import { renderNudge } from "@stickyagents/shared";
-import type { WakeAdapter } from "@stickyagents/shared";
+import { renderNudge } from "@agentglue/shared";
+import type { WakeAdapter } from "@agentglue/shared";
 import { hmacSha256Hex, permanent, postWake } from "./util.js";
 
 // Generic webhook wake adapter. Research facts (CONTRACT.md):
 //   POST the nudge payload JSON to the configured URL with header
-//   x-stickyagents-signature: sha256=<hmac>, the HMAC key being the row's
+//   x-agentglue-signature: sha256=<hmac>, the HMAC key being the row's
 //   signingSecret, plus any user headers.
 // The HMAC is computed over the exact raw body bytes so receivers can verify
 // it before parsing. User-supplied headers are applied first; content-type
@@ -34,11 +34,11 @@ export const webhookAdapter: WakeAdapter = {
     const headers: Record<string, string> = {};
     for (const [name, value] of Object.entries(wake.headers ?? {})) {
       const lower = name.toLowerCase();
-      if (lower === "content-type" || lower === "x-stickyagents-signature") continue;
+      if (lower === "content-type" || lower === "x-agentglue-signature") continue;
       headers[name] = value;
     }
     headers["content-type"] = "application/json";
-    headers["x-stickyagents-signature"] = `sha256=${signature}`;
+    headers["x-agentglue-signature"] = `sha256=${signature}`;
     return postWake(wake.url, { headers, body });
   },
 };
