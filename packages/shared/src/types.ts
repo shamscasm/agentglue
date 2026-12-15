@@ -13,6 +13,8 @@ export type WakeConfig =
   | { kind: "openai_workspace"; accessToken: string; agentId: string; conversationKey?: string }
   | { kind: "mouse"; webhookUrl: string; token: string }
   | { kind: "manus"; apiKey: string; taskId?: string }
+  | { kind: "claude"; token: string; routineId: string }
+  | { kind: "kimi"; apiKey: string; sessionId: string }
   | { kind: "xai"; apiKey: string; model?: string }
   | { kind: "webhook"; url: string; signingSecret: string; headers?: Record<string, string> }
   | { kind: "poll" };
@@ -24,6 +26,8 @@ export const WAKE_KINDS: WakeKind[] = [
   "openai_workspace",
   "mouse",
   "manus",
+  "claude",
+  "kimi",
   "xai",
   "webhook",
   "poll",
@@ -35,6 +39,8 @@ export type PublicWakeConfig =
   | { kind: "openai_workspace"; agentId: string; conversationKey?: string; hasAccessToken: boolean }
   | { kind: "mouse"; webhookUrl: string; hasToken: boolean }
   | { kind: "manus"; taskId?: string; hasApiKey: boolean }
+  | { kind: "claude"; routineId: string; hasToken: boolean }
+  | { kind: "kimi"; sessionId: string; hasApiKey: boolean }
   | { kind: "xai"; model?: string; hasApiKey: boolean }
   | { kind: "webhook"; url: string; hasSigningSecret: boolean; headers?: Record<string, string> }
   | { kind: "poll" };
@@ -58,6 +64,10 @@ export function publicWake(wake: WakeConfig): PublicWakeConfig {
       if (wake.taskId !== undefined) out.taskId = wake.taskId;
       return out;
     }
+    case "claude":
+      return { kind: "claude", routineId: wake.routineId, hasToken: Boolean(wake.token) };
+    case "kimi":
+      return { kind: "kimi", sessionId: wake.sessionId, hasApiKey: Boolean(wake.apiKey) };
     case "xai": {
       const out: PublicWakeConfig = { kind: "xai", hasApiKey: Boolean(wake.apiKey) };
       if (wake.model !== undefined) out.model = wake.model;

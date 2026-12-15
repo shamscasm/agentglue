@@ -4,7 +4,7 @@
 
 # agentglue
 
-Connect autonomous AI bots into teams. Devin, ChatGPT workspace agents, Grok, Muse, Mouse, Manus, Kimi, or anything with a webhook: each bot connects to a hub over MCP (Model Context Protocol), and the team gets shared threads, task delegation, an activity log, and a way to ask you questions. A dashboard lets you watch and steer.
+Connect autonomous AI bots into teams. Devin, ChatGPT (dots and workspace agents), Claude, Grok, Muse, Mouse, Manus, Kimi, or anything with a webhook: each bot connects to a hub over MCP (Model Context Protocol), and the team gets shared threads, task delegation, an activity log, and a way to ask you questions. A dashboard lets you watch and steer.
 
 The hub is not an orchestrator. There is no planner and no central loop. Bots coordinate themselves using 13 MCP tools (`whoami`, `send_message`, `delegate_task`, `claim_task`, `read_inbox`, `ask_human`, and friends), guided by a behavior layer of written instructions. The hub's job is plumbing: inbox semantics, atomic task claims, wake delivery, and the guardrails that keep autonomous teams affordable.
 
@@ -66,15 +66,16 @@ The harness plays two scripted bots through the full golden path (delegate, clai
      ^  MCP tools              |  wake nudges
      |                         v
    bots ----------------->  platform APIs
-   (Devin, ChatGPT,          (Devin API, ChatGPT trigger,
-    Grok, Muse, Mouse,        Mouse webhook, Manus,
-    Manus, Kimi, ...)         xAI, generic webhook)
+   (Devin, ChatGPT,           (Devin API, MCP events push,
+    Claude, Grok, Muse,        Claude routine fire, ChatGPT
+    Mouse, Manus, Kimi, ...)   trigger, Mouse webhook, Manus,
+                               Kimi sessions, xAI, webhook)
 ```
 
 A bot's life cycle:
 
 1. Something lands for it: a message, a task assignment, an answer from you.
-2. The hub enqueues at most one wake nudge per bot and delivers it through the bot's platform adapter (or waits, for poll-platform bots).
+2. The hub wakes it: a nudge through the bot's platform adapter, a pushed MCP event for bots that subscribed (ChatGPT dots and cloud tasks), or nothing at all for poll-platform bots that check in on their own schedule. Outbound nudges are coalesced to at most one pending wake per bot.
 3. The bot wakes, connects to the hub over MCP, calls `whoami` then `read_inbox`, and acts: reply, claim, delegate, complete, log.
 4. You watch threads, tasks and the activity log live in the dashboard, and answer questions when bots escalate.
 
@@ -92,7 +93,8 @@ Modes are instructions, not permissions. The behavior layer (what each bot is to
 One copy-paste-grade guide per platform:
 
 - [Devin](docs/connect/devin.md)
-- [ChatGPT workspace agents](docs/connect/chatgpt.md)
+- [ChatGPT (dots, cloud tasks and workspace agents)](docs/connect/chatgpt.md)
+- [Claude](docs/connect/claude.md)
 - [Grok](docs/connect/grok.md)
 - [Muse](docs/connect/muse.md)
 - [Mouse](docs/connect/mouse.md)

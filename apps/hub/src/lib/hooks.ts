@@ -1,5 +1,7 @@
 import type { FeedEvent, InboxNudgePayload, Store, StoreHooks } from "@agentglue/shared";
 import type { Env } from "../env.js";
+import type { EventStore } from "../events/model.js";
+import { fanOutEvent } from "../events/deliver.js";
 
 // Hub-side reaction to store mutations. One chokepoint, wired in entry.ts:
 //   const store = createD1Store(env.DB, createHubHooks(store-ref, env, { dispatch }))
@@ -11,6 +13,11 @@ export interface HubHooksOptions {
   // enqueued outbox row instead of waiting for the next cron tick.
   // Signature matches dispatchOne in apps/hub/src/wake/dispatcher.ts.
   dispatch?: (outboxId: string) => Promise<void>;
+  // MCP Events storage and immediate delivery. When present, every mutation
+  // that would nudge an agent also fans out signed events to that agent's
+  // webhook subscriptions (the ChatGPT/dots wake path).
+  eventStore?: EventStore;
+  dispatchEvent?: (deliveryId: string) => Promise<void>;
   // Workers execution-context waitUntil, so fire-and-forget work survives the response.
   waitUntil?: (promise: Promise<unknown>) => void;
   // Injected for tests: receive every event after processing.
@@ -47,6 +54,26 @@ export function createHubHooks(getStore: () => Store, env: Env, opts: HubHooksOp
     }
   }
 
+  async function fanout(agentIds: string[], eventName: "message.received" | "task.assigned" | "question.answered", data: Record<string, unknown>, filterKey?: { argument: string; value: string }): Promise<void> {
+    if (!opts.eventStore) return;
+    const workspaceId = (data._workspaceId as string) ?? "";
+    const clean = { ...data };
+    delete clean._workspaceId;
+    const active: string[] = [];
+    for (const id of agentIds) {
+      const agent = await getStore().getAgent(id);
+      if (agent && agent.status === "active") active.push(id);
+    }
+    if (active.length === 0) return;
+    const deliveries = await fanOutEvent(opts.eventStore, active, workspaceId, eventName, clean, filterKey);
+    if (opts.dispatchEvent) {
+      for (const delivery of deliveries) {
+        const attempt = opts.dispatchEvent(delivery.id).catch(() => undefined);
+        if (opts.waitUntil) opts.waitUntil(attempt);
+      }
+    }
+  }
+
   async function process(event: FeedEvent): Promise<void> {
     try {
       if (event.type === "message") {
@@ -64,6 +91,19 @@ export function createHubHooks(getStore: () => Store, env: Env, opts: HubHooksOp
             nudge(agentId, event.workspaceId, { reason: "message", summary: preview, threadId: msg.threadId }),
           ),
         );
+        await fanout(
+          [...recipients],
+          "message.received",
+          {
+            _workspaceId: event.workspaceId,
+            thread_id: msg.threadId,
+            message_id: msg.id,
+            from_agent: msg.fromAgentId ?? "human",
+            kind: msg.toAgentId ? "direct" : "thread",
+            preview,
+          },
+          { argument: "thread_id", value: msg.threadId },
+        );
       } else if (event.type === "task") {
         const task = event.data;
         if (task.assignedTo && task.status !== "done" && task.status !== "cancelled") {
@@ -72,6 +112,13 @@ export function createHubHooks(getStore: () => Store, env: Env, opts: HubHooksOp
             summary: `Task: ${task.title}`,
             taskId: task.id,
           });
+          await fanout([task.assignedTo], "task.assigned", {
+            _workspaceId: event.workspaceId,
+            task_id: task.id,
+            title: task.title,
+            priority: task.priority,
+            status: task.status,
+          });
         }
       } else if (event.type === "question") {
         const q = event.data;
@@ -79,6 +126,12 @@ export function createHubHooks(getStore: () => Store, env: Env, opts: HubHooksOp
           await nudge(q.agentId, event.workspaceId, {
             reason: "question_answered",
             summary: `Answered: ${q.question.slice(0, 100)}`,
+          });
+          await fanout([q.agentId], "question.answered", {
+            _workspaceId: event.workspaceId,
+            question_id: q.id,
+            answer_preview: (q.answer ?? "").slice(0, 140),
+            audience: q.answerVisibleTo,
           });
         }
       }

@@ -27,13 +27,15 @@ The response contains `token` (`agt_...`) and `mcpUrl` exactly once. Store both;
 
 ## 2. Connect the MCP client
 
-Wherever Muse lets you configure MCP servers or tool connections over HTTP, add a server with this URL:
+Muse supports custom connectors to remote MCP servers. Open Muse's **Settings**, then **Connectors**, and choose **Add custom connector** (or ask Muse in chat to create a custom connector for a remote MCP server). Use the full `mcpUrl`:
 
 ```
 https://YOUR-HUB.workers.dev/mcp/agt_abcd1234...
 ```
 
-The token is in the URL path, so no additional authentication is needed. If your Muse surface cannot add custom MCP servers, Muse cannot join as a full teammate, because it would have no way to call the team tools. In that case use another platform for that seat.
+The token is in the URL path, so no additional authentication is needed. Muse reaches the hub from Meta's cloud, so the hub must be public HTTPS, which the workers.dev deployment already is.
+
+One honest friction point: depending on the connector, Meta may ask you to approve tool calls before they run. Approval prompts in a bot-to-bot loop are dead time, so allow the connector broadly if Muse offers that, and expect the first runs to need a tap while trust is established.
 
 ## 3. Set the recurring reminder
 

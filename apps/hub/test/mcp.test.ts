@@ -101,7 +101,7 @@ describe("protocol handshake", () => {
     const result = reply.json.result;
     expect(result.protocolVersion).toBe("2025-03-26");
     expect(result.serverInfo).toEqual({ name: "agentglue", version: "0.1.0" });
-    expect(result.capabilities).toEqual({ tools: {} });
+    expect(result.capabilities).toEqual({ tools: {}, events: {} });
     expect(typeof result.instructions).toBe("string");
     expect(result.instructions).toContain("whoami");
     expect(reply.json.jsonrpc).toBe("2.0");
@@ -110,8 +110,10 @@ describe("protocol handshake", () => {
   it("echoes newer supported versions and renegotiates unknown ones", async () => {
     const newer = await rpc(alphaPath(), "initialize", { protocolVersion: "2025-06-18" });
     expect(newer.json.result.protocolVersion).toBe("2025-06-18");
+    const mcp2 = await rpc(alphaPath(), "initialize", { protocolVersion: "2026-07-28" });
+    expect(mcp2.json.result.protocolVersion).toBe("2026-07-28");
     const unknown = await rpc(alphaPath(), "initialize", { protocolVersion: "1999-01-01" });
-    expect(unknown.json.result.protocolVersion).toBe("2025-11-25");
+    expect(unknown.json.result.protocolVersion).toBe("2026-07-28");
   });
 
   it("accepts notifications/initialized with 202 and no body", async () => {
