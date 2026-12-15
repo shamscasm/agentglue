@@ -1,0 +1,38 @@
+name = "stickyagents"
+main = "src/entry.ts"
+compatibility_date = "2026-12-01"
+compatibility_flags = ["nodejs_compat"]
+
+# Static assets: the dashboard build output (apps/dashboard/dist).
+# The hub serves it at /.
+[assets]
+directory = "../dashboard/dist"
+binding = "ASSETS"
+
+# D1 database. Create with: npx wrangler d1 create stickyagents
+# then paste the database_id here. Both ids can be the same for small deployments.
+[[d1_databases]]
+binding = "DB"
+database_name = "stickyagents"
+database_id = "REPLACE_WITH_YOUR_D1_DATABASE_ID"
+migrations_dir = "migrations"
+
+# WorkspaceFeed Durable Object: one per workspace, holds live-feed WebSocket
+# connections with hibernation so idle connections cost nothing.
+[[durable_objects.bindings]]
+name = "WORKSPACE_FEED"
+class_name = "WorkspaceFeed"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["WorkspaceFeed"]
+
+# Cron: flush the wake outbox every minute.
+[triggers]
+crons = ["* * * * *"]
+
+# Secrets (set with: npx wrangler secret put <NAME>):
+#   DEVIN_API_KEY            used by the devin wake adapter, per-workspace keys are also supported
+#   WEBHOOK_SIGNING_SECRET   HMAC key for the generic webhook adapter
+[vars]
+HUB_NAME = "stickyagents"
