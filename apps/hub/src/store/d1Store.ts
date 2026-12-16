@@ -467,8 +467,8 @@ export function createD1Store(db: D1Database, hooks?: StoreHooks): Store & impor
       await run(
         `INSERT INTO agents (
           id, workspace_id, name, platform, role, description, skills_json,
-          status, wake_json, token_hash, read_cursor, last_seen_at, created_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          status, wake_json, token_hash, read_cursor, last_seen_at, created_at, lifecycle
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           row.id,
           row.workspace_id,
@@ -483,6 +483,7 @@ export function createD1Store(db: D1Database, hooks?: StoreHooks): Store & impor
           row.read_cursor,
           row.last_seen_at,
           row.created_at,
+          row.status,
         ],
       );
       const agent = agentFromRow(row);
@@ -533,6 +534,12 @@ export function createD1Store(db: D1Database, hooks?: StoreHooks): Store & impor
       if (patch.status !== undefined) {
         sets.push("status = ?");
         params.push(patch.status);
+        // lifecycle is the source of truth; the legacy status patch keeps it
+        // in step so the two columns never disagree about the same agent.
+        if (patch.status === "active" || patch.status === "paused") {
+          sets.push("lifecycle = ?");
+          params.push(patch.status);
+        }
       }
       if (patch.wake !== undefined) {
         sets.push("wake_json = ?");

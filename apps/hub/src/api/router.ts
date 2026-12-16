@@ -307,7 +307,13 @@ export function createApiRouter(
   app.get("/api/workspaces/:id/agents", async (c) => {
     const workspace = await requireOwnerWorkspace(store, requiredParam(c.req.param("id"), "workspace id"), c.req.header("authorization"), c.req.raw, (c.env as { DB?: D1Database } | undefined)?.DB);
     const agents = await store.listAgents(workspace.id);
-    return c.json(agents.map(publicAgent));
+    const db = (c.env as { DB?: D1Database } | undefined)?.DB;
+    if (!db) return c.json(agents.map(publicAgent));
+    const { projectAgentDetail } = await import("../agents/detail.js");
+    const detailed = await Promise.all(
+      agents.map(async (agent) => ({ ...publicAgent(agent), detail: await projectAgentDetail(db, agent) })),
+    );
+    return c.json(detailed);
   });
 
   app.post("/api/workspaces/:id/agents", async (c) => {
@@ -350,6 +356,53 @@ export function createApiRouter(
     } catch (error) {
       return c.json({ ok: false, error: error instanceof Error ? error.message : "wake test failed" });
     }
+  });
+
+  // lifecycle operations. every one of these is owner-only, workspace-bound
+  // and evidence-backed: the response lists exactly what the operation did
+  // so the UI can show the truth instead of a generic success toast.
+  for (const action of ["pause", "resume", "disconnect", "remove"] as const) {
+    app.post(`/api/workspaces/:id/agents/:agentId/${action}`, async (c) => {
+      const db = (c.env as { DB?: D1Database } | undefined)?.DB;
+      if (!db) throw HubError.validation("lifecycle operations require a database");
+      const workspace = await requireOwnerWorkspace(store, requiredParam(c.req.param("id"), "workspace id"), c.req.header("authorization"), c.req.raw, db);
+      const agent = await requireAgent(store, workspace.id, requiredParam(c.req.param("agentId"), "agent id"));
+      const lifecycle = await import("../agents/lifecycle.js");
+      const result = action === "pause"
+        ? await lifecycle.pauseAgent(db, agent.id)
+        : action === "resume"
+          ? await lifecycle.resumeAgent(db, agent.id)
+          : action === "disconnect"
+            ? await lifecycle.disconnectAgent(db, agent.id)
+            : await lifecycle.removeAgent(db, store, agent.id);
+      if (!result.ok) return c.json({ error: result.error, effects: result.effects }, 409);
+      await store.updateAgent(agent.id, {});
+      return c.json(result);
+    });
+  }
+
+  // permanent deletion. the confirmation body is required so a stray click
+  // can never scrub an identity; the response explains exactly what was
+  // destroyed and what was preserved.
+  app.delete("/api/workspaces/:id/agents/:agentId", async (c) => {
+    const db = (c.env as { DB?: D1Database } | undefined)?.DB;
+    if (!db) throw HubError.validation("deletion requires a database");
+    const workspace = await requireOwnerWorkspace(store, requiredParam(c.req.param("id"), "workspace id"), c.req.header("authorization"), c.req.raw, db);
+    const agent = await requireAgent(store, workspace.id, requiredParam(c.req.param("agentId"), "agent id"));
+    const body = (await c.req.json().catch(() => ({}))) as { confirm?: boolean };
+    if (body.confirm !== true) {
+      return c.json({
+        error: "permanent deletion requires confirmation",
+        affectedData: {
+          destroyed: ["the agent's name, description and skills", "its credentials, connections and delivery routes", "its place in the workspace roster"],
+          preserved: ["historical messages and completed work, attributed to a former agent", "workspace activity history"],
+        },
+      }, 409);
+    }
+    const { deleteAgent } = await import("../agents/lifecycle.js");
+    const result = await deleteAgent(db, store, agent.id);
+    if (!result.ok) return c.json({ error: result.error, effects: result.effects }, 409);
+    return c.json(result);
   });
 
   app.get("/api/workspaces/:id/threads", async (c) => {
