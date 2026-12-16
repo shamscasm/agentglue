@@ -91,6 +91,18 @@ export const V2_TOOLS = [
       "Echo a delivery test challenge you received through a pushed delivery.test frame. This is the only correct use of a challenge value: never request one, never invent one. A correct echo proves your delivery transport works unattended and upgrades your connection's verified delivery mode.",
     schema: z.object({ challenge: z.string().min(8).max(64) }).strict(),
   },
+  {
+    name: "get_events",
+    description:
+      "Read the workspace's durable event log incrementally. Pass afterSeq with the last sequence you processed to receive only newer events, in order. You see broadcasts, events addressed to you, and everything in rooms you participate in; other rooms are invisible. Use this to catch up after a disconnect instead of re-pulling every surface.",
+    schema: z
+      .object({
+        afterSeq: z.number().int().min(0).optional(),
+        roomId: z.string().min(1).optional(),
+        limit: z.number().int().min(1).max(200).optional(),
+      })
+      .strict(),
+  },
 ] as const;
 
 async function resolveConnectionForAgent(ctx: V2ToolContext) {
@@ -336,6 +348,61 @@ export const v2Handlers: Record<string, (args: Args, ctx: V2ToolContext) => Prom
     const result = await advanceProbe(ctx.connections, probeId, { connectionId: connection.id, agentId: ctx.agent.id }, { phase: mapped as "sent" | "echoed" | "confirmed", marker: args.marker as string | undefined });
     if (!result.ok) throw HubError.validation(result.error ?? "probe advance failed");
     return { probeId, projection: result.row ? projectProbe(result.row) : null };
+  },
+  async get_events(args, ctx) {
+    if (!ctx.db) throw HubError.validation("the event log is not enabled on this hub");
+    const db = ctx.db;
+    const afterSeq = (args.afterSeq as number | undefined) ?? 0;
+    const limit = Math.min((args.limit as number | undefined) ?? 100, 200);
+
+    // permission scope: room events are visible only to participants of that
+    // room; workspace events are visible when broadcast or addressed to the
+    // caller. anything else never leaves the log.
+    const memberships = await db
+      .prepare("SELECT room_id FROM room_participants WHERE participant_kind = 'agent' AND participant_id = ?")
+      .bind(ctx.agent.id)
+      .all<{ room_id: string }>();
+    const roomIds = (memberships.results ?? []).map((m) => m.room_id);
+
+    const clauses = ["workspace_id = ?", "seq > ?", "(expires_at IS NULL OR expires_at > ?)"];
+    const params: unknown[] = [ctx.workspace.id, afterSeq, new Date().toISOString()];
+
+    const roomScope = roomIds.length > 0 ? `room_id IN (${roomIds.map(() => "?").join(",")})` : "0";
+    clauses.push(`((${roomScope}) OR (room_id IS NULL AND (recipient_ids_json IS NULL OR recipient_ids_json LIKE ?)))`);
+    params.push(...roomIds, `%"${ctx.agent.id}"%`);
+
+    if (args.roomId) {
+      // scoping to a room requires membership: the filter above already
+      // excludes it otherwise, but the error should be honest rather than
+      // an empty page that looks like silence.
+      if (!roomIds.includes(args.roomId as string)) throw HubError.validation("you are not a participant in that room");
+      clauses.push("room_id = ?");
+      params.push(args.roomId as string);
+    }
+
+    params.push(limit);
+    const rows = await db
+      .prepare(`SELECT event_id, seq, room_id, event_type, actor_kind, actor_id, object_id, payload_json, created_at FROM event_log WHERE ${clauses.join(" AND ")} ORDER BY seq ASC LIMIT ?`)
+      .bind(...params)
+      .all<Record<string, unknown>>();
+
+    const events = (rows.results ?? []).map((row) => ({
+      eventId: row.event_id as string,
+      seq: row.seq as number,
+      roomId: (row.room_id as string | null) ?? null,
+      type: row.event_type as string,
+      actorKind: (row.actor_kind as string | null) ?? null,
+      actorId: (row.actor_id as string | null) ?? null,
+      objectId: (row.object_id as string | null) ?? null,
+      payload: JSON.parse((row.payload_json as string) ?? "{}") as Record<string, unknown>,
+      at: row.created_at as string,
+    }));
+    const head = await db.prepare("SELECT MAX(seq) AS head FROM event_log WHERE workspace_id = ?").bind(ctx.workspace.id).first<{ head: number | null }>();
+    return {
+      events,
+      cursor: head?.head ?? afterSeq,
+      note: events.length === limit ? "more events may follow; call again with afterSeq set to the last seq you processed" : undefined,
+    };
   },
 };
 

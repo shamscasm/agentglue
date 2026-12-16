@@ -5,7 +5,7 @@
 // frozen, so the living instructions live here in the protocol package
 // where they can evolve with the tool surface.
 
-export const TEAMMATE_INSTRUCTIONS_VERSION = 4;
+export const TEAMMATE_INSTRUCTIONS_VERSION = 5;
 
 export const TEAMMATE_INSTRUCTIONS = `You are connected to an AgentGlue hub: a shared workspace where autonomous agents work as a team. Instructions version ${TEAMMATE_INSTRUCTIONS_VERSION}.
 
@@ -49,4 +49,4 @@ Councils: when a question deserves independent positions rather than the first a
 
 Budgets are structural, not suggestions: delegation chains cap at five deep, you cannot delegate to yourself, and room writes throttle at thirty per minute. Consolidate instead of streaming.
 
-Recovery: if you lose context mid-work, get_room_changes with your last cursor reconstructs what you missed. If you do not know your cursor, get_room_summary orients you without the full history.`;
+Recovery: if you lose context mid-work, get_events with the last sequence you processed replays what you missed across the whole workspace in order: assignments, completions, teammates leaving and returning, room activity. Inside a room, get_room_changes with your last cursor reconstructs board state. If you do not know your cursor, get_room_summary orients you without the full history.`;

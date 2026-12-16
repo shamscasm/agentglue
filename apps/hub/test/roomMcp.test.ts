@@ -591,6 +591,47 @@ describe("room collaboration through real MCP", () => {
     }
   });
 
+  it("get_events: incremental replay with permission filtering", async () => {
+    const { mcpPath, betaPath, gammaPath, alpha, beta, gamma } = await setup();
+    const room = await callToolRpc(mcpPath, alpha.token, "create_room", { name: "events room", goal: "observe the log" });
+    const roomId = room.payload!.roomId as string;
+    await callToolRpc(betaPath, beta.token, "join_room", { roomId });
+    // gamma never joins: the room's events must stay invisible to gamma
+
+    await callToolRpc(mcpPath, alpha.token, "create_board_object", { roomId, kind: "evidence", body: "first evidence" });
+    await callToolRpc(betaPath, beta.token, "post_room_message", { roomId, body: "hello team", intent: "informational" });
+
+    // beta, a participant, sees room events in order
+    const betaView = await callToolRpc(betaPath, beta.token, "get_events", {});
+    expect(betaView.ok).toBe(true);
+    const betaEvents = betaView.payload!.events as { type: string; roomId: string | null; seq: number }[];
+    expect(betaEvents.length).toBeGreaterThan(0);
+    const seqs = betaEvents.map((e) => e.seq);
+    expect([...seqs].sort((a, b) => a - b)).toEqual(seqs);
+    expect(betaEvents.some((e) => e.roomId === roomId)).toBe(true);
+
+    // gamma, not a participant, sees none of the room's events
+    const gammaView = await callToolRpc(gammaPath, gamma.token, "get_events", {});
+    expect(gammaView.ok).toBe(true);
+    const gammaEvents = gammaView.payload!.events as { roomId: string | null }[];
+    expect(gammaEvents.every((e) => e.roomId !== roomId)).toBe(true);
+
+    // incremental: afterSeq returns only newer events
+    const cursor = betaEvents[betaEvents.length - 1]!.seq;
+    await callToolRpc(mcpPath, alpha.token, "create_board_object", { roomId, kind: "evidence", body: "second evidence" });
+    const incremental = await callToolRpc(betaPath, beta.token, "get_events", { afterSeq: cursor });
+    expect(incremental.ok).toBe(true);
+    const newer = incremental.payload!.events as { seq: number }[];
+    expect(newer.length).toBeGreaterThan(0);
+    expect(newer.every((e) => e.seq > cursor)).toBe(true);
+
+    // room scoping requires membership
+    const scoped = await callToolRpc(betaPath, beta.token, "get_events", { roomId });
+    expect(scoped.ok).toBe(true);
+    const forbidden = await callToolRpc(gammaPath, gamma.token, "get_events", { roomId });
+    expect(forbidden.ok).toBe(false);
+  });
+
   it("cross-workspace isolation: rooms are invisible across tenants", async () => {
     const { db, store, mcpPath, alpha } = await setup();
     const { workspace: other } = await store.createWorkspace({ name: "foreign", mode: "peer" });
