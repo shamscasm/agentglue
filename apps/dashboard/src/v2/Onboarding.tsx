@@ -13,6 +13,7 @@ const CHOICES = [
   { id: "claude", name: "Claude" },
   { id: "muse", name: "Muse" },
   { id: "devin", name: "Devin" },
+  { id: "bridge", name: "This computer" },
   { id: "other", name: "Other agent" },
 ] as const;
 

@@ -15,6 +15,7 @@ const PLATFORMS = [
   { id: "devin", name: "Devin", note: "A Devin cloud session" },
   { id: "manus", name: "Manus", note: "Manus agent" },
   { id: "kimi", name: "Kimi", note: "Kimi assistant" },
+  { id: "bridge", name: "This computer", note: "Run agents on this Mac, Linux or Windows machine" },
   { id: "other", name: "Other agent", note: "Any assistant that can use tools" },
 ] as const;
 
@@ -165,6 +166,19 @@ function buildPrompt(code: string, platform: string): string {
   ].join("\n");
 }
 
+function bridgeInstructions(code: string): string {
+  // the hub is always the host serving this page, so local development pairs
+  // against the local worker and production pairs against production
+  const hub = window.location.origin;
+  return [
+    "# in a terminal on the computer you want to connect:",
+    "git clone https://github.com/shamscasm/agentglue",
+    "cd agentglue && npm install",
+    `node apps/bridge/src/cli.mjs pair ${hub} ${code}`,
+    "node apps/bridge/src/cli.mjs run",
+  ].join("\n");
+}
+
 function Instruct({ phase, onBack }: { phase: { platform: string; intentId: string; code: string; prompt: string }; onBack: () => void }) {
   const [copied, setCopied] = useState(false);
   const copy = async () => {
@@ -175,6 +189,35 @@ function Instruct({ phase, onBack }: { phase: { platform: string; intentId: stri
       // clipboard can be unavailable; the text is selectable in the box
     }
   };
+  if (phase.platform === "bridge") {
+    const instructions = bridgeInstructions(phase.code);
+    return (
+      <>
+        <h2>Connect this computer</h2>
+        <p>
+          Run these commands in a terminal on the computer you want to connect. The bridge pairs with the code, stays connected, and runs
+          assigned work through the runtimes it actually finds on that machine.
+        </p>
+        <div className="v2-box">{instructions}</div>
+        <button
+          className="v2-primary"
+          onClick={() => {
+            void navigator.clipboard.writeText(instructions).then(
+              () => setCopied(true),
+              () => undefined,
+            );
+          }}
+        >
+          {copied ? "Copied · Waiting for the bridge" : "Copy commands"}
+        </button>
+        <div style={{ marginTop: 8 }}>
+          <button className="v2-act" onClick={onBack}>
+            Choose a different app
+          </button>
+        </div>
+      </>
+    );
+  }
   return (
     <>
       <h2>Connect {platformName(phase.platform)}</h2>
