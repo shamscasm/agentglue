@@ -72,7 +72,7 @@ async function connectionInventory(db: D1Database, workspaceIds: string[]): Prom
   if (workspaceIds.length === 0) return inventory;
   const placeholders = workspaceIds.map(() => "?").join(",");
   const agentCounts = await db
-    .prepare(`SELECT workspace_id, COUNT(*) as n, SUM(CASE WHEN COALESCE(lifecycle, 'active') = 'active' THEN 1 ELSE 0 END) as active FROM agents WHERE workspace_id IN (${placeholders}) GROUP BY workspace_id`)
+    .prepare(`SELECT workspace_id, COUNT(*) as n, SUM(CASE WHEN COALESCE(lifecycle, 'active') = 'active' THEN 1 ELSE 0 END) as active FROM agents WHERE COALESCE(lifecycle, 'active') != 'removed' AND workspace_id IN (${placeholders}) GROUP BY workspace_id`)
     .bind(...workspaceIds)
     .all<{ workspace_id: string; n: number; active: number }>();
   const connCounts = await db

@@ -64,7 +64,7 @@ function Home({
     }
     const timer = window.setTimeout(() => {
       v2
-        .preflight(workspaceId, { goal: objective.trim(), starter: data.agents.length >= 2 ? "research-review" : "ask-return" })
+        .preflight(workspaceId, { goal: objective.trim(), starter: data.agents.filter((a) => a.detail?.lifecycle !== "removed").length >= 2 ? "research-review" : "ask-return" })
         .then((result) => setPreflight(result))
         .catch(() => setPreflight(null));
     }, 900);
@@ -103,7 +103,7 @@ function Home({
     try {
       if (cloud) {
         // objectives become missions: the hub validates, routes and tracks them
-        const starter = data.agents.length >= 2 ? "research-review" : "ask-return";
+        const starter = data.agents.filter((a) => a.detail?.lifecycle !== "removed").length >= 2 ? "research-review" : "ask-return";
         const created = await v2.createMission(workspaceId, { goal: body, starter });
         await v2.startMission(workspaceId, created.mission.id).catch(() => {});
       } else {
