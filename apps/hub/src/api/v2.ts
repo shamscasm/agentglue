@@ -40,6 +40,8 @@ export interface V2ApiDeps {
   routines?: import("../missions/routines.js").RoutineStore;
   memory?: import("../missions/routines.js").MemoryStore;
   db?: D1Database;
+  bridgePair?: (input: { code: string; device: { hostname?: string; platform?: string } }) => Promise<{ ok: boolean; token?: string; agentId?: string; deviceId?: string; reason?: string }>;
+  bridgeRevoke?: (input: { token: string; deviceId: string }) => Promise<{ ok: boolean; reason?: string }>;
 }
 
 const createProbeSchema = z
@@ -54,6 +56,7 @@ export function createV2Api(deps: V2ApiDeps) {
   const app = new Hono();
 
   app.onError((error) => {
+    if (!(error instanceof HubError)) console.error("v2 internal error:", error instanceof Error ? error.message : String(error), error instanceof Error ? error.stack : "");
     const err = error instanceof HubError ? error : new HubError("internal", "internal error", 500);
     return new Response(JSON.stringify({ error: { code: err.code, message: err.message } }), {
       status: err.status,
@@ -311,6 +314,37 @@ export function createV2Api(deps: V2ApiDeps) {
     const result = await buildTransferPacket(deps.db!, deps.missions, { workspaceId: workspace.id, missionId: c.req.param("mid"), actor: "owner" });
     if (!result.ok) throw new HubError("conflict", result.reason ?? "cannot transfer", 409);
     return c.json({ packetId: result.packetId }, 201);
+  });
+
+  
+  // public recipe registry: what each platform integration honestly supports
+  app.get("/recipes", async (c) => {
+    const { RECIPES } = await import("@agentglue/protocol");
+    return c.json({ recipes: RECIPES });
+  });
+
+  
+  // --- bridge devices (ticket 07) ----------------------------------------------
+
+  // the pairing code exchange for local devices. one-time codes only; the
+  // response token is device-bound and revocable.
+  app.post("/bridge/pair", async (c) => {
+    const body = (await readJson(c.req.raw).catch(() => null)) as { code?: string; device?: { hostname?: string; platform?: string } } | null;
+    if (!body?.code) throw HubError.validation("pairing code required");
+    if (!deps.bridgePair) throw new HubError("internal", "bridge pairing is not enabled on this hub", 503);
+    const result = await deps.bridgePair({ code: body.code, device: body.device ?? {} });
+    if (!result.ok) throw new HubError("unauthorized", result.reason ?? "pairing failed", 401);
+    return c.json({ token: result.token, agentId: result.agentId, deviceId: result.deviceId }, 201);
+  });
+
+  app.post("/bridge/revoke", async (c) => {
+    if (!deps.bridgeRevoke) throw new HubError("internal", "bridge revoke is not enabled on this hub", 503);
+    const auth = c.req.header("authorization") ?? "";
+    const token = auth.replace(/^Bearer\s+/i, "");
+    const body = (await readJson(c.req.raw).catch(() => ({}))) as { deviceId?: string };
+    const result = await deps.bridgeRevoke({ token, deviceId: body.deviceId ?? "" });
+    if (!result.ok) throw new HubError("unauthorized", result.reason ?? "revoke failed", 401);
+    return c.json({ ok: true });
   });
 
   return app;

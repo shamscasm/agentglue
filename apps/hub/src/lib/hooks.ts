@@ -22,6 +22,13 @@ export interface HubHooksOptions {
   waitUntil?: (promise: Promise<unknown>) => void;
   // Injected for tests: receive every event after processing.
   onProcessed?: (event: FeedEvent) => void;
+  // Durable work queue for assignments. When present, any created task with
+  // an assignee lands in the assignee's exactly-once queue no matter which
+  // surface created it (REST, MCP or mission engine). The dedupe key makes
+  // convergence with MCP-side enqueueing safe.
+  workStore?: import("../work/store.js").WorkStore;
+  connections?: import("../connections/store.js").ConnectionStore;
+  routeWork?: (input: { workspaceId: string; itemId: string; connectionId: string | null; expiresAt: string | null }) => Promise<void>;
 }
 
 // The store is passed as a getter because of the construction cycle:
@@ -107,6 +114,21 @@ export function createHubHooks(getStore: () => Store, env: Env, opts: HubHooksOp
       } else if (event.type === "task") {
         const task = event.data;
         if (task.assignedTo && task.status !== "done" && task.status !== "cancelled") {
+          // durable queue first: the assignee must be able to pull this work
+          // exactly once no matter which surface created the task. the dedupe
+          // key makes repeat enqueueing a no-op.
+          if (opts.workStore) {
+            const assignee = await getStore().getAgent(task.assignedTo);
+            if (assignee) {
+              const { enqueueAssignment } = await import("../work/commands.js");
+              const origin = (task.createdBy ? await getStore().getAgent(task.createdBy) : null) ?? assignee;
+              const itemId = await enqueueAssignment(opts.workStore, opts.connections, { workspaceId: event.workspaceId, task, assignee, origin });
+              if (itemId && opts.routeWork) {
+                const rows = opts.connections ? await opts.connections.listByAgent(assignee.id) : [];
+                await opts.routeWork({ workspaceId: event.workspaceId, itemId, connectionId: rows[0]?.id ?? null, expiresAt: null });
+              }
+            }
+          }
           await nudge(task.assignedTo, event.workspaceId, {
             reason: "task_assigned",
             summary: `Task: ${task.title}`,

@@ -29,3 +29,14 @@ CREATE TABLE transfer_packets (
   created_by TEXT NOT NULL,
   created_at TEXT NOT NULL
 );
+
+-- bridge devices: one row per paired device, revoked explicitly
+CREATE TABLE bridge_devices (
+  id TEXT PRIMARY KEY,
+  workspace_id TEXT NOT NULL REFERENCES workspaces(id),
+  agent_id TEXT NOT NULL REFERENCES agents(id),
+  identity_json TEXT NOT NULL,
+  revoked_at TEXT,
+  last_seen_at TEXT,
+  created_at TEXT NOT NULL
+);

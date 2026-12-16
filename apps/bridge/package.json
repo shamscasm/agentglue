@@ -1,0 +1,12 @@
+{
+  "name": "@agentglue/bridge",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "AgentGlue local bridge: connects agents running on this device to the hub",
+  "bin": { "agentglue-bridge": "./src/cli.mjs" },
+  "scripts": {
+    "start": "node src/cli.mjs",
+    "test": "node --test test/*.test.mjs"
+  }
+}

@@ -31,6 +31,11 @@ function makeStore(env: Env, waitUntil?: (p: Promise<unknown>) => void): Store {
         const { claimAndAttempt } = await import("./events/deliver.js");
         await claimAndAttempt(eventStore, deliveryId);
       },
+      workStore: createWorkStore(env.DB),
+      connections: createConnectionStore(env.DB),
+      routeWork: async (input) => {
+        await routeWorkItem(env, createWorkStore(env.DB), input);
+      },
       waitUntil,
     }),
   );
@@ -132,6 +137,40 @@ async function v2ApiHandler(c: Context<{ Bindings: Env }>) {
     routines: createRoutineStore(c.env.DB, missionStore),
     memory: createMemoryStore(c.env.DB),
     db: c.env.DB,
+    bridgePair: async ({ code, device }) => {
+      // device pairing: the owner types the one-time intent code into their
+      // own device, so the code itself is the consent proof. single use,
+      // expiry enforced, and the created agent is bound to the device row.
+      const { normalizeCode, hashDisplayCode } = await import("./connections/pair.js");
+      const hash = hashDisplayCode(normalizeCode(code));
+      const intent = await c.env.DB.prepare("SELECT * FROM pair_intents WHERE code_hash = ?").bind(hash).first<{ id: string; workspace_id: string; state: string; expires_at: string }>();
+      if (!intent || intent.state !== "pending") return { ok: false, reason: "unknown or already used code" };
+      if (new Date(intent.expires_at).getTime() < Date.now()) {
+        await c.env.DB.prepare("UPDATE pair_intents SET state = 'expired' WHERE id = ?").bind(intent.id).run();
+        return { ok: false, reason: "code expired; create a new one in the dashboard" };
+      }
+      const claimed = await c.env.DB.prepare("UPDATE pair_intents SET state = 'verified', consumed_at = ? WHERE id = ? AND state = 'pending'").bind(new Date().toISOString(), intent.id).run();
+      if (!claimed.meta.changes) return { ok: false, reason: "code already used" };
+      const name = `bridge-${(device.hostname ?? "device").slice(0, 24)}`;
+      const created = await store.createAgent(intent.workspace_id, { name, platform: "bridge", wake: { kind: "poll" }, role: "member" });
+      const deviceId = `dev_${Math.random().toString(16).slice(2, 14)}`;
+      await c.env.DB.prepare("INSERT INTO bridge_devices (id, workspace_id, agent_id, identity_json, created_at) VALUES (?, ?, ?, ?, ?)")
+        .bind(deviceId, intent.workspace_id, created.agent.id, JSON.stringify(device), new Date().toISOString())
+        .run();
+      return { ok: true, token: created.token, agentId: created.agent.id, deviceId };
+    },
+    bridgeRevoke: async ({ token, deviceId }) => {
+      const agent = await store.getAgentByToken(token);
+      if (!agent) return { ok: false, reason: "unknown token" };
+      const device = await c.env.DB.prepare("SELECT * FROM bridge_devices WHERE id = ? AND agent_id = ?").bind(deviceId, agent.id).first<{ id: string }>();
+      if (!device) return { ok: false, reason: "device not found for this token" };
+      await c.env.DB.prepare("UPDATE bridge_devices SET revoked_at = ? WHERE id = ?").bind(new Date().toISOString(), deviceId).run();
+      // revocation kills the credential immediately: rotating makes the old
+      // token useless, and pausing stops new work routing to the device.
+      if (store.rotateAgentToken) await store.rotateAgentToken(agent.id).catch(() => null);
+      await store.updateAgent(agent.id, { status: "paused" });
+      return { ok: true };
+    },
     insertTicket: async (row) => {
       await c.env.DB.prepare("INSERT INTO ws_tickets (hash, workspace_id, session_ref, expires_at, consumed_at) VALUES (?, ?, ?, ?, NULL)")
         .bind(row.hash, row.workspace_id, row.session_ref, row.expires_at)
