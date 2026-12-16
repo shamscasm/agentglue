@@ -437,11 +437,18 @@ ${hidden("client_id", parsed.clientId)}${hidden("redirect_uri", parsed.redirectU
     const owner = await requireOwner(db, c.req.raw);
     if (!owner) return err(401, "unauthorized", "not signed in");
     const row = await db
-      .prepare("SELECT pi.id, pi.state, pi.surface, pi.expires_at FROM pair_intents pi JOIN memberships m ON m.workspace_id = pi.workspace_id WHERE pi.id = ? AND pi.workspace_id = ? AND m.owner_id = ? AND m.status = 'active'")
+      .prepare("SELECT pi.id, pi.state, pi.surface, pi.expires_at, pi.agent_id FROM pair_intents pi JOIN memberships m ON m.workspace_id = pi.workspace_id WHERE pi.id = ? AND pi.workspace_id = ? AND m.owner_id = ? AND m.status = 'active'")
       .bind(c.req.param("id"), c.req.param("wid"), owner.ownerId)
-      .first<{ id: string; state: string; surface: string; expires_at: string }>();
+      .first<{ id: string; state: string; surface: string; expires_at: string; agent_id: string | null }>();
     if (!row) return err(404, "not_found", "intent not found");
-    return json(200, { intent: row });
+    // when pairing completed, the wizard shows the real agent name rather
+    // than a generic placeholder
+    let agentName: string | null = null;
+    if (row.agent_id) {
+      const agent = await db.prepare("SELECT name FROM agents WHERE id = ?").bind(row.agent_id).first<{ name: string }>();
+      agentName = agent?.name ?? null;
+    }
+    return json(200, { intent: { ...row, agentName } });
   });
 
   void testIdpEnabled;

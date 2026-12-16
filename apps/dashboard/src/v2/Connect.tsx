@@ -81,7 +81,7 @@ export function ConnectFlow({
             if (current.state === "verified") {
               stopPolling();
               onConnected();
-              setPhase({ kind: "done", agentName: "Your agent" });
+              setPhase({ kind: "done", agentName: current.agentName ?? "Your agent" });
             } else if (current.state === "expired" || current.state === "cancelled") {
               stopPolling();
               setError("That pairing code expired. Start again to get a fresh one.");

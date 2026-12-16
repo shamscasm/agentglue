@@ -79,7 +79,7 @@ export const v2 = {
       body: JSON.stringify({ surface }),
     }),
   pairIntent: (wid: string, id: string) =>
-    request<{ intent: { id: string; state: string; surface: string; expires_at: string } }>(`/api/v2/workspaces/${wid}/pair-intents/${id}`),
+    request<{ intent: { id: string; state: string; surface: string; expires_at: string; agentName?: string | null } }>(`/api/v2/workspaces/${wid}/pair-intents/${id}`),
   logout: () => request("/api/v2/logout", { method: "POST" }),
   missions: (wid: string) =>
     request<{ missions: { id: string; goal: string; status: string; revision: number; createdAt: string; updatedAt: string }[] }>(`/api/v2/workspaces/${wid}/missions`),
