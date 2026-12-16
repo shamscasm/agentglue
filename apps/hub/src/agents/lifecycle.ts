@@ -67,6 +67,30 @@ export async function invalidateAgentAccess(db: D1Database, agentId: string): Pr
   return effects;
 }
 
+async function emitLifecycle(db: D1Database, agentId: string, eventType: string): Promise<void> {
+  // lifecycle transitions are coordination signals: teammates allocating
+  // work need the durable record that an agent left or returned, in the
+  // same ordered sequence as everything else.
+  try {
+    const agent = await db.prepare("SELECT workspace_id FROM agents WHERE id = ?").bind(agentId).first<{ workspace_id: string }>();
+    if (!agent) return;
+    const { appendEvent } = await import("../events/log.js");
+    await appendEvent(db, {
+      workspaceId: agent.workspace_id,
+      roomId: null,
+      eventType,
+      actorKind: "owner",
+      actorId: "owner",
+      objectId: agentId,
+      payload: { agentId },
+      idempotencyKey: `lifecycle:${eventType}:${agentId}:${Date.now()}`,
+      permissionScope: "workspace",
+    });
+  } catch {
+    // the transition itself is durable; emission never blocks it
+  }
+}
+
 export async function disconnectAgent(db: D1Database, agentId: string): Promise<LifecycleResult> {
   const agent = await db.prepare("SELECT lifecycle FROM agents WHERE id = ?").bind(agentId).first<{ lifecycle: string }>();
   if (!agent) return { ok: false, error: "agent not found", effects: [] };
@@ -74,6 +98,7 @@ export async function disconnectAgent(db: D1Database, agentId: string): Promise<
   const effects = await invalidateAgentAccess(db, agentId);
   await db.prepare("UPDATE agents SET lifecycle = 'disconnected', status = 'paused' WHERE id = ?").bind(agentId).run();
   effects.push("agent marked disconnected");
+  await emitLifecycle(db, agentId, "agent.disconnected");
   return { ok: true, state: "disconnected", effects };
 }
 
@@ -112,6 +137,7 @@ export async function removeAgent(db: D1Database, store: Store, agentId: string)
   if ((tasks.results ?? []).length > 0) effects.push(`${tasks.results!.length} unfinished task(s) returned to the open pool for owner review`);
 
   await db.prepare("UPDATE agents SET lifecycle = 'removed', status = 'paused' WHERE id = ?").bind(agentId).run();
+  await emitLifecycle(db, agentId, "agent.removed");
   effects.push("agent removed from the workspace; historical attribution preserved");
   return { ok: true, state: "removed", effects };
 }
@@ -132,6 +158,7 @@ export async function reconnectAgent(db: D1Database, store: Store, agentId: stri
   const rotated = await store.rotateAgentToken(agentId);
   if (!rotated) return { ok: false, error: "credential rotation failed", effects: [] };
   await db.prepare("UPDATE agents SET lifecycle = 'active', status = 'active' WHERE id = ?").bind(agentId).run();
+  await emitLifecycle(db, agentId, "agent.reconnected");
   return {
     ok: true,
     state: "active",
