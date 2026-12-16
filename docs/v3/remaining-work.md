@@ -90,12 +90,13 @@ not a hook failure. Nothing to fix.
       presence would display almost nothing because agents rarely hold
       sockets open; building it anyway would be theater. Revisit when
       agent connection behavior changes.
-- [-] Webhook subscription convergence onto the unified log: deferred as
-      unverifiable. The catalog subscription pipeline delivers webhooks
-      through its own production path today. Moving it onto event_log is
-      correct hygiene but cannot be proven end to end without live
-      subscriber endpoints, and the socket consumption path it would
-      duplicate is already verified.
+- [x] Webhook coverage of the collaboration loop: task.completed and
+      room.activity joined the catalog, fired from the same production
+      points as the unified log, so the two systems converged in practice.
+      Full pipeline convergence onto event_log remains deferred: delivery
+      mechanics differ (durable webhook retries versus socket replay),
+      both verified, and end-to-end webhook proof needs live subscriber
+      endpoints that do not exist here.
 - [-] Backpressure tuning: the durable work queue with idempotent acks
       is the backpressure mechanism. Tuning without load evidence would
       be guesswork; the levers (batch sizes, retry intervals) are
