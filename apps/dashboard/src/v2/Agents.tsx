@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { legacy, v2 } from "./api.js";
 import { platformIcon, type WorkspaceData } from "./Shell.js";
 import { timeAgo } from "./Overview.js";
+import { buildConnectorInstruction } from "@agentglue/protocol";
 
 // Agents lists every connected assistant with its honest reachability state.
 // Evidence labels come from the connections ledger: what the hub has actually
@@ -108,6 +109,9 @@ function AgentRow({
   const [open, setOpen] = useState(false);
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState<string | null>(null);
+  const [rotating, setRotating] = useState(false);
+  const [recoveryPrompt, setRecoveryPrompt] = useState<string | null>(null);
+  const [copied, setCopied] = useState(false);
   const conn = data.connections.find((c) => c.agentId === agent.id);
   const icon = platformIcon(agent.platform);
   const stateLabel = conn?.evidence?.label ?? "Waiting for first contact";
@@ -129,6 +133,25 @@ function AgentRow({
       setTesting(false);
     }
   };
+
+  // Rotating gives the agent fresh credentials and the owner a fresh paste
+  // to retry with. The old credential dies immediately, so a stalled or
+  // leaked install can never be reused by whoever or whatever interrupted it.
+  const rotateForRecovery = async () => {
+    setRotating(true);
+    setRecoveryPrompt(null);
+    try {
+      const rotated = await legacy.rotateAgentToken(workspaceId, agent.id, legacyKey);
+      setRecoveryPrompt(buildConnectorInstruction({ mcpUrl: `${window.location.origin}/mcp/${rotated.token}` }));
+    } catch {
+      setTestResult("Rotation failed. Try again in a moment.");
+    } finally {
+      setRotating(false);
+    }
+  };
+
+  const conversational = ["muse", "devin", "manus", "other", "kimi"].includes(agent.platform);
+  const unverified = agent.status === "active" && conn?.evidence?.verification !== "verified";
 
   return (
     <div className="v2-card">
@@ -171,6 +194,41 @@ function AgentRow({
                   : "No delivery evidence yet. Work waits safely in the inbox either way."}
             </small>
           </div>
+          {unverified ? (
+            <div className="v2-note" style={{ marginTop: 12 }}>
+              <b style={{ fontWeight: 560 }}>Not verified yet</b>
+              <small style={{ display: "block", marginTop: 4 }}>
+                Credentials exist but this agent has never used them.{" "}
+                {conversational
+                  ? "If the paste never landed or the chat was closed, rotate the credentials and paste again in a fresh conversation."
+                  : "If the connector install stalled, remove it in that app and add it again: the approval page reopens and the existing agent can be reconnected instead of duplicated."}
+              </small>
+              {conversational ? (
+                <div style={{ marginTop: 8 }}>
+                  <button className="v2-act" onClick={() => void rotateForRecovery()} disabled={rotating}>
+                    {rotating ? "Rotating..." : recoveryPrompt ? "Rotate again" : "Rotate credentials for a fresh paste"}
+                  </button>
+                  {recoveryPrompt ? (
+                    <div style={{ marginTop: 8 }}>
+                      <div className="v2-promptbox">
+                        <pre>{recoveryPrompt}</pre>
+                      </div>
+                      <button
+                        className="v2-act"
+                        onClick={() => {
+                          void navigator.clipboard.writeText(recoveryPrompt);
+                          setCopied(true);
+                        }}
+                      >
+                        {copied ? "Copied" : "Copy the fresh paste"}
+                      </button>
+                      <small style={{ display: "block", marginTop: 6 }}>The previous credential stopped working the moment this one was created.</small>
+                    </div>
+                  ) : null}
+                </div>
+              ) : null}
+            </div>
+          ) : null}
           <div className="v2-row-flex" style={{ marginTop: 12 }}>
             <button className="v2-act" onClick={() => void testWake()} disabled={testing}>
               {testing ? "Testing..." : "Test reachability"}

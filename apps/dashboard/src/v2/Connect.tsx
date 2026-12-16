@@ -198,6 +198,10 @@ export function ConnectFlow({
       const agentId = created.agent.id;
       const prompt = buildConnectorInstruction({ mcpUrl: `${window.location.origin}/mcp/${token}` });
       setPhase({ kind: "conversation", platform, agentId, agentName: platform.agentLabel, prompt });
+      // the roster changed the moment the agent was provisioned; waiting for
+      // verification or the next poll would briefly show a roster the owner
+      // knows is wrong
+      onConnected();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not prepare the agent");
     }
@@ -245,6 +249,7 @@ export function ConnectFlow({
             onConnected();
             setPhase({ kind: "done", agentName, verified: false });
           }}
+          onRosterChanged={onConnected}
         />
       ) : phase.kind === "conversation" ? (
         <ConversationGuide
@@ -299,6 +304,7 @@ function ConnectorGuide({
   onBack,
   onVerified,
   onAuthorized,
+  onRosterChanged,
 }: {
   phase: Extract<Phase, { kind: "connector" }>;
   workspaceId: string;
@@ -306,11 +312,13 @@ function ConnectorGuide({
   onBack: () => void;
   onVerified: (agentName: string) => void;
   onAuthorized: (agentName: string) => void;
+  onRosterChanged: () => void;
 }) {
   const [copied, setCopied] = useState(false);
   const [authorizedName, setAuthorizedName] = useState<string | null>(null);
   const [elapsed, setElapsed] = useState(0);
   const doneRef = useRef(false);
+  const rosterNotifiedRef = useRef(false);
 
   useEffect(() => {
     const started = Date.now();
@@ -327,8 +335,10 @@ function ConnectorGuide({
             doneRef.current = true;
             onVerified(agent.name);
           }
-        } else {
-          setAuthorizedName((prev) => prev ?? agent.name);
+        } else if (!rosterNotifiedRef.current) {
+          rosterNotifiedRef.current = true;
+          setAuthorizedName(agent.name);
+          onRosterChanged();
         }
       } catch {
         // transient failures should not break the watch

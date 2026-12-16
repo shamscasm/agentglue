@@ -192,8 +192,7 @@ await sleep(800);
 
 // the badge honesty test needs the agents view; find the provisioned agent
 const agentsRes = await cdp.evaluate(`(async () => {
-  const session = await (await fetch("/api/v2/session", { credentials: "include" })).json();
-  const wid = session.workspaces[0].id;
+  const wid = window.location.pathname.match(/^\\/w\\/([^/]+)/)?.[1];
   const agents = await (await fetch("/api/workspaces/" + wid + "/agents", { credentials: "include" })).json();
   const muse = agents.find((a) => a.platform === "muse");
   const conns = await (await fetch("/api/v2/workspaces/" + wid + "/connections", { credentials: "include" })).json();
@@ -227,6 +226,43 @@ const roundTrip = await cdp.evaluate(`(async () => {
 check("real round trip succeeds with provisioned token", roundTrip.callOk);
 check("evidence flips to verified after the round trip", roundTrip.evidence?.verification === "verified", roundTrip.evidence?.label ?? "none");
 check("reachability reads manual after tool use", roundTrip.evidence?.reachability === "manual", roundTrip.evidence?.reachability ?? "none");
+
+// the unverified agent card must offer recovery, not just a state label
+const recoveryCheck = await cdp.evaluate(`(async () => {
+  // close any dialog still open, then open the agents view via the sidebar nav
+  document.querySelector("dialog[open]")?.close();
+  await new Promise((r) => setTimeout(r, 500));
+  const links = [...document.querySelectorAll("a, button")];
+  const agentsNav = links.find((el) => (el.textContent ?? "").trim().toLowerCase() === "agents");
+  agentsNav?.click();
+  await new Promise((r) => setTimeout(r, 1600));
+  // expand the unverified muse agent card
+  const cards = [...document.querySelectorAll(".v2-card")];
+  for (const card of cards) {
+    if (card.textContent?.includes("Muse") && card.textContent?.includes("Unverified")) {
+      card.querySelector("button")?.click();
+      await new Promise((r) => setTimeout(r, 700));
+      break;
+    }
+  }
+  const expanded = [...document.querySelectorAll(".v2-card")].find((c) => c.textContent?.includes("Not verified yet"));
+  if (!expanded) return { found: false };
+  // rotate for a fresh paste
+  const rotateBtn = [...expanded.querySelectorAll("button")].find((b) => /rotate credentials/i.test(b.textContent ?? ""));
+  rotateBtn?.click();
+  await new Promise((r) => setTimeout(r, 1500));
+  const pasteBox = expanded.querySelector(".v2-promptbox pre")?.textContent ?? "";
+  return {
+    found: true,
+    explainsUnverified: /never used|stalled/i.test(expanded.textContent ?? ""),
+    rotationProducesPaste: pasteBox.includes("/mcp/agt_"),
+    debugSample: (expanded.textContent ?? "").slice(0, 200),
+  };
+})()`);
+await shot("04-agents-recovery");
+check("unverified agent card offers recovery", recoveryCheck.found === true);
+check("recovery explains the state honestly", recoveryCheck.explainsUnverified === true);
+check("rotation produces a fresh paste with new credentials", recoveryCheck.rotationProducesPaste === true);
 
 // clean up the probe agent so the roster stays honest
 await cdp.evaluate(`(async () => {

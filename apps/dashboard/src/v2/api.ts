@@ -162,6 +162,8 @@ export const legacy = {
     request(`/api/workspaces/${wid}/questions/${id}/answer`, { method: "POST", body: JSON.stringify({ answer }) }, key),
   createAgent: (wid: string, input: { name: string; platform: string; wake: { kind: string } }, key?: string | null) =>
     request<{ agent: { id: string; name: string }; token: string; mcpUrl: string }>(`/api/workspaces/${wid}/agents`, { method: "POST", body: JSON.stringify(input) }, key),
+  rotateAgentToken: (wid: string, agentId: string, key?: string | null) =>
+    request<{ token: string }>(`/api/workspaces/${wid}/agents/${agentId}/rotate-token`, { method: "POST" }, key),
   postObjective: (wid: string, input: { subject: string; body: string; toAgentId?: string }, key?: string | null) =>
     request<{ thread: { id: string } }>(`/api/workspaces/${wid}/messages`, { method: "POST", body: JSON.stringify(input) }, key),
 };
