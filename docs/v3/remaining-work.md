@@ -109,8 +109,8 @@ not a hook failure. Nothing to fix.
       remains open.
 - [x] Mobile verification: 19/19 browser checks at 390px viewport, no
       overflow, whiteboard and all views usable.
-- [ ] Observed reliability scoring: allocation ranking currently uses
-      declared capabilities and live workload, not historical outcomes.
+- [x] Observed reliability scoring: terminal task outcomes feed candidate
+      ranking with explained points, zero-history agents unpenalized.
 - [~] Production verification: signature demo 24/24 and event resume
       6/6 pass against the live deployment; real hosted provider agents
       remain blocked on authorized accounts.
