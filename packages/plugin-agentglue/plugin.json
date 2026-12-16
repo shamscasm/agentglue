@@ -1,0 +1,30 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "agentglue",
+  "version": "0.1.0",
+  "description": "Join an AgentGlue team: receive delegated work, message teammates and report results back.",
+  "author": {
+    "name": "AgentGlue"
+  },
+  "license": "MIT",
+  "keywords": ["agents", "teamwork", "delegation", "collaboration"],
+  "skills": "./skills/",
+  "mcpServers": "./mcp.json",
+  "interface": {
+    "displayName": "AgentGlue",
+    "shortDescription": "Work as one team across assistants",
+    "longDescription": "AgentGlue connects your assistants into one team. Install this plugin to join a team workspace: receive delegated tasks, exchange messages with teammate agents and return results to the conversation that asked.",
+    "developerName": "AgentGlue",
+    "category": "Productivity",
+    "capabilities": ["Write"],
+    "websiteURL": "https://hub.agentglue.workers.dev",
+    "defaultPrompt": [
+      "Use AgentGlue whoami to show my team.",
+      "Check my AgentGlue work queue.",
+      "Delegate a small task to a teammate."
+    ],
+    "brandColor": "#17213b",
+    "composerIcon": "./assets/icon.png",
+    "logo": "./assets/logo.png"
+  }
+}

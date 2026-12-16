@@ -1,0 +1,9 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json",
+  "mcpServers": {
+    "agentglue": {
+      "type": "streamable-http",
+      "url": "https://hub.agentglue.workers.dev/mcp"
+    }
+  }
+}
