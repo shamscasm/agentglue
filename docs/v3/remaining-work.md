@@ -78,8 +78,9 @@ not a hook failure. Nothing to fix.
       tasks. 9/9 room tests.
 - [x] Execution budgets, first guards: delegation depth cap of five with
       the depth riding on the task itself, self-delegation refused, room
-      write budget of thirty per agent per minute. Workspace-level time
-      and cost budgets remain open.
+      write budget of thirty per agent per minute. Time and volume budgets
+      are done; dollar-cost metering stays impossible without provider
+      billing data, documented in the migration.
 
 ### Open, in priority order
 
@@ -98,10 +99,11 @@ not a hook failure. Nothing to fix.
       councils, capabilities, evidence discipline, objections and budget
       awareness, version surfaced through whoami, with an instruction
       coverage regression test (fac0b91).
-- [x] Workspace archival: deliberate confirm, enforced refusal of new
-      work, inspectable data, one-click unarchive. Budget ceilings are
-      workspace policy; get_execution_budget exposes them with live
-      usage. Deletion stays deliberately absent (documented decision).
+- [x] Workspace archival and budgets: v2 PATCH regression fixed (writes
+      were silently dropped), archive and all five budget ceilings persist
+      and prefill, volume enforced at the store chokepoint, runtime
+      escalated once by the sweep. Deletion stays deliberately absent
+      (documented decision).
 - [x] Timeline replay: honest event-stream replay with scrubber in the
       Rooms UI (6319d95). Exact board reconstruction is not claimed
       because edges bypass room entries; the replay is the ordered record
