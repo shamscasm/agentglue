@@ -256,6 +256,14 @@ export async function handleMcpRequest(request: Request, store: Store, baseUrl: 
       if (contact.inbox) await connections.markInboxCheck(agent.id, at, tokenHash);
       else await connections.markToolUse(agent.id, at, tokenHash);
     }
+    if (db && contact.tool) {
+      // activation correlation: any authenticated action inside the window
+      // after a confirmed delivery is the only evidence that separates "the
+      // transport accepted the event" from "the agent actually woke up".
+      // recorded with its exact window, never asserted without it.
+      const { correlateActivations } = await import("../delivery/activation.js");
+      await correlateActivations(db, connections, { agentId: agent.id, contactAt: at }).catch(() => []);
+    }
   }
 
   if (responses.length === 0) {

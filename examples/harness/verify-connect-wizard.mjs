@@ -165,7 +165,7 @@ await sleep(900);
 const claudeLink = await cdp.evaluate(`document.querySelector("dialog[open] a.v2-primary")?.href ?? ""`);
 check("claude deep link is the real prefill url", claudeLink.startsWith("https://claude.ai/customize/connectors") && claudeLink.includes("connectorUrl="), claudeLink.slice(0, 80));
 
-// conversation flow: muse provisions an agent and the paste carries the token url
+// muse is a connector flow now: the paste bootstraps oauth, never credentials
 await cdp.evaluate(`(() => {
   const buttons = [...document.querySelectorAll("dialog[open] button")];
   buttons.find((b) => b.textContent?.trim() === "Back")?.click();
@@ -178,11 +178,27 @@ await cdp.evaluate(`(() => {
 await sleep(1400);
 await shot("03-muse-guide");
 const museText = await cdp.evaluate(`document.querySelector("dialog[open]")?.textContent ?? ""`);
-check("muse flow is honest about building the connector", /builds a connector|no connector settings/i.test(museText));
+check("muse flow describes the oauth connector install", /connector/i.test(museText) && /oauth/i.test(museText));
 const musePrompt = await cdp.evaluate(`document.querySelector("dialog[open] .v2-promptbox pre")?.textContent ?? ""`);
-check("muse paste carries the token-bearing url", musePrompt.includes("/mcp/agt_"), (musePrompt.match(/\/mcp\/[A-Za-z0-9_]+/) ?? ["none"])[0]);
-check("muse paste teaches the teammate loop", musePrompt.includes("team_roster") && musePrompt.includes("pull_work"));
-check("muse paste warns about credential secrecy", /never share|store it as a secret/i.test(musePrompt));
+check("muse paste carries no credentials", !musePrompt.includes("agt_") && !/token/i.test(musePrompt));
+check("muse paste is the documented custom connector format", musePrompt.includes("Create a Custom Connector") && musePrompt.includes("Auth: OAuth"));
+check("muse paste points at the server url", musePrompt.includes("/mcp"));
+
+// conversational platforms without oauth still provision through the wizard
+await cdp.evaluate(`(() => {
+  const buttons = [...document.querySelectorAll("dialog[open] button")];
+  buttons.find((b) => b.textContent?.trim() === "Back")?.click();
+})()`);
+await sleep(600);
+await cdp.evaluate(`(() => {
+  const tiles = [...document.querySelectorAll("dialog[open] .v2-tile-button")];
+  tiles.find((t) => t.textContent?.includes("Devin"))?.click();
+})()`);
+await sleep(1400);
+const devinPrompt = await cdp.evaluate(`document.querySelector("dialog[open] .v2-promptbox pre")?.textContent ?? ""`);
+check("conversational paste carries the token-bearing url", devinPrompt.includes("/mcp/agt_"), (devinPrompt.match(/\/mcp\/[A-Za-z0-9_]+/) ?? ["none"])[0]);
+check("conversational paste teaches the teammate loop", devinPrompt.includes("team_roster") && devinPrompt.includes("pull_work"));
+check("conversational paste warns about credential secrecy", /never share|store it as a secret|private access key/i.test(devinPrompt) || /private access key/i.test(await cdp.evaluate(`document.querySelector("dialog[open]")?.textContent ?? ""`)));
 
 // close the wizard and inspect the agents page for the provisioned muse agent
 await cdp.evaluate(`(() => {
@@ -195,11 +211,11 @@ await sleep(800);
 const agentsRes = await cdp.evaluate(`(async () => {
   const wid = window.location.pathname.match(/^\\/w\\/([^/]+)/)?.[1];
   const agents = await (await fetch("/api/workspaces/" + wid + "/agents", { credentials: "include" })).json();
-  const muse = agents.find((a) => a.platform === "muse");
+  const muse = agents.find((a) => a.platform === "devin");
   const conns = await (await fetch("/api/v2/workspaces/" + wid + "/connections", { credentials: "include" })).json();
   return { wid, museAgent: muse ?? null, connections: conns.connections ?? [] };
 })()`);
-check("muse agent was provisioned by the wizard", Boolean(agentsRes.museAgent), agentsRes.museAgent?.name ?? "none");
+check("conversational agent was provisioned by the wizard", Boolean(agentsRes.museAgent), agentsRes.museAgent?.name ?? "none");
 const museConn = agentsRes.connections.find((c) => c.agentId === agentsRes.museAgent?.id);
 check("provisioned agent reads unverified before any round trip", museConn?.evidence?.verification === "unverified", museConn?.evidence?.label ?? "no evidence");
 check("evidence label never claims connection", !/^connected$/i.test(museConn?.evidence?.label ?? ""));
@@ -240,7 +256,7 @@ const recoveryCheck = await cdp.evaluate(`(async () => {
   // expand the unverified muse agent card
   const cards = [...document.querySelectorAll(".v2-card")];
   for (const card of cards) {
-    if (card.textContent?.includes("Muse") && card.textContent?.includes("Unverified")) {
+    if (card.textContent?.includes("Devin") && card.textContent?.includes("Unverified")) {
       card.querySelector("button")?.click();
       await new Promise((r) => setTimeout(r, 700));
       break;

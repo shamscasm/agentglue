@@ -124,6 +124,35 @@ export const v2Handlers: Record<string, (args: Args, ctx: V2ToolContext) => Prom
 
   async connection_status(_args, ctx) {
     const connection = await resolveConnectionForAgent(ctx);
+    // the delivery chain, counted from durable records. every stage means
+    // exactly what it says: stored is work waiting, delivered is transport
+    // success, activated is the agent observed acting inside the correlation
+    // window afterwards, acknowledged is the agent's own receipts, completed
+    // is finished work. nothing here is aspirational.
+    let deliveryChain: Record<string, number> | null = null;
+    if (ctx.db) {
+      const count = async (sql: string, ...params: unknown[]) =>
+        ((await ctx.db!.prepare(sql).bind(...params).first<{ n: number }>())?.n ?? 0);
+      const outstanding = await count("SELECT COUNT(*) AS n FROM work_items WHERE recipient_id = ? AND state = 'outstanding'", ctx.agent.id);
+      const delivered = await count(
+        "SELECT COUNT(*) AS n FROM delivery_jobs dj JOIN connections c ON c.id = dj.connection_id WHERE c.agent_id = ? AND dj.state = 'delivered'",
+        ctx.agent.id,
+      );
+      const activated = await count(
+        "SELECT COUNT(*) AS n FROM delivery_jobs dj JOIN connections c ON c.id = dj.connection_id WHERE c.agent_id = ? AND dj.activated_at IS NOT NULL",
+        ctx.agent.id,
+      );
+      const webhookActivated = await count(
+        "SELECT COUNT(*) AS n FROM event_deliveries ed JOIN event_subscriptions es ON es.id = ed.subscription_id WHERE es.agent_id = ? AND ed.activated_at IS NOT NULL",
+        ctx.agent.id,
+      );
+      const acknowledged = await count(
+        "SELECT COUNT(*) AS n FROM receipts r JOIN connections c ON c.id = r.connection_id WHERE c.agent_id = ?",
+        ctx.agent.id,
+      );
+      const completed = await count("SELECT COUNT(*) AS n FROM work_items WHERE recipient_id = ? AND state = 'done'", ctx.agent.id);
+      deliveryChain = { outstanding, delivered, activated: activated + webhookActivated, acknowledged, completed };
+    }
     // The state ladder, computed only from recorded evidence. Each rung means
     // exactly what it says and nothing more:
     //   authenticated: credentials exist and work. This very call proves it,
@@ -173,6 +202,7 @@ export const v2Handlers: Record<string, (args: Args, ctx: V2ToolContext) => Prom
         note: "states are labeled from recorded evidence, not configuration; a manual path is honest, not broken",
       },
       repair: automaticallyReachable || manuallyReachable ? null : "No delivery evidence yet beyond this call. Check pull_work when active; the team sees the same evidence you do.",
+      delivery: deliveryChain,
     };
   },
 

@@ -23,6 +23,10 @@ type ConnectorPlatform = {
   steps: string[];
   caution: string | null;
   deepLink?: (mcpUrl: string) => { label: string; href: string };
+  // some platforms start the same oauth install from a chat message instead
+  // of a settings page. the message carries no credentials: it points the
+  // assistant at the server url and oauth does the rest.
+  pasteMessage?: (mcpUrl: string) => { intro: string; message: string };
 };
 
 type ConversationPlatform = {
@@ -84,13 +88,21 @@ const PLATFORMS: Platform[] = [
     caution: "On mobile, connector setup lives under Settings, then Connectors. Business accounts may need an admin to enable custom connectors first.",
   },
   {
-    kind: "conversation",
+    kind: "connector",
     id: "muse",
     name: "Muse",
-    note: "Muse builds its own connector in the chat",
-    intro:
-      "Muse has no connector settings page. Instead it builds a connector inside the conversation when you give it the server details, and stores the credentials in its own secure store. Paste one message and Muse does the rest.",
-    agentLabel: "Muse",
+    note: "One message starts the install, sign in with Google",
+    steps: [
+      "Copy the message below and paste it into a Muse conversation.",
+      "Muse builds the connector and opens an AgentGlue approval page: sign in, pick this team and name your agent.",
+      "Alternatively, open Muse Settings, then Connectors, then Add custom connector, and paste the server URL with OAuth authentication.",
+    ],
+    caution:
+      "The message carries no credentials. Muse completes the sign-in itself and stores the connection in its own secure store.",
+    pasteMessage: (mcpUrl) => ({
+      intro: "Paste this into a Muse conversation. It tells Muse to build the connector with OAuth; nothing secret is in it.",
+      message: `Create a Custom Connector for a new remote MCP server, then connect to it:\nName: AgentGlue\nTransport: remote streamable HTTP\nURL: ${mcpUrl}\nAuth: OAuth`,
+    }),
   },
   {
     kind: "conversation",
@@ -312,6 +324,7 @@ function ConnectorGuide({
   onRosterChanged: () => void;
 }) {
   const [copied, setCopied] = useState(false);
+  const [pasteCopied, setPasteCopied] = useState(false);
   const [authorizedName, setAuthorizedName] = useState<string | null>(null);
   const [elapsed, setElapsed] = useState(0);
   const doneRef = useRef(false);
@@ -402,6 +415,22 @@ function ConnectorGuide({
         <a className="v2-primary" style={{ display: "inline-block", marginTop: 12, textDecoration: "none", textAlign: "center" }} href={link.href} target="_blank" rel="noreferrer">
           {link.label}
         </a>
+      ) : null}
+      {phase.platform.pasteMessage ? (
+        <div style={{ marginTop: 12 }}>
+          <p className="v2-note">{phase.platform.pasteMessage(phase.mcpUrl).intro}</p>
+          <div className="v2-promptbox">
+            <pre>{phase.platform.pasteMessage(phase.mcpUrl).message}</pre>
+          </div>
+          <button
+            className="v2-act"
+            onClick={() => {
+              void navigator.clipboard?.writeText(phase.platform.pasteMessage!(phase.mcpUrl).message).then(() => setPasteCopied(true), () => setPasteCopied(false));
+            }}
+          >
+            {pasteCopied ? "Copied, paste it in the chat" : "Copy the message"}
+          </button>
+        </div>
       ) : null}
       {phase.platform.caution ? <p className="v2-note" style={{ marginTop: 12 }}>{phase.platform.caution}</p> : null}
       <div className="v2-row" style={{ marginTop: 16 }}>

@@ -120,6 +120,13 @@ export function createConnectionStore(db: D1Database) {
         .run();
     },
 
+    // verified_mode only ever moves forward on observed evidence: the route
+    // recorded here is the one that provably reached the agent unattended.
+    // nothing downgrades it except credential rotation, which voids the proof.
+    async markVerifiedMode(connectionId: string, mode: string): Promise<void> {
+      await db.prepare("UPDATE connections SET verified_mode = ? WHERE id = ? AND state != 'revoked'").bind(mode, connectionId).run();
+    },
+
     async getIntentByCodeHash(codeHash: string): Promise<PairIntentRow | null> {
       return first<PairIntentRow>(db, "SELECT * FROM pair_intents WHERE code_hash = ?", [codeHash]);
     },
