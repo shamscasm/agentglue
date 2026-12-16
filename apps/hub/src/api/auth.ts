@@ -241,9 +241,9 @@ export function createAuthRouter(deps: AuthRouteDeps): Hono<{ Bindings: Env }> {
       .bind(new Date().toISOString(), owner.ownerId, new Date(Date.now() - 3600_000).toISOString())
       .run();
     const memberships = await db
-      .prepare("SELECT m.workspace_id, w.name, w.mode, w.paused, w.archived, m.role, w.slug FROM memberships m JOIN workspaces w ON w.id = m.workspace_id WHERE m.owner_id = ? AND m.status = 'active' ORDER BY m.created_at ASC")
+      .prepare("SELECT m.workspace_id, w.name, w.mode, w.paused, w.archived, m.role, w.slug, w.max_delegation_depth, w.max_concurrent_tasks, w.max_room_writes_per_minute, w.max_tasks_per_day, w.max_task_runtime_hours FROM memberships m JOIN workspaces w ON w.id = m.workspace_id WHERE m.owner_id = ? AND m.status = 'active' ORDER BY m.created_at ASC")
       .bind(owner.ownerId)
-      .all<{ workspace_id: string; name: string; mode: string; paused: number; archived: number | null; role: string; slug: string }>();
+      .all<{ workspace_id: string; name: string; mode: string; paused: number; archived: number | null; role: string; slug: string; max_delegation_depth: number | null; max_concurrent_tasks: number | null; max_room_writes_per_minute: number | null; max_tasks_per_day: number | null; max_task_runtime_hours: number | null }>();
     const inventory = await connectionInventory(db, (memberships.results ?? []).map((m) => m.workspace_id));
     return json(200, {
       workspaces: (memberships.results ?? []).map((m) => ({
@@ -253,6 +253,11 @@ export function createAuthRouter(deps: AuthRouteDeps): Hono<{ Bindings: Env }> {
         mode: m.mode,
         paused: m.paused === 1,
         archived: m.archived === 1,
+        maxDelegationDepth: m.max_delegation_depth ?? 5,
+        maxConcurrentTasks: m.max_concurrent_tasks ?? 25,
+        maxRoomWritesPerMinute: m.max_room_writes_per_minute ?? 30,
+        maxTasksPerDay: m.max_tasks_per_day,
+        maxTaskRuntimeHours: m.max_task_runtime_hours,
         role: m.role,
         inventory: inventory.get(m.workspace_id) ?? { agents: 0, active: 0, live: 0, offline: 0, lastContact: null },
       })),
@@ -272,9 +277,14 @@ export function createAuthRouter(deps: AuthRouteDeps): Hono<{ Bindings: Env }> {
       .bind(owner.ownerId, wid)
       .first<{ role: string }>();
     if (!member) return err(404, "not_found", "workspace not found");
-    let body: { name?: string; paused?: boolean };
+    type PatchBody = {
+      name?: string; paused?: boolean; archived?: boolean;
+      maxDelegationDepth?: number; maxConcurrentTasks?: number; maxRoomWritesPerMinute?: number;
+      maxTasksPerDay?: number | null; maxTaskRuntimeHours?: number | null;
+    };
+    let body: PatchBody;
     try {
-      body = (await c.req.json()) as { name?: string; paused?: boolean };
+      body = (await c.req.json()) as PatchBody;
     } catch {
       return err(400, "validation", "body must be JSON");
     }
@@ -284,8 +294,37 @@ export function createAuthRouter(deps: AuthRouteDeps): Hono<{ Bindings: Env }> {
     if (typeof body.paused === "boolean") {
       await db.prepare("UPDATE workspaces SET paused = ? WHERE id = ?").bind(body.paused ? 1 : 0, wid).run();
     }
-    const updated = await db.prepare("SELECT id, name, mode, paused FROM workspaces WHERE id = ?").bind(wid).first<{ id: string; name: string; mode: string; paused: number }>();
-    return json(200, { workspace: { id: updated!.id, name: updated!.name, mode: updated!.mode, paused: updated!.paused === 1 } });
+    // archive is deliberate and reversible; the write used to be silently
+    // dropped here, which made the control a lie. everything the dashboard
+    // offers must reach the row.
+    if (typeof body.archived === "boolean") {
+      await db.prepare("UPDATE workspaces SET archived = ?, archived_at = ? WHERE id = ?")
+        .bind(body.archived ? 1 : 0, body.archived ? new Date().toISOString() : null, wid).run();
+    }
+    const budgetInt = (v: unknown, min: number, max: number) =>
+      typeof v === "number" && Number.isInteger(v) && v >= min && v <= max ? v : undefined;
+    const budgetWrites: [string, number | null][] = [];
+    const depth = budgetInt(body.maxDelegationDepth, 1, 10);
+    if (depth !== undefined) budgetWrites.push(["max_delegation_depth", depth]);
+    const concurrent = budgetInt(body.maxConcurrentTasks, 1, 200);
+    if (concurrent !== undefined) budgetWrites.push(["max_concurrent_tasks", concurrent]);
+    const writes = budgetInt(body.maxRoomWritesPerMinute, 5, 200);
+    if (writes !== undefined) budgetWrites.push(["max_room_writes_per_minute", writes]);
+    if (body.maxTasksPerDay === null) budgetWrites.push(["max_tasks_per_day", null]);
+    else {
+      const perDay = budgetInt(body.maxTasksPerDay, 1, 10000);
+      if (perDay !== undefined) budgetWrites.push(["max_tasks_per_day", perDay]);
+    }
+    if (body.maxTaskRuntimeHours === null) budgetWrites.push(["max_task_runtime_hours", null]);
+    else {
+      const runtime = budgetInt(body.maxTaskRuntimeHours, 1, 720);
+      if (runtime !== undefined) budgetWrites.push(["max_task_runtime_hours", runtime]);
+    }
+    for (const [column, value] of budgetWrites) {
+      await db.prepare(`UPDATE workspaces SET ${column} = ? WHERE id = ?`).bind(value, wid).run();
+    }
+    const updated = await db.prepare("SELECT id, name, mode, paused, archived FROM workspaces WHERE id = ?").bind(wid).first<{ id: string; name: string; mode: string; paused: number; archived: number | null }>();
+    return json(200, { workspace: { id: updated!.id, name: updated!.name, mode: updated!.mode, paused: updated!.paused === 1, archived: updated!.archived === 1 } });
   });
 
   app.post("/api/v2/workspaces", async (c) => {

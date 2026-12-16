@@ -24,6 +24,7 @@ export interface CoordinatorReport {
   councilsAdvanced: number;
   deadlinesAlarmed: number;
   tasksUnblocked: number;
+  runtimeEscalated?: number;
 }
 
 export async function coordinateRooms(db: D1Database, work: Parameters<typeof notifyRoomParticipants>[0]["work"]): Promise<CoordinatorReport> {
@@ -172,6 +173,53 @@ export async function coordinateRooms(db: D1Database, work: Parameters<typeof no
         await notifyRoomParticipants(ctx, { roomId, excludeAgentId: null, activity: "coordination: every eligible agent has submitted; the proposal window can close" }).catch(() => 0);
         report.councilsAdvanced += 1;
       }
+    }
+  }
+  // runtime escalation is workspace-level rather than room-level: any v1
+  // task in progress past the workspace's runtime ceiling is surfaced once,
+  // to the assignee and the owner-visible activity stream. cancellation is
+  // deliberately absent: a long-running research task can be legitimate,
+  // and only a judgment call can tell it apart from a stuck one.
+  const budgeted = await db.prepare("SELECT id, max_task_runtime_hours FROM workspaces WHERE max_task_runtime_hours IS NOT NULL LIMIT 25").all<{ id: string; max_task_runtime_hours: number }>();
+  for (const ws of budgeted.results ?? []) {
+    const cutoff = new Date(Date.now() - ws.max_task_runtime_hours * 60 * 60 * 1000).toISOString();
+    const overrun = await db.prepare(
+      `SELECT id, title, assigned_to FROM tasks
+       WHERE workspace_id = ? AND status = 'in_progress' AND updated_at < ? AND runtime_escalated_at IS NULL LIMIT 25`,
+    ).bind(ws.id, cutoff).all<{ id: string; title: string; assigned_to: string | null }>();
+    for (const task of overrun.results ?? []) {
+      const now = new Date().toISOString();
+      await db.prepare("UPDATE tasks SET runtime_escalated_at = ? WHERE id = ?").bind(now, task.id).run();
+      await db.prepare(
+        "INSERT INTO task_events (id, task_id, agent_id, type, note, created_at) VALUES (?, ?, NULL, 'note', ?, ?)",
+      ).bind(`ev_${Math.random().toString(36).slice(2, 12)}`, task.id, `runtime budget exceeded: running past ${ws.max_task_runtime_hours}h`, now).run();
+      if (task.assigned_to && work) {
+        // the escalation reaches the assignee through the same durable work
+        // queue everything else uses, deduped by the task itself.
+        const connection = await db.prepare("SELECT id FROM connections WHERE agent_id = ? AND state != 'revoked' ORDER BY created_at DESC LIMIT 1").bind(task.assigned_to).first<{ id: string }>();
+        try {
+          await work.insertWorkItem({
+            id: `wi_${Math.random().toString(36).slice(2, 12)}`,
+            workspace_id: ws.id,
+            recipient_id: task.assigned_to,
+            connection_id: connection?.id ?? null,
+            origin_id: null,
+            origin_connection_id: null,
+            thread_id: null,
+            ref_kind: "task",
+            ref_id: task.id,
+            event_kind: "task.runtime_escalated",
+            payload_ref: `runtime escalation for "${task.title.slice(0, 60)}": running past ${ws.max_task_runtime_hours}h; report progress or return it to the pool`,
+            dedupe_key: `runtime-escalation:${task.id}`,
+            state: "outstanding",
+            created_at: now,
+            expires_at: null,
+          });
+        } catch {
+          // duplicate dedupe key means already escalated, which is correct
+        }
+      }
+      report.runtimeEscalated = (report.runtimeEscalated ?? 0) + 1;
     }
   }
   return report;

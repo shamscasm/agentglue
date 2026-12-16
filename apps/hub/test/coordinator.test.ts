@@ -172,4 +172,35 @@ describe("the always-on coordinator", () => {
     const report3 = await coordinateRooms(db, work);
     expect(report3.tasksUnblocked).toBe(0);
   });
+
+  it("over-runtime tasks escalate once with a durable note and an assignee nudge", async () => {
+    const { db, work } = await setup();
+    await db.prepare("UPDATE workspaces SET max_task_runtime_hours = 2 WHERE id = 'ws_coord'").run();
+    const aged = new Date(Date.now() - 3 * 60 * 60 * 1000).toISOString();
+    await db.prepare(
+      "INSERT INTO tasks (id, workspace_id, title, brief, status, priority, created_by, assigned_to, created_at, updated_at) VALUES ('task_over', 'ws_coord', 'long runner', 'b', 'in_progress', 3, 'ag_a', 'ag_b', ?, ?)",
+    ).bind(aged, aged).run();
+
+    const report = await coordinateRooms(db, work);
+    expect(report.runtimeEscalated).toBe(1);
+    const note = await db.prepare("SELECT note FROM task_events WHERE task_id = 'task_over'").first<{ note: string }>();
+    expect(note?.note).toContain("runtime budget exceeded");
+    const items = await db.prepare("SELECT recipient_id, event_kind FROM work_items WHERE ref_id = 'task_over'").all<{ recipient_id: string; event_kind: string }>();
+    expect((items.results ?? []).some((i) => i.recipient_id === "ag_b" && i.event_kind === "task.runtime_escalated")).toBe(true);
+
+    // a second sweep does not re-escalate
+    const report2 = await coordinateRooms(db, work);
+    expect(report2.runtimeEscalated ?? 0).toBe(0);
+  });
+
+  it("tasks within the runtime ceiling are not escalated", async () => {
+    const { db, work } = await setup();
+    await db.prepare("UPDATE workspaces SET max_task_runtime_hours = 5 WHERE id = 'ws_coord'").run();
+    const recent = new Date(Date.now() - 30 * 60 * 1000).toISOString();
+    await db.prepare(
+      "INSERT INTO tasks (id, workspace_id, title, brief, status, priority, created_by, assigned_to, created_at, updated_at) VALUES ('task_fresh', 'ws_coord', 'fresh work', 'b', 'in_progress', 3, 'ag_a', 'ag_b', ?, ?)",
+    ).bind(recent, recent).run();
+    const report = await coordinateRooms(db, work);
+    expect(report.runtimeEscalated ?? 0).toBe(0);
+  });
 });

@@ -24,6 +24,8 @@ export function WorkspaceMenu({
   const [isAdmin, setIsAdmin] = useState(false);
   const [renaming, setRenaming] = useState<string | null>(null);
   const [renameValue, setRenameValue] = useState("");
+  const [budgetEditing, setBudgetEditing] = useState<string | null>(null);
+  const [budgetDraft, setBudgetDraft] = useState<{ depth: string; concurrent: string; writes: string; perDay: string; runtimeHours: string }>({ depth: "", concurrent: "", writes: "", perDay: "", runtimeHours: "" });
 
   useEffect(() => {
     ref.current?.showModal();
@@ -63,6 +65,31 @@ export function WorkspaceMenu({
       onChoose(id);
     } catch {
       // the menu stays as it was; nothing changed server-side
+    }
+  };
+
+  const saveBudgets = async (id: string) => {
+    // empty fields mean unlimited for the two optional ceilings; the three
+    // structural ceilings always carry a value because they are what stands
+    // between a looping team and an empty wallet.
+    const num = (v: string) => (v.trim() === "" ? undefined : Number(v));
+    const opt = (v: string) => (v.trim() === "" ? null : Number(v));
+    const depth = num(budgetDraft.depth);
+    const concurrent = num(budgetDraft.concurrent);
+    const writes = num(budgetDraft.writes);
+    if (!depth || !concurrent || !writes || Number.isNaN(depth) || Number.isNaN(concurrent) || Number.isNaN(writes)) return;
+    try {
+      await v2.updateWorkspace(id, {
+        maxDelegationDepth: depth,
+        maxConcurrentTasks: concurrent,
+        maxRoomWritesPerMinute: writes,
+        maxTasksPerDay: opt(budgetDraft.perDay),
+        maxTaskRuntimeHours: opt(budgetDraft.runtimeHours),
+      });
+      setBudgetEditing(null);
+      onChoose(id);
+    } catch {
+      // server refused; the draft stays for correction
     }
   };
 
@@ -135,6 +162,25 @@ export function WorkspaceMenu({
               <button
                 className="v2-act"
                 style={{ padding: "4px 10px" }}
+                onClick={() => {
+                  if (budgetEditing === ws.id) { setBudgetEditing(null); return; }
+                  const current = ws as unknown as { maxDelegationDepth?: number; maxConcurrentTasks?: number; maxRoomWritesPerMinute?: number; maxTasksPerDay?: number | null; maxTaskRuntimeHours?: number | null };
+                  setBudgetDraft({
+                    depth: String(current.maxDelegationDepth ?? 5),
+                    concurrent: String(current.maxConcurrentTasks ?? 25),
+                    writes: String(current.maxRoomWritesPerMinute ?? 30),
+                    perDay: current.maxTasksPerDay != null ? String(current.maxTasksPerDay) : "",
+                    runtimeHours: current.maxTaskRuntimeHours != null ? String(current.maxTaskRuntimeHours) : "",
+                  });
+                  setBudgetEditing(ws.id);
+                }}
+                aria-label={`Edit budgets for ${ws.name}`}
+              >
+                Budgets
+              </button>
+              <button
+                className="v2-act"
+                style={{ padding: "4px 10px" }}
                 onClick={() => void archive(ws.id, ws.name, Boolean((ws as unknown as { archived?: boolean }).archived))}
                 aria-label={(ws as unknown as { archived?: boolean }).archived ? `Unarchive ${ws.name}` : `Archive ${ws.name}`}
               >
@@ -142,6 +188,31 @@ export function WorkspaceMenu({
               </button>
             </span>
           )}
+          {budgetEditing === ws.id ? (
+            <div style={{ padding: "10px 4px 4px", display: "grid", gap: 8 }} aria-label={`Budget controls for ${ws.name}`}>
+              {([
+                ["depth", "Delegation depth ceiling"],
+                ["concurrent", "Concurrent task ceiling"],
+                ["writes", "Room writes per minute"],
+                ["perDay", "Tasks per day (blank = unlimited)"],
+                ["runtimeHours", "Task runtime hours (blank = unlimited)"],
+              ] as const).map(([key, label]) => (
+                <label key={key} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, fontSize: 13 }}>
+                  <span>{label}</span>
+                  <input
+                    value={budgetDraft[key]}
+                    onChange={(e) => setBudgetDraft((d) => ({ ...d, [key]: e.target.value }))}
+                    inputMode="numeric"
+                    aria-label={label}
+                    style={{ width: 80, height: 30, borderRadius: 8, border: "1px solid #1c284422", padding: "0 8px", font: "inherit" }}
+                  />
+                </label>
+              ))}
+              <button className="v2-primary" style={{ marginTop: 4 }} onClick={() => void saveBudgets(ws.id)}>
+                Save budgets
+              </button>
+            </div>
+          ) : null}
         </div>
       ))}
       {session ? (

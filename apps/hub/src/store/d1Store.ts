@@ -31,6 +31,13 @@ interface WorkspaceRow {
   paused: number;
   owner_key_hash: string;
   created_at: string;
+  archived?: number;
+  archived_at?: string | null;
+  max_delegation_depth?: number;
+  max_concurrent_tasks?: number;
+  max_room_writes_per_minute?: number;
+  max_tasks_per_day?: number | null;
+  max_task_runtime_hours?: number | null;
 }
 
 interface AgentRow {
@@ -147,6 +154,13 @@ function workspaceFromRow(row: WorkspaceRow): Workspace {
     hopLimit: row.hop_limit,
     paused: row.paused === 1,
     createdAt: row.created_at,
+    archived: row.archived === 1,
+    archivedAt: row.archived_at ?? null,
+    maxDelegationDepth: row.max_delegation_depth,
+    maxConcurrentTasks: row.max_concurrent_tasks,
+    maxRoomWritesPerMinute: row.max_room_writes_per_minute,
+    maxTasksPerDay: row.max_tasks_per_day ?? null,
+    maxTaskRuntimeHours: row.max_task_runtime_hours ?? null,
   };
 }
 
@@ -410,6 +424,14 @@ export function createD1Store(db: D1Database, hooks?: StoreHooks): Store & impor
       if ((patch as { maxRoomWritesPerMinute?: number }).maxRoomWritesPerMinute !== undefined) {
         sets.push("max_room_writes_per_minute = ?");
         params.push((patch as { maxRoomWritesPerMinute?: number }).maxRoomWritesPerMinute);
+      }
+      if ((patch as { maxTasksPerDay?: number | null }).maxTasksPerDay !== undefined) {
+        sets.push("max_tasks_per_day = ?");
+        params.push((patch as { maxTasksPerDay?: number | null }).maxTasksPerDay);
+      }
+      if ((patch as { maxTaskRuntimeHours?: number | null }).maxTaskRuntimeHours !== undefined) {
+        sets.push("max_task_runtime_hours = ?");
+        params.push((patch as { maxTaskRuntimeHours?: number | null }).maxTaskRuntimeHours);
       }
       if (sets.length) {
         params.push(id);
@@ -887,6 +909,20 @@ export function createD1Store(db: D1Database, hooks?: StoreHooks): Store & impor
     },
 
     async createTask(input) {
+      // volume ceiling: the workspace's daily task budget is enforced here
+      // because every creation path, delegation, board bridge, mission and
+      // owner action alike, funnels through this one call. the check reads
+      // live truth; a slight overshoot under concurrency is accepted and
+      // honest, because the ceiling is a guardrail rather than an exact
+      // meter.
+      const budgetRow = await first<{ max_tasks_per_day: number | null }>("SELECT max_tasks_per_day FROM workspaces WHERE id = ?", [input.workspaceId]);
+      if (budgetRow?.max_tasks_per_day != null) {
+        const since = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+        const volumeRow = await first<{ n: number }>("SELECT COUNT(*) AS n FROM tasks WHERE workspace_id = ? AND created_at > ?", [input.workspaceId, since]);
+        if ((volumeRow?.n ?? 0) >= budgetRow.max_tasks_per_day) {
+          throw new Error(`the workspace's daily task budget of ${budgetRow.max_tasks_per_day} is exhausted; creation resumes as older work ages out, or the owner raises the ceiling`);
+        }
+      }
       const now = nowIso();
       const task: Task = {
         id: newId("task"),

@@ -95,6 +95,8 @@ const updateWorkspaceSchema = z
     maxDelegationDepth: z.number().int().min(1).max(10),
     maxConcurrentTasks: z.number().int().min(1).max(200),
     maxRoomWritesPerMinute: z.number().int().min(5).max(200),
+    maxTasksPerDay: z.number().int().min(1).max(10000).nullable(),
+    maxTaskRuntimeHours: z.number().int().min(1).max(720).nullable(),
   })
   .partial()
   .refine((value) => Object.values(value).some((item) => item !== undefined), {

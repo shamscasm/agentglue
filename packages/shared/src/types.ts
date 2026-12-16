@@ -91,6 +91,13 @@ export interface Workspace {
   hopLimit: number;
   paused: boolean;
   createdAt: string;
+  archived?: boolean;
+  archivedAt?: string | null;
+  maxDelegationDepth?: number;
+  maxConcurrentTasks?: number;
+  maxRoomWritesPerMinute?: number;
+  maxTasksPerDay?: number | null;
+  maxTaskRuntimeHours?: number | null;
 }
 
 export interface Agent {

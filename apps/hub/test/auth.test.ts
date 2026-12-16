@@ -437,4 +437,66 @@ describe("oauth-lite agent grants", () => {
     const res = await call(router, env, `/oauth/authorize?client_id=${client.client_id}&redirect_uri=https://evil.example/cb&response_type=code&state=x`);
     expect(res.status).toBe(400);
   });
+
+  it("the v2 patch persists archive and budgets instead of dropping them", async () => {
+    const { router, env, db } = setup();
+    const { cookie } = await signIn(router, env);
+    const created = await call(router, env, "/api/v2/workspaces", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ name: "patched" }),
+    }, cookie);
+    const { workspace } = (await created.json()) as { workspace: { id: string } };
+
+    const patch = await call(router, env, `/api/v2/workspaces/${workspace.id}`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        archived: true,
+        maxDelegationDepth: 3,
+        maxConcurrentTasks: 10,
+        maxRoomWritesPerMinute: 15,
+        maxTasksPerDay: 50,
+        maxTaskRuntimeHours: 4,
+      }),
+    }, cookie);
+    expect(patch.status).toBe(200);
+
+    // regression pin: these writes used to be silently dropped, which made
+    // the dashboard's archive control a lie.
+    const row = await db.prepare("SELECT archived, max_delegation_depth, max_concurrent_tasks, max_room_writes_per_minute, max_tasks_per_day, max_task_runtime_hours FROM workspaces WHERE id = ?").bind(workspace.id)
+      .first<{ archived: number; max_delegation_depth: number; max_concurrent_tasks: number; max_room_writes_per_minute: number; max_tasks_per_day: number | null; max_task_runtime_hours: number | null }>();
+    expect(row?.archived).toBe(1);
+    expect(row?.max_delegation_depth).toBe(3);
+    expect(row?.max_concurrent_tasks).toBe(10);
+    expect(row?.max_room_writes_per_minute).toBe(15);
+    expect(row?.max_tasks_per_day).toBe(50);
+    expect(row?.max_task_runtime_hours).toBe(4);
+
+    // unarchive reverses, and the budget ceilings survive it
+    const unarchive = await call(router, env, `/api/v2/workspaces/${workspace.id}`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ archived: false }),
+    }, cookie);
+    expect(unarchive.status).toBe(200);
+    const after = await db.prepare("SELECT archived, max_tasks_per_day FROM workspaces WHERE id = ?").bind(workspace.id).first<{ archived: number; max_tasks_per_day: number | null }>();
+    expect(after?.archived).toBe(0);
+    expect(after?.max_tasks_per_day).toBe(50);
+
+    // null clears the optional ceilings
+    await call(router, env, `/api/v2/workspaces/${workspace.id}`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ maxTasksPerDay: null, maxTaskRuntimeHours: null }),
+    }, cookie);
+    const cleared = await db.prepare("SELECT max_tasks_per_day, max_task_runtime_hours FROM workspaces WHERE id = ?").bind(workspace.id).first<{ max_tasks_per_day: number | null; max_task_runtime_hours: number | null }>();
+    expect(cleared?.max_tasks_per_day).toBeNull();
+    expect(cleared?.max_task_runtime_hours).toBeNull();
+
+    // the session payload carries the budgets for the menu's prefill
+    const list = await call(router, env, "/api/v2/workspaces", {}, cookie);
+    const body = (await list.json()) as { workspaces: { id: string; maxDelegationDepth?: number }[] };
+    expect(body.workspaces.find((w) => w.id === workspace.id)?.maxDelegationDepth).toBe(3);
+  });
 });

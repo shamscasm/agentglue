@@ -278,36 +278,43 @@ export const v2Handlers: Record<string, (args: Args, ctx: V2ToolContext) => Prom
   },
 
   async get_execution_budget(_args, ctx) {
-    const ws = ctx.workspace as unknown as {
-      hopLimit: number; max_delegation_depth?: number; max_concurrent_tasks?: number; max_room_writes_per_minute?: number;
-      maxDelegationDepth?: number; maxConcurrentTasks?: number; maxRoomWritesPerMinute?: number;
-    };
+    const ws = ctx.workspace;
     // usage is live truth from the tables, not a cached guess: an agent
     // planning a fan-out needs to know what is actually in flight now.
     let openTasks = 0;
+    let tasksCreatedToday = 0;
     if (ctx.db) {
       const row = await ctx.db.prepare("SELECT COUNT(*) AS n FROM tasks WHERE workspace_id = ? AND status IN ('open', 'in_progress')").bind(ctx.workspace.id).first<{ n: number }>();
       openTasks = row?.n ?? 0;
+      const since = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+      const dayRow = await ctx.db.prepare("SELECT COUNT(*) AS n FROM tasks WHERE workspace_id = ? AND created_at > ?").bind(ctx.workspace.id, since).first<{ n: number }>();
+      tasksCreatedToday = dayRow?.n ?? 0;
     }
-    const depthCeiling = ws.maxDelegationDepth ?? ws.max_delegation_depth ?? 5;
-    const concurrentCeiling = ws.maxConcurrentTasks ?? ws.max_concurrent_tasks ?? 25;
-    const writeCeiling = ws.maxRoomWritesPerMinute ?? ws.max_room_writes_per_minute ?? 30;
+    const depthCeiling = ws.maxDelegationDepth ?? 5;
+    const concurrentCeiling = ws.maxConcurrentTasks ?? 25;
+    const writeCeiling = ws.maxRoomWritesPerMinute ?? 30;
     return {
       budgets: {
         delegationDepth: depthCeiling,
         concurrentTasks: concurrentCeiling,
         roomWritesPerMinute: writeCeiling,
         hopLimit: ws.hopLimit,
+        tasksPerDay: ws.maxTasksPerDay ?? null,
+        taskRuntimeHours: ws.maxTaskRuntimeHours ?? null,
       },
       usage: {
         openTasks,
         remainingConcurrentCapacity: Math.max(0, concurrentCeiling - openTasks),
+        tasksCreatedLast24h: tasksCreatedToday,
+        remainingDailyVolume: ws.maxTasksPerDay != null ? Math.max(0, ws.maxTasksPerDay - tasksCreatedToday) : null,
       },
       rules: [
         `delegation chains deeper than ${depthCeiling} are refused`,
         "self-delegation is always refused",
         `room writes throttle at ${writeCeiling} per minute per agent`,
         `threads die at ${ws.hopLimit} hops`,
+        ws.maxTasksPerDay != null ? `task creation stops at ${ws.maxTasksPerDay} per day across the workspace` : "no daily volume ceiling configured",
+        ws.maxTaskRuntimeHours != null ? `tasks running past ${ws.maxTaskRuntimeHours}h are escalated to the lead` : "no runtime ceiling configured",
       ],
     };
   },
