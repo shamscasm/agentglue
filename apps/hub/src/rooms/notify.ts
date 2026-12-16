@@ -12,14 +12,20 @@ import { newWorkId } from "../work/store.js";
 
 export async function notifyRoomParticipants(
   ctx: ToolContext,
-  input: { roomId: string; excludeAgentId: string | null; activity: string },
+  input: { roomId: string; excludeAgentId: string | null; activity: string; onlyAgentId?: string },
 ): Promise<number> {
   if (!ctx.db || !ctx.work) return 0;
   const rooms = createRoomStore(ctx.db);
   const room = await rooms.getRoom(input.roomId);
   if (!room) return 0;
   const participants = await rooms.listParticipants(input.roomId);
-  const recipients = participants.filter((p) => p.participant_kind === "agent" && p.participant_id !== input.excludeAgentId && p.role !== "observer");
+  const recipients = participants.filter(
+    (p) =>
+      p.participant_kind === "agent" &&
+      p.participant_id !== input.excludeAgentId &&
+      p.role !== "observer" &&
+      (!input.onlyAgentId || p.participant_id === input.onlyAgentId),
+  );
   let notified = 0;
   const now = new Date().toISOString();
   for (const recipient of recipients) {

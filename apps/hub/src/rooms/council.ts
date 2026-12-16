@@ -18,6 +18,7 @@ export interface CouncilState {
   maxRounds: number;
   proposalIds: string[];
   createdAt: string;
+  closeNotifiedAt?: string;
 }
 
 // council state lives in the room memory: it is coordination metadata, not

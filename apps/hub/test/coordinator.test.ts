@@ -1,0 +1,89 @@
+// The coordinator sweep: deterministic, idempotent, honest. These tests run
+// the real sweep against real D1 migrations with only time shifted.
+
+import { describe, it, expect } from "vitest";
+import { createTestD1 } from "./testD1.js";
+import { createRoomStore } from "../src/rooms/store.js";
+import { createObject } from "../src/rooms/objects.js";
+import { coordinateRooms } from "../src/rooms/coordinator.js";
+import { createWorkStore } from "../src/work/store.js";
+
+async function setup() {
+  const db = createTestD1();
+  const rooms = createRoomStore(db);
+  const work = createWorkStore(db);
+  const wid = "ws_coord";
+  await db.prepare("INSERT INTO workspaces (id, name, slug, mode, owner_key_hash, paused, created_at) VALUES (?, ?, ?, 'peer', 'hash', 0, ?)")
+    .bind(wid, "coord test", "coord-test", new Date().toISOString()).run();
+  // two agents with connections so notifications can route
+  for (const [id, name] of [["ag_a", "alpha"], ["ag_b", "beta"]] as const) {
+    await db.prepare("INSERT INTO agents (id, workspace_id, name, platform, role, wake_json, token_hash, status, lifecycle, created_at) VALUES (?, ?, ?, 'openai', 'member', '{}', 'h_' || ?, 'active', 'active', ?)")
+      .bind(id, wid, name, id, new Date().toISOString()).run();
+    await db.prepare("INSERT INTO connections (id, workspace_id, agent_id, surface, state, generation, created_at) VALUES (?, ?, ?, 'mcp', 'active', 1, ?)")
+      .bind(`cn_${id}`, wid, id, new Date().toISOString()).run();
+  }
+  const room = await rooms.createRoom({ workspaceId: wid, name: "coord", goal: "g", constraints: [], createdByKind: "agent", createdById: "ag_a" });
+  await rooms.addParticipant(room.id, "agent", "ag_a", "lead");
+  await rooms.addParticipant(room.id, "agent", "ag_b", "contributor");
+  return { db, rooms, work, room };
+}
+
+async function workItemCount(db: D1Database): Promise<number> {
+  const row = await db.prepare("SELECT COUNT(*) AS n FROM work_items").first<{ n: number }>();
+  return row?.n ?? 0;
+}
+
+describe("the always-on coordinator", () => {
+  it("surfaces unclaimed tasks once and never again", async () => {
+    const { db, room, work } = await setup();
+    // age the task past the unclaimed window by writing its timestamps back
+    const created = await createObject(db, { roomId: room.id, kind: "task", body: "untouched work", authorKind: "agent", authorId: "ag_a" });
+    const aged = new Date(Date.now() - 11 * 60 * 1000).toISOString();
+    await db.prepare("UPDATE room_object_heads SET updated_at = ? WHERE object_id = ?").bind(aged, created.objectId).run();
+    await db.prepare("UPDATE room_entries SET created_at = ? WHERE object_id = ?").bind(aged, created.objectId).run();
+
+    const before = await workItemCount(db);
+    const report = await coordinateRooms(db, work);
+    expect(report.unclaimedSurfaced).toBeGreaterThanOrEqual(1);
+    const after = await workItemCount(db);
+    expect(after).toBeGreaterThan(before);
+
+    // a second sweep does nothing: the marker is on the object
+    const report2 = await coordinateRooms(db, work);
+    expect(report2.unclaimedSurfaced).toBe(0);
+    expect(await workItemCount(db)).toBe(after);
+  });
+
+  it("stalled nudges reach only the assignee", async () => {
+    const { db, room, work } = await setup();
+    const created = await createObject(db, {
+      roomId: room.id, kind: "task", body: "quiet assignment",
+      data: { assigneeAgentId: "ag_b" },
+      authorKind: "agent", authorId: "ag_a",
+    });
+    const aged = new Date(Date.now() - 31 * 60 * 1000).toISOString();
+    await db.prepare("UPDATE room_object_heads SET updated_at = ? WHERE object_id = ?").bind(aged, created.objectId).run();
+    await db.prepare("UPDATE room_entries SET created_at = ? WHERE object_id = ?").bind(aged, created.objectId).run();
+
+    await coordinateRooms(db, work);
+    // exactly one recipient: the assignee, not the room
+    const items = await db.prepare("SELECT recipient_id, payload_ref FROM work_items").all<{ recipient_id: string }>();
+    const recipients = new Set((items.results ?? []).map((i) => i.recipient_id));
+    expect(recipients.has("ag_b")).toBe(true);
+    expect(recipients.has("ag_a")).toBe(false);
+  });
+
+  it("tasks with volunteers are not unclaimed", async () => {
+    const { db, room, work } = await setup();
+    const created = await createObject(db, {
+      roomId: room.id, kind: "task", body: "wanted work",
+      data: { volunteers: [{ agentId: "ag_b", rationale: "i can" }] },
+      authorKind: "agent", authorId: "ag_a",
+    });
+    const aged = new Date(Date.now() - 11 * 60 * 1000).toISOString();
+    await db.prepare("UPDATE room_object_heads SET updated_at = ? WHERE object_id = ?").bind(aged, created.objectId).run();
+    await db.prepare("UPDATE room_entries SET created_at = ? WHERE object_id = ?").bind(aged, created.objectId).run();
+    const report = await coordinateRooms(db, work);
+    expect(report.unclaimedSurfaced).toBe(0);
+  });
+});

@@ -285,6 +285,13 @@ export default {
     ctx.waitUntil(purgeAnalytics(env.DB, env));
     const { reconcileRoomEntries } = await import("./events/log.js");
     ctx.waitUntil(reconcileRoomEntries(env.DB).catch(() => 0));
+    // the always-on coordinator: deterministic advancement of rooms without
+    // anyone watching. unclaimed work surfaces once, stalled assignments
+    // nudge their assignee on a bounded interval, complete councils tell
+    // their lead. all idempotent through markers on the objects themselves.
+    const { coordinateRooms } = await import("./rooms/coordinator.js");
+    const { createWorkStore } = await import("./work/store.js");
+    ctx.waitUntil(coordinateRooms(env.DB, createWorkStore(env.DB)).catch(() => ({ roomsSwept: 0, unclaimedSurfaced: 0, stalledNudged: 0, councilsAdvanced: 0 })));
   },
 };
 
