@@ -52,7 +52,8 @@ Evidence matrix for the connection and deletion audit:
 | Requirement | Evidence | Surface |
 |---|---|---|
 | Deletion persists after refresh | roster empty after reload | lifecycle harness 17/17 |
-| Connector OAuth loop | consent, code, token, whoami, verified install | security harness 18/18 + consent 8/8 |
+| Connector OAuth loop | consent, code, token, whoami, verified install | security harness 23/23 + consent 8/8 |
+| Existing account re-use | offered, selectable, stale-proof, fresh-use completion | existing-install harness 6/6 |
 | Cross-workspace isolation | B sees nothing, token cannot reach B | security harness |
 | Disconnect/reconnect | token dies instantly, same identity restored | security harness |
 | Two-agent exchange and delegation | production demo | 24/24 in production |
