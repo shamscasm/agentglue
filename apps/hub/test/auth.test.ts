@@ -1,3 +1,5 @@
+import { handleMcpRequest } from "../src/mcp/index.js";
+import { createConnectionStore } from "../src/connections/store.js";
 import { describe, expect, it } from "vitest";
 import { createD1Store } from "../src/store/d1Store.js";
 import { createTestD1 } from "./testD1.js";
@@ -260,7 +262,7 @@ describe("oauth-lite agent grants", () => {
   }
 
   it("full exchange: approve then trade the code for a working agent token", async () => {
-    const { router, env, store } = setup();
+    const { router, env, store, db } = setup();
     const { cookie, location } = await signIn(router, env);
     const wid = location.replace("/w/", "");
     const reg = await call(router, env, "/oauth/register", {
@@ -293,6 +295,44 @@ describe("oauth-lite agent grants", () => {
     const agent = await store.getAgentByToken(tokens.access_token);
     expect(agent).not.toBeNull();
     expect(agent!.name).toBe("doggie");
+
+    const path = `/api/v2/workspaces/${wid}/connector-installs`;
+    const installs = async () => ((await (await call(router, env, path, {}, cookie)).json()) as {
+      installs: Array<{ id: string; name: string; surface: string; verified: number }>;
+    }).installs;
+    const foreign = await signIn(router, env, "other-install-owner");
+    expect((await call(router, env, path)).status).toBe(401);
+    expect((await call(router, env, path, {}, foreign.cookie)).status).toBe(404);
+    const first = (await installs())[0]!;
+    expect(first).toEqual({ id: expect.any(String), name: "doggie", surface: "custom", verified: 0 });
+    const connections = createConnectionStore(db);
+    const invoke = (method: string, name?: string) => handleMcpRequest(new Request(BASE + "/mcp", {
+      method: "POST", headers: { authorization: "Bearer " + tokens.access_token, "content-type": "application/json" },
+      body: JSON.stringify({ id: 1, jsonrpc: "2.0", method, params: name ? { name, arguments: {} } : {} }),
+    }), store, BASE, undefined, connections, undefined, undefined, undefined, db);
+    await invoke("initialize");
+    await invoke("tools/list");
+    await invoke("tools/call", "delegate_task");
+    expect(await installs()).toEqual([first]);
+    await invoke("tools/call", "whoami");
+    expect(await installs()).toEqual([{ ...first, verified: 1 }]);
+    const reapprove = await call(router, env, "/oauth/authorize/approve", {
+      method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({ client_id: client.client_id, redirect_uri: "https://localhost/cb", state: "r",
+        workspace_id: wid, existing_agent_id: tokens.agent_id }).toString(),
+    }, cookie);
+    const nextCode = new URL(reapprove.headers.get("location")!).searchParams.get("code");
+    const reconnect = await call(router, env, "/oauth/token", {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ grant_type: "authorization_code", code: nextCode, client_id: client.client_id, redirect_uri: "https://localhost/cb" }),
+    });
+    expect(reconnect.status).toBe(200);
+    expect((await invoke("tools/call", "whoami")).status).toBe(401);
+    const second = await installs();
+    expect(second).toHaveLength(1);
+    expect(second[0]!.id).not.toBe(first.id);
+    expect(second[0]!.verified).toBe(0);
+    expect((await connections.listByAgent(tokens.agent_id))[0]!.last_tool_at).toBeNull();
 
     // codes are single use
     const replay = await call(router, env, "/oauth/token", {

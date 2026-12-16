@@ -45,13 +45,14 @@ const PLATFORMS: Platform[] = [
     name: "ChatGPT",
     note: "Install the connector once, sign in with Google",
     steps: [
-      "Copy your team's connector URL below.",
-      "In ChatGPT on the web, open Settings, then Connectors, and add a custom MCP server.",
+      "Copy the server URL below.",
+      "Open ChatGPT Plugins on the web. Select + then Add custom MCP server.",
       "Name it AgentGlue, paste the URL, and choose OAuth as the authentication.",
       "ChatGPT opens an AgentGlue approval page: sign in, pick this team and name your agent.",
     ],
     caution:
-      "ChatGPT shows every tool in developer mode (Pro plans) or when a workspace admin publishes the connector (Business and Enterprise). On other plans the connector installs but ChatGPT may only expose retrieval tools. That is a ChatGPT limitation, not a connection failure.",
+      "If Add custom MCP server is missing, check workspace permissions and any developer mode setting. After approval, enable AgentGlue in a chat and ask it to run whoami.",
+    deepLink: () => ({ label: "Open ChatGPT Plugins", href: "https://chatgpt.com/plugins" }),
   },
   {
     kind: "connector",
@@ -121,7 +122,7 @@ const PLATFORMS: Platform[] = [
 
 type Phase =
   | { kind: "choose" }
-  | { kind: "connector"; platform: ConnectorPlatform; mcpUrl: string; knownAgentIds: Set<string> }
+  | { kind: "connector"; platform: ConnectorPlatform; mcpUrl: string; knownInstallIds: Set<string> }
   | { kind: "conversation"; platform: ConversationPlatform; agentId: string; agentName: string; prompt: string }
   | { kind: "done"; agentName: string; verified: boolean }
   | { kind: "bridge" };
@@ -170,15 +171,15 @@ export function ConnectFlow({
       return;
     }
     if (platform.kind === "connector") {
-      // snapshot the roster so the watcher can tell a newly installed agent
-      // apart from ones that were already there
+      // Snapshot exchanges, not identities. Reconnecting rotates an existing agent.
       try {
-        const agents = await legacy.agents(workspaceId, legacyKey);
+        if (!cloud) throw new Error("Sign in with Google first. Connector approval requires a hosted account.");
+        const { installs } = await v2.installs(workspaceId);
         setPhase({
           kind: "connector",
           platform,
           mcpUrl: hubMcpUrl(),
-          knownAgentIds: new Set(agents.map((a) => a.id)),
+          knownInstallIds: new Set(installs.map((a) => a.id)),
         });
       } catch (err) {
         setError(err instanceof Error ? err.message : "Could not load the team roster");
@@ -239,7 +240,6 @@ export function ConnectFlow({
         <ConnectorGuide
           phase={phase}
           workspaceId={workspaceId}
-          legacyKey={legacyKey}
           onBack={() => setPhase({ kind: "choose" })}
           onVerified={(agentName) => {
             onConnected();
@@ -274,8 +274,7 @@ export function ConnectFlow({
             <>
               <div className="v2-row">{phase.agentName} is authorized. Waiting for its first tool call.</div>
               <p>
-                The connection is not verified yet: the agent has not used its tools. Ask it something in that app and it should
-                check in. If nothing arrives, reopen this wizard for recovery steps.
+                The connection is not verified yet: the agent has not used its tools. Ask it to run AgentGlue whoami. If nothing arrives, reopen this wizard for recovery steps.
               </p>
             </>
           )}
@@ -300,7 +299,6 @@ export function ConnectFlow({
 function ConnectorGuide({
   phase,
   workspaceId,
-  legacyKey,
   onBack,
   onVerified,
   onAuthorized,
@@ -308,7 +306,6 @@ function ConnectorGuide({
 }: {
   phase: Extract<Phase, { kind: "connector" }>;
   workspaceId: string;
-  legacyKey: string | null;
   onBack: () => void;
   onVerified: (agentName: string) => void;
   onAuthorized: (agentName: string) => void;
@@ -318,48 +315,66 @@ function ConnectorGuide({
   const [authorizedName, setAuthorizedName] = useState<string | null>(null);
   const [elapsed, setElapsed] = useState(0);
   const doneRef = useRef(false);
-  const rosterNotifiedRef = useRef(false);
+  const [attempt, setAttempt] = useState(0);
+  const [issue, setIssue] = useState("");
+  const [paused, setPaused] = useState(false);
+  const [selected, setSelected] = useState("");
+  const [choices, setChoices] = useState<{ id: string; name: string }[]>([]);
 
   useEffect(() => {
+    let stopped = false;
+    let pending = false;
+    let notified = false;
     const started = Date.now();
-    const timer = window.setInterval(() => setElapsed(Math.floor((Date.now() - started) / 1000)), 1000);
+    setElapsed(0);
+    setPaused(false);
+    setIssue("");
+    setAuthorizedName(null);
+    setChoices([]);
+    const timer = window.setInterval(() => {
+      const age = Math.floor((Date.now() - started) / 1000);
+      setElapsed(age);
+      if (age >= 180) {
+        stopped = true;
+        window.clearInterval(timer);
+        window.clearInterval(poll);
+        setPaused(true);
+      }
+    }, 1000);
     const poll = window.setInterval(async () => {
+      if (pending || stopped || doneRef.current) return;
+      pending = true;
       try {
-        const agents = await legacy.agents(workspaceId, legacyKey);
-        const fresh = agents.filter((a) => !phase.knownAgentIds.has(a.id));
-        if (fresh.length === 0) return;
-        const agent = fresh[0];
+        const { installs } = await v2.installs(workspaceId);
+        if (stopped) return;
+        const fresh = installs.filter(a => !phase.knownInstallIds.has(a.id) &&
+          (a.surface === phase.platform.id || a.surface === "custom"));
+        const agent = selected ? fresh.find(a => a.id === selected)
+          : fresh.length === 1 && fresh[0]?.surface === phase.platform.id ? fresh[0] : undefined;
+        setChoices(agent ? [] : fresh);
+        setIssue(selected && !agent ? "That connection changed. Select the current one or go back." : "");
+        setAuthorizedName(agent?.name ?? null);
         if (!agent) return;
-        if (agent.lastSeenAt) {
-          if (!doneRef.current) {
-            doneRef.current = true;
-            onVerified(agent.name);
-          }
-        } else if (!rosterNotifiedRef.current) {
-          rosterNotifiedRef.current = true;
-          setAuthorizedName(agent.name);
+        if (agent.verified === 1) {
+          doneRef.current = true;
+          onVerified(agent.name);
+        } else if (!notified) {
+          notified = true;
           onRosterChanged();
         }
       } catch {
-        // transient failures should not break the watch
+        if (!stopped) setIssue("Could not check this team. Check your connection and sign-in. Retrying…");
+      } finally {
+        pending = false;
       }
     }, 3000);
     return () => {
+      stopped = true;
       window.clearInterval(timer);
       window.clearInterval(poll);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  // once authorized, keep watching for verification for a while, then hand
-  // off to the honest half-done state instead of waiting forever
-  useEffect(() => {
-    if (authorizedName && elapsed > 120 && !doneRef.current) {
-      doneRef.current = true;
-      onAuthorized(authorizedName);
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [elapsed, authorizedName]);
+  }, [attempt, selected, workspaceId]);
 
   const link = phase.platform.deepLink?.(phase.mcpUrl);
   return (
@@ -377,8 +392,7 @@ function ConnectorGuide({
         <button
           className="v2-act"
           onClick={() => {
-            void navigator.clipboard.writeText(phase.mcpUrl);
-            setCopied(true);
+            void navigator.clipboard?.writeText(phase.mcpUrl).then(() => setCopied(true), () => setCopied(false));
           }}
         >
           {copied ? "Copied" : "Copy URL"}
@@ -391,8 +405,14 @@ function ConnectorGuide({
       ) : null}
       {phase.platform.caution ? <p className="v2-note" style={{ marginTop: 12 }}>{phase.platform.caution}</p> : null}
       <div className="v2-row" style={{ marginTop: 16 }}>
-        {authorizedName ? `${authorizedName} is authorized. Waiting for its first tool call.` : "Watching for the connector to check in."}
+        {paused ? "Check paused. You can resume without reinstalling." : issue || (authorizedName ? `${authorizedName} is authorized. Waiting for its first tool call.` : "Watching for the connector to check in.")}
       </div>
+      {choices.length > 0 && <div>
+        <p>Which connection did you approve?</p>
+        {choices.map(a => <button className="v2-act" key={a.id} onClick={() => setSelected(a.id)}>{a.name} · {a.id.slice(0, 6)}</button>)}
+      </div>}
+      {paused && <button className="v2-act" onClick={() => { setSelected(""); setAttempt(n => n + 1); }}>Resume check</button>}
+      {authorizedName && <button className="v2-act" onClick={() => { doneRef.current = true; onAuthorized(authorizedName); }}>Finish later</button>}
       {elapsed > 45 && !authorizedName ? (
         <div className="v2-note" style={{ marginTop: 10 }}>
           <strong>Nothing yet?</strong> The most common causes: the connector was created without OAuth authentication, the approval
@@ -402,8 +422,7 @@ function ConnectorGuide({
       ) : null}
       {authorizedName && elapsed > 30 ? (
         <div className="v2-note" style={{ marginTop: 10 }}>
-          <strong>Authorized but quiet?</strong> Ask {phase.platform.name} a question in that app. The first answer round trip is what
-          verifies the connection. If it never checks in, remove and re-add the connector there.
+          <strong>Check the connection</strong> In {phase.platform.name}, ask “Use AgentGlue to run whoami and show my team.” This checks tool access. Automatic delivery needs a separate test.
         </div>
       ) : null}
       <button className="v2-act" style={{ marginTop: 14 }} onClick={onBack}>
@@ -437,9 +456,9 @@ function ConversationGuide({
     const timer = window.setInterval(() => setElapsed(Math.floor((Date.now() - started) / 1000)), 1000);
     const poll = window.setInterval(async () => {
       try {
-        const agents = await legacy.agents(workspaceId, legacyKey);
-        const mine = agents.find((a) => a.id === phase.agentId);
-        if (mine?.lastSeenAt && !doneRef.current) {
+        const { connections } = await v2.connections(workspaceId, legacyKey);
+        const verified = connections.some(a => a.agentId === phase.agentId && a.state === "active" && a.evidence?.verification === "verified");
+        if (verified && !doneRef.current) {
           doneRef.current = true;
           onVerified();
         }

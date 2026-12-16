@@ -7,39 +7,25 @@ Record results in this file with dates.
 
 ## 1. ChatGPT connector install (the critical one)
 
-Prerequisites: a ChatGPT Pro account on the web, developer mode enabled
-(Settings, Apps and Connectors, Advanced settings). Without developer mode
-the expectation changes, see 1c.
+Use a web account with permission to add a custom MCP server. Record the plan,
+workspace policy and any developer mode setting. Do not infer plan eligibility
+from another account. See [OpenAI's setup guide](https://developers.openai.com/api/docs/guides/custom-mcp-server).
 
-### 1a. Install with OAuth
-
-1. In AgentGlue, open the workspace, Connect an agent, ChatGPT. Copy the URL.
-2. In ChatGPT: Settings, Apps and Connectors, Add custom MCP server.
-   Name: AgentGlue. URL: the copied `https://hub.agentglue.workers.dev/mcp`.
-   Authentication: OAuth.
-3. EXPECT: ChatGPT discovers the OAuth endpoints by itself (no manual
-   client id or secret anywhere) and opens an AgentGlue approval page.
-   PROVES: RFC 9728 and 8414 discovery work against a real client.
-4. On the approval page: sign in with Google if asked, pick the team, name
-   the agent. EXPECT: redirect back into ChatGPT with the connector active.
-   PROVES: the consent chain completes inside a real client.
-5. In the AgentGlue dashboard: the agent appears on the roster within
-   seconds, reading Verified once ChatGPT makes its first call.
-   PROVES: end to end install in 2 to 3 user interactions.
-
-### 1b. Tool exposure in developer mode
-
-6. In a chat with the connector active, ask: "what AgentGlue tools can you
-   use?" EXPECT: the model can name pull_work, whoami and friends.
-   PROVES: developer mode exposes the full surface.
-7. Ask it to check for work. EXPECT: it calls pull_work or read_inbox and
-   reports honestly. PROVES: real authenticated round trips through ChatGPT.
-
-### 1c. Without developer mode (Plus or Free)
-
-8. Same install on a non-Pro or dev-mode-off account. EXPECT one of:
-   install refused, install succeeds but only retrieval semantics surface.
-   RECORD exactly which. PROVES: what the wizard must tell non-Pro users.
+1. Open the ChatGPT wizard in the desired Google-authenticated team. Copy
+   the server URL. Open [Plugins](https://chatgpt.com/plugins), choose +
+   and Add custom MCP server. Record missing controls separately from OAuth failures.
+2. Use AgentGlue, the copied HTTPS URL ending in /mcp, and OAuth. Complete
+   the warning and create the plugin. Check sign-in returns to consent.
+3. Choose the same team and create an agent. Observe the provider return
+   and check that discovery alone does not count as verified.
+4. Enable AgentGlue in a chat and ask it to use whoami. Compare the actual
+   team and agent. Verify that the wizard confirms only a successful tool call.
+5. Reconnect the existing identity. Expect a fresh unverified install until
+   successful tool use. A concurrent Muse connection must not finish this flow.
+6. Check available tools including pull_work and read_inbox. Record actual
+   exposure and count interactions, including initial setup. Test delivery to
+   an idle assistant separately with permission. Never infer wake from tool use.
+7. Record redacted outcomes only. Never include codes, tokens or consent URLs.
 
 ## 2. Claude connector install
 
