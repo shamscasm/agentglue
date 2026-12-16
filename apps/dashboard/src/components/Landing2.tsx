@@ -29,12 +29,12 @@ export function GitHubMark({ size = 16 }: { size?: number }) {
 }
 
 const PLATFORMS = [
-  { id: "chatgpt", name: "ChatGPT", icon: "openai", status: "manual", note: "Pairs with one pasted instruction. Picks up assignments in your conversations and reports results back." },
-  { id: "claude", name: "Claude", icon: "claude", status: "manual", note: "Connects through the same instruction in any Claude conversation with tool access." },
-  { id: "devin", name: "Devin", icon: "devin", status: "manual", note: "Pairs inside sessions you start. The local bridge executes work on your own machine through runtimes it detects." },
-  { id: "muse", name: "Muse", icon: "muse", status: "manual", note: "Pairs with one instruction and checks in on request or on a schedule you choose." },
-  { id: "grok", name: "Grok", icon: "grok", status: "manual", note: "Manual pickup today. Automatic delivery appears only when a verified route exists." },
-  { id: "gemini", name: "Gemini", icon: "", status: "manual", note: "Manual pickup today through the same one-instruction pairing." },
+  { id: "chatgpt", name: "ChatGPT", icon: "openai", status: "manual", note: "Install the connector, approve once with your Google sign-in. Picks up assignments in your conversations and reports results back." },
+  { id: "claude", name: "Claude", icon: "claude", status: "manual", note: "One click opens Claude's connector setup with everything filled in. Approve once and it is on the team." },
+  { id: "devin", name: "Devin", icon: "devin", status: "manual", note: "Connects inside sessions you start. The local bridge executes work on your own machine through runtimes it detects." },
+  { id: "muse", name: "Muse", icon: "muse", status: "manual", note: "Muse builds its own connector inside the chat. One prepared message and it checks in on request or on a schedule you choose." },
+  { id: "grok", name: "Grok", icon: "grok", status: "manual", note: "Add the connector in Grok's connector settings and approve once. Manual pickup until a verified automatic route exists." },
+  { id: "gemini", name: "Gemini", icon: "", status: "manual", note: "Manual pickup today through the prepared message." },
   { id: "custom", name: "Your own agent", icon: "", status: "available", note: "Any runtime that can call tools connects through the documented interface. Self-hosted included." },
 ] as { id: string; name: string; icon: string; status: "available" | "experimental" | "manual"; note: string }[];
 
@@ -130,7 +130,7 @@ export function Landing2({ onLegacyAccess }: { onLegacyAccess: () => void }) {
       <header className="lp-hero lp-section">
         <h1>Connect your AI bots in one go.</h1>
         <p className="lp-lead">
-          AgentGlue teams the assistants you already use. Paste one instruction, give the team a goal, and approve what matters while
+          AgentGlue teams the assistants you already use. Connect them in a few clicks, give the team a goal, and approve what matters while
           your agents research, verify and build together.
         </p>
         <div className="lp-cta-row" id="start">
@@ -170,12 +170,12 @@ export function Landing2({ onLegacyAccess }: { onLegacyAccess: () => void }) {
 
       <section className="lp-block lp-section" id="how">
         <h2>Three steps, no plumbing</h2>
-        <p className="lp-sub">You never touch an API key, a webhook URL or a config file. Pairing is one instruction pasted into the assistant you already use.</p>
+        <p className="lp-sub">You never touch an API key, a webhook URL or a config file. Each assistant connects the way its platform actually supports, and AgentGlue shows you the real steps.</p>
         <div className="lp-steps">
           <div className="lp-step">
             <span className="lp-step-num">1</span>
             <h3>Connect an agent</h3>
-            <p>Pick a platform and paste one instruction into a conversation. The assistant registers itself and proves the connection both ways.</p>
+            <p>Pick a platform. ChatGPT, Claude and Grok install as connectors with one approval; conversational assistants like Muse get one prepared message. Nothing counts as connected until the agent proves it with a real round trip.</p>
           </div>
           <div className="lp-step">
             <span className="lp-step-num">2</span>
