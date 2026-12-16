@@ -180,9 +180,17 @@ export async function coordinateRooms(db: D1Database, work: Parameters<typeof no
   // to the assignee and the owner-visible activity stream. cancellation is
   // deliberately absent: a long-running research task can be legitimate,
   // and only a judgment call can tell it apart from a stuck one.
-  const budgeted = await db.prepare("SELECT id, max_task_runtime_hours FROM workspaces WHERE max_task_runtime_hours IS NOT NULL LIMIT 25").all<{ id: string; max_task_runtime_hours: number }>();
+  // unconfigured workspaces get the system default ceiling: an abandoned
+  // claim must surface even when the owner never set a budget. four hours
+  // is long enough for legitimate deep work and short enough that a dead
+  // receiver never strands a task silently overnight. configured ceilings
+  // always win over the default. escalation only surfaces; cancellation
+  // stays a judgment call.
+  const DEFAULT_RUNTIME_HOURS = 4;
+  const budgeted = await db.prepare("SELECT id, max_task_runtime_hours FROM workspaces LIMIT 50").all<{ id: string; max_task_runtime_hours: number | null }>();
   for (const ws of budgeted.results ?? []) {
-    const cutoff = new Date(Date.now() - ws.max_task_runtime_hours * 60 * 60 * 1000).toISOString();
+    const ceilingHours = ws.max_task_runtime_hours ?? DEFAULT_RUNTIME_HOURS;
+    const cutoff = new Date(Date.now() - ceilingHours * 60 * 60 * 1000).toISOString();
     const overrun = await db.prepare(
       `SELECT id, title, assigned_to FROM tasks
        WHERE workspace_id = ? AND status = 'in_progress' AND updated_at < ? AND runtime_escalated_at IS NULL LIMIT 25`,

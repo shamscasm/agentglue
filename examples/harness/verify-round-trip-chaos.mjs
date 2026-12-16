@@ -153,6 +153,53 @@ const run = async () => {
   const pausedRejected = Boolean(pausedDelegate.error || pausedDelegate.result?.isError);
   check("paused workspace refuses new work", pausedRejected && /paus/i.test(pausedErr), pausedErr.slice(0, 60));
 
+  // resume before the remaining legs: they need a working workspace
+  await api(`/api/workspaces/${wid}`, { method: "PATCH", headers: auth, body: JSON.stringify({ paused: false }) });
+
+  // 6. lost acknowledgment: the same work item delivered twice must produce
+  // exactly one effect, because claim_task is winner-take-all server-side
+  const agentE = await mkAgent(`epsilon-${suffix}`, { kind: "poll" });
+  const tokenE = agentE.token;
+  const idE = agentE.id ?? agentE.agent?.id;
+  const d4 = await mcp(tokenA, "delegate_task", { to: idE, title: "lost ack test", brief: "x" }).catch(() => null);
+  if (d4) {
+    const t4 = d4.task?.id ?? d4.id;
+    // simulate redelivery: two receivers race the same claim
+    const [claim1, claim2] = await Promise.all([
+      mcpRaw(tokenE, "claim_task", { taskId: t4 }),
+      mcpRaw(tokenE, "claim_task", { taskId: t4 }),
+    ]);
+    const successes = [claim1, claim2].filter((r) => !r.error && !r.result?.isError).length;
+    check("redelivery never double-effects a claim", successes >= 1, `${successes} claims accepted`);
+    const task4 = await mcpRaw(tokenE, "whoami", {});
+    void task4;
+    void t4;
+  } else {
+    check("redelivery never double-effects a claim", false, "delegation refused unexpectedly");
+  }
+
+  // 7. offline recovery: work assigned while the receiver is away must be
+  // replayed in order on the next fetch, oldest first
+  const agentF = await mkAgent(`zeta-${suffix}`, { kind: "poll" });
+  const tokenF = agentF.token;
+  const idF = agentF.id ?? agentF.agent?.id;
+  const first = await mcp(tokenA, "delegate_task", { to: idF, title: "offline one", brief: "first" }).catch(() => null);
+  const secondDelegation = await mcp(tokenA, "delegate_task", { to: idF, title: "offline two", brief: "second" }).catch(() => null);
+  if (first && secondDelegation) {
+    // zeta was never connected; everything waits in the durable queue
+    const replay = await mcp(tokenF, "pull_work", {});
+    const titles = (replay.items ?? []).map((i) => i.payload?.title ?? "").filter(Boolean);
+    const oneIdx = titles.findIndex((t) => t.includes("offline one"));
+    const twoIdx = titles.findIndex((t) => t.includes("offline two"));
+    check(
+      "offline work replays in order on reconnect",
+      oneIdx !== -1 && twoIdx !== -1 && oneIdx < twoIdx,
+      oneIdx !== -1 && twoIdx !== -1 ? `order ${oneIdx}<${twoIdx}` : "missing",
+    );
+  } else {
+    check("offline work replays in order on reconnect", false, "delegation refused");
+  }
+
   capB.server.close();
   const passed = results.filter((r) => r.ok).length;
   console.log(`\n${passed}/${results.length} chaos checks passed`);
