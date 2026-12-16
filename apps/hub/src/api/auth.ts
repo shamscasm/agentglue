@@ -105,7 +105,11 @@ export function createAuthRouter(deps: AuthRouteDeps): Hono<{ Bindings: Env }> {
     return new Response(null, {
       status: 302,
       headers: {
-        location: `/w/${provisioned.workspaceId}`,
+        // an explicit return_to wins over the default workspace landing:
+        // connector installs depend on resuming the consent page they were
+        // interrupted at. the value was sanitized to same-origin paths when
+        // the oidc state was created, so this cannot become an open redirect.
+        location: result.returnTo && result.returnTo !== "/" ? result.returnTo : `/w/${provisioned.workspaceId}`,
         "set-cookie": sessionCookie(session.token, session.expiresAt, secure),
       },
     });
@@ -288,9 +292,12 @@ export function createAuthRouter(deps: AuthRouteDeps): Hono<{ Bindings: Env }> {
     }
     const owner = await requireOwner(db, c.req.raw);
     if (!owner) {
-      // sign in first, then return here
-      const returnTo = encodeURIComponent(new URL(c.req.url).pathname + new URL(c.req.url).search);
-      return Response.redirect(`/?signin=required&return_to=${returnTo}`, 302);
+      // sign in first, then return here. workerd requires absolute redirect
+      // targets: a relative one throws and the connector install dies with an
+      // opaque 500 exactly when the owner needs the flow to just work.
+      const reqUrl = new URL(c.req.url);
+      const returnTo = encodeURIComponent(reqUrl.pathname + reqUrl.search);
+      return Response.redirect(`${reqUrl.origin}/?signin=required&return_to=${returnTo}`, 302);
     }
     const memberships = await db
       .prepare("SELECT m.workspace_id, w.name FROM memberships m JOIN workspaces w ON w.id = m.workspace_id WHERE m.owner_id = ? AND m.status = 'active' ORDER BY m.created_at ASC")
