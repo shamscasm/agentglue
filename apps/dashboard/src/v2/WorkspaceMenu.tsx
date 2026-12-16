@@ -31,6 +31,21 @@ export function WorkspaceMenu({
     ref.current?.showModal();
   }, []);
 
+  // the bootstrap session list goes stale the moment any control writes:
+  // archive state decides which verb the button offers, so the menu reads
+  // the server's current truth every time it opens.
+  const [freshWorkspaces, setFreshWorkspaces] = useState<CloudSession["workspaces"] | null>(null);
+  useEffect(() => {
+    if (!session) return;
+    fetch("/api/v2/workspaces", { credentials: "include" })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((body: { workspaces?: CloudSession["workspaces"] } | null) => {
+        if (body?.workspaces) setFreshWorkspaces(body.workspaces);
+      })
+      .catch(() => {});
+  }, [session]);
+  const workspaces = freshWorkspaces ?? session?.workspaces ?? [];
+
   // platform administration is a server-side fact. the probe endpoint answers
   // 200 only for allowlisted admins and 404 otherwise, so rendering the link
   // from this response can never expose the surface to anyone else.
@@ -114,7 +129,7 @@ export function WorkspaceMenu({
       </div>
       <h2>Your workspaces</h2>
       {session ? <p>Signed in with your cloud account.</p> : null}
-      {session?.workspaces.map((ws) => (
+      {workspaces.map((ws) => (
         <div key={ws.id} className="v2-tile-button" style={{ cursor: "default" }}>
           <button
             style={{ all: "unset", display: "flex", gap: 10, alignItems: "center", flex: 1, cursor: "pointer", minWidth: 0 }}
