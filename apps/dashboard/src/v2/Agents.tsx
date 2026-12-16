@@ -27,10 +27,27 @@ export function Agents({
     <div className="v2-paper" style={{ marginTop: 24 }}>
       <h2>Your agents</h2>
       <p>Select an agent to see when it can receive work.</p>
-      {data.agents.length === 0 ? <p>No agents yet.</p> : null}
-      {data.agents.map((agent) => (
-        <AgentRow key={agent.id} workspaceId={workspaceId} agent={agent} data={data} legacyKey={legacyKey} cloud={cloud} onChanged={onChanged} />
-      ))}
+      {(() => {
+        // removed agents leave the roster: removal and deletion both promise
+        // the agent departs the workspace, and keeping a tombstone row here
+        // made deletion look like it did nothing. attribution lives on the
+        // historical work itself, not in the management list.
+        const visible = data.agents.filter((a) => (a.detail?.lifecycle ?? (a.status === "active" ? "active" : "paused")) !== "removed");
+        const hidden = data.agents.length - visible.length;
+        return (
+          <>
+            {visible.length === 0 ? <p>No agents yet.</p> : null}
+            {visible.map((agent) => (
+              <AgentRow key={agent.id} workspaceId={workspaceId} agent={agent} data={data} legacyKey={legacyKey} cloud={cloud} onChanged={onChanged} />
+            ))}
+            {hidden > 0 ? (
+              <small style={{ display: "block", marginTop: 8, opacity: 0.6 }}>
+                {hidden} former agent{hidden === 1 ? "" : "s"} hidden; completed work keeps its attribution.
+              </small>
+            ) : null}
+          </>
+        );
+      })()}
       <div style={{ marginTop: 16 }}>
         <button className="v2-primary" onClick={() => onConnect()}>
           Connect agent

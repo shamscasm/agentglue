@@ -234,6 +234,12 @@ const afterDelete = await cdp.evaluate(`(async () => {
 })()`);
 check("confirmed deletion scrubs the identity", afterDelete?.name === "Former agent" && afterDelete?.lifecycle === "removed", JSON.stringify(afterDelete));
 
+// the roster itself must lose the row: a tombstone in the management list
+// is what made deletion look like it did nothing.
+await sleep(1500);
+const rosterStillThere = await cdp.evaluate(`[...document.querySelectorAll(".v2-card")].some((card) => card.textContent?.includes("Former agent"))`);
+check("deleted agent leaves the management roster", !rosterStillThere);
+
 const passed = results.filter((r) => r.ok).length;
 console.log(`\\n${passed}/${results.length} lifecycle checks passed`);
 chrome.kill("SIGTERM");
