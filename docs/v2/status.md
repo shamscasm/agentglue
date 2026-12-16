@@ -195,3 +195,17 @@ Tickets 00 through 09 with all lettered subtasks are implemented, tested, browse
 - Real provider round-trips (ChatGPT, Muse, Grok): checklist in `docs/v2/production-verification.md`, sections 2 through 4.
 - Devin-session dispatch: unimplemented, labeled as such.
 
+
+## Connection rearchitecture (2026-12-16, second milestone)
+
+**The paste model is gone.** The product no longer assumes a pasted prompt installs anything. ChatGPT, Claude and Grok are connector-install flows with OAuth approval; Muse is conversational because Muse genuinely builds its connector inside the chat. The landing, the wizard, the integration directory and the recipes all tell the same honest story.
+
+**OAuth discovery chain.** RFC 9728 protected-resource metadata, RFC 8414 authorization-server metadata, WWW-Authenticate challenge on /mcp, RFC 7591 compliant dynamic registration. A simulated spec-compliant client drove the exact chain ChatGPT follows: 23/23 checks, ending in bearer-authenticated MCP calls with all 18 tools.
+
+**Consent flow.** Workspace picker, reconnect-or-create choice, platform-aware agent naming, and a redesign into the product's visual system. Two production-breaking bugs were caught by the browser round-trip harness: workerd rejects relative redirect targets, and the OIDC callback ignored return_to, so signed-out owners never made it back to consent. Both fixed, with regression tests, verified live in production.
+
+**Honest states everywhere.** Five-rung ladder in connection_status: authenticated, paired, verified, manually reachable, automatically reachable. Badges read Verified only after observed round trips, Waiting for first contact before. Unverified agents carry recovery actions: rotate token, fresh paste, explanation. The roster refreshes the moment an agent is provisioned.
+
+**Evidence.** 326/326 tests. 23/23 spec-client chain, 23/23 wizard browser checks, 8/8 consent round trip, all in clean browser profiles. Golden path against production in 14.9s on worker fdbdc7e2.
+
+**Still external, unchanged:** real provider verification needs real accounts. The runbook in `docs/v2/provider-verification-runbook.md` sequences exactly what to observe for ChatGPT (developer mode and not), Claude, Grok and Muse.
