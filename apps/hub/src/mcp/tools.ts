@@ -123,6 +123,15 @@ const handlers: Record<string, (args: Args, ctx: ToolContext) => Promise<unknown
       openTasksForYou,
       rosterSize: agents.length,
       teamplayUrl: `${ctx.baseUrl}/w/${ctx.workspace.slug}/teamplay.md`,
+      // staleness detection that works even through a stale tool snapshot:
+      // whoami exists in every tool set the hub has ever served, so any
+      // installed connector can compare these numbers against the freshest
+      // manifest and know it is behind without already having the new tools.
+      server: {
+        toolCount: TOOLS_LIST.length,
+        toolManifest: TOOL_MANIFEST_VERSION,
+        instructionsVersion: INSTRUCTIONS_VERSION,
+      },
     };
   },
 
@@ -428,16 +437,30 @@ export async function callTool(name: string, args: unknown, ctx: ToolContext): P
 // (connection_status, test_handoff and the work tools) join the same list:
 // they are additive and the 13 contractual v1 tools never change shape.
 import { isV2Tool, v2Handlers, V2_TOOLS } from "./v2tools.js";
+import { createHash } from "node:crypto";
+import { annotationsFor } from "./manifest.js";
+import { TEAMMATE_INSTRUCTIONS_VERSION as INSTRUCTIONS_VERSION } from "@agentglue/protocol";
 
-export const TOOLS_LIST: Array<{ name: string; description: string; inputSchema: unknown }> = [
+export const TOOLS_LIST: Array<{ name: string; description: string; inputSchema: unknown; annotations?: Record<string, unknown> }> = [
   ...TOOLS.map((t) => ({
     name: t.name,
     description: t.description,
     inputSchema: z.toJSONSchema(z.object(t.shape)),
+    annotations: annotationsFor(t.name),
   })),
   ...V2_TOOLS.map((t) => ({
     name: t.name,
     description: t.description,
     inputSchema: z.toJSONSchema(t.schema),
+    annotations: annotationsFor(t.name),
   })),
 ];
+
+// The manifest version is a content hash of what the server actually serves:
+// same tools, same hash; any addition or shape change moves it. A connector
+// whose host snapshotted tools at install time can compare what it sees
+// against this number through whoami and know it is stale.
+export const TOOL_MANIFEST_VERSION = createHash("sha256")
+  .update(TOOLS_LIST.map((t) => `${t.name}:${t.description}`).sort().join("|"))
+  .digest("hex")
+  .slice(0, 12);

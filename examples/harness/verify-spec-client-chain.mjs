@@ -144,6 +144,19 @@ for (const required of ["confirm_pairing", "connection_status", "test_handoff", 
   check(`v2 tool exposed: ${required}`, toolNames.includes(required));
 }
 
+// annotations are how restricted-tier hosts decide what to expose. a tool
+// without readOnlyHint looks like a write to a cautious host, so the read
+// surface must be marked honestly and completely.
+const byName = Object.fromEntries((toolsBody.result?.tools ?? []).map((t) => [t.name, t]));
+for (const readTool of ["whoami", "team_roster", "read_inbox", "list_tasks", "read_activity", "connection_status", "pull_work"]) {
+  check(`read tool annotated honestly: ${readTool}`, byName[readTool]?.annotations?.readOnlyHint === true);
+}
+for (const writeTool of ["send_message", "claim_task", "complete_task"]) {
+  check(`write tool not mismarked read-only: ${writeTool}`, byName[writeTool]?.annotations?.readOnlyHint === false);
+}
+check("every tool carries annotations", (toolsBody.result?.tools ?? []).every((t) => t.annotations && typeof t.annotations.readOnlyHint === "boolean"));
+check("tools/list carries the manifest version", typeof toolsBody.result?._meta?.toolManifest === "string" && toolsBody.result._meta.toolManifest.length >= 8);
+
 // 10. a real tool call verifies the round trip end to end
 const whoami = await fetch(`${BASE}/mcp`, {
   method: "POST",
@@ -152,6 +165,12 @@ const whoami = await fetch(`${BASE}/mcp`, {
 });
 const whoamiBody = await whoami.json();
 check("whoami round trip succeeds", whoami.status === 200 && !whoamiBody.error, whoamiBody.error?.message ?? "ok");
+// staleness detection through the one tool every snapshot has: whoami reports
+// what the server currently serves, so a stale connector can know it is behind
+const whoamiText = whoamiBody.result?.content?.[0]?.text ?? "";
+const whoamiPayload = JSON.parse(whoamiText);
+check("whoami reports the server manifest for staleness detection",
+  whoamiPayload.server?.toolManifest === toolsBody.result?._meta?.toolManifest && whoamiPayload.server?.toolCount === toolNames.length);
 
 const passed = results.filter((r) => r.ok).length;
 console.log(`\n${passed}/${results.length} spec-client chain checks passed`);

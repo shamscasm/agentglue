@@ -51,7 +51,7 @@ const PLATFORMS: Platform[] = [
       "ChatGPT opens an AgentGlue approval page: sign in, pick this team and name your agent.",
     ],
     caution:
-      "If Add custom MCP server is missing, check workspace permissions and any developer mode setting. After approval, enable AgentGlue in a chat and ask it to run whoami.",
+      "After approval, open your personal plugins and install AgentGlue, then enable it in a chat with @ and ask it to run whoami. On a Pro plan ChatGPT exposes read-only tools only; full read and write access needs a Business or Enterprise workspace. If tools ever look missing or outdated, remove the plugin and add it again: ChatGPT reads the tool list once at creation.",
     deepLink: () => ({ label: "Open ChatGPT Plugins", href: "https://chatgpt.com/plugins" }),
   },
   {

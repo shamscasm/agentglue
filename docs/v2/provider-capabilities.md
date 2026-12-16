@@ -117,3 +117,33 @@ path today.
 4. The wizard must know which flow fits which platform and say the real
    steps, with copyable values and honest expectations about what happens
    next. No indefinite waiting screens: every state has a recovery action.
+
+## Correction and update (2026-12-16, current documentation)
+
+Earlier sections of this document describe developer mode as the gate for
+full ChatGPT tool access. That is no longer how ChatGPT works. Current
+verified documentation (OpenAI Help Center, updated days before this writing,
+and developers.openai.com/plugins):
+
+- Custom MCP servers are added at chatgpt.com/plugins: plus, then Add custom
+  MCP server. There is no developer mode toggle in this flow.
+- Plan tiers decide tool exposure. Pro: read-only tools only. Business,
+  Enterprise and Edu: read and write tools, with admin-controlled creation
+  permissions. Free is not listed as supporting custom MCP servers.
+- ChatGPT discovers the tool list when the plugin is created. There is no
+  documented refresh mechanism. A server that adds tools later serves them
+  only to connectors created after the addition. Reinstalling the plugin is
+  the user-facing refresh path.
+- OAuth with dynamic client registration is supported ("ChatGPT can also use
+  DCR when configured"), which is what AgentGlue implements.
+- MCP tool annotations are the per-tool exposure signal. Tools marked
+  readOnlyHint are the ones restricted tiers may surface. AgentGlue now
+  annotates every tool honestly and carries a manifest version in both
+  tools/list _meta and the whoami response, so a stale snapshot is
+  detectable through the one tool every snapshot contains.
+
+This explains the historical report of a ChatGPT connection exposing only
+the older tool set: either the plugin was created before the v2 tools
+existed (snapshot staleness), or the unannotated write-shaped tools were
+invisible on the plan tier in use. Both mechanisms are now addressed
+server-side; the reinstall path is documented in the wizard and the runbook.

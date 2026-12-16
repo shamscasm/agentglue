@@ -7,6 +7,7 @@ import { HubError } from "@agentglue/shared";
 import type { ToolContext } from "./tools.js";
 import { advanceProbe, projectProbe } from "../connections/probes.js";
 import { TEAMMATE_INSTRUCTIONS_VERSION } from "@agentglue/protocol";
+import { TOOL_MANIFEST_VERSION, TOOLS_LIST as MANIFEST_LIST } from "./tools.js";
 import type { ConnectionStore } from "../connections/store.js";
 
 type Args = Record<string, unknown>;
@@ -150,6 +151,12 @@ export const v2Handlers: Record<string, (args: Args, ctx: V2ToolContext) => Prom
         automaticallyReachable,
       },
       instructionsVersion: TEAMMATE_INSTRUCTIONS_VERSION,
+      server: {
+        toolCount: MANIFEST_LIST.length,
+        toolManifest: TOOL_MANIFEST_VERSION,
+      },
+      toolsetNote:
+        "If the host application shows fewer tools than toolCount, its snapshot is stale: hosts discover tools when the connector is created and most never re-read them. Remove the connector or plugin there, add it again with the same URL, and the full set appears. No credential change is needed.",
       connection: connection
         ? {
             id: connection.id,

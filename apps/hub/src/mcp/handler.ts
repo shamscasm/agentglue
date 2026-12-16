@@ -14,7 +14,7 @@ import {
   type JsonRpcId,
   type JsonRpcResponse,
 } from "./jsonrpc.js";
-import { callTool, InvalidArguments, TOOLS_LIST, type ToolContext } from "./tools.js";
+import { callTool, InvalidArguments, TOOL_MANIFEST_VERSION, TOOLS_LIST, type ToolContext } from "./tools.js";
 import { listEvents, subscribeEvent, unsubscribeEvent, SubscribeError } from "../events/mcp.js";
 import type { EventStore } from "../events/model.js";
 
@@ -111,7 +111,10 @@ async function dispatchMessage(msg: Record<string, unknown>, ctx: ToolContext): 
       case "ping":
         return rpcResult(id, {});
       case "tools/list":
-        return rpcResult(id, { tools: TOOLS_LIST });
+        // the manifest version rides in _meta so hosts that re-read the list
+        // can detect drift; hosts that snapshot at install time never re-read,
+        // which is exactly why whoami carries the same number.
+        return rpcResult(id, { tools: TOOLS_LIST, _meta: { toolManifest: TOOL_MANIFEST_VERSION, toolCount: TOOLS_LIST.length } });
       case "events/list":
         return rpcResult(id, listEvents());
       case "events/subscribe": {
