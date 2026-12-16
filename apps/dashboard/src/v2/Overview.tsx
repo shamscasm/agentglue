@@ -282,7 +282,57 @@ function Missions({ data, workspaceId, legacyKey, onChanged }: { data: Workspace
       {openMission && workspaceId ? (
         <MissionDetail workspaceId={workspaceId} missionId={openMission} onClose={() => setOpenMission(null)} onChanged={onChanged} />
       ) : null}
+      {workspaceId ? <RoutineList workspaceId={workspaceId} onChanged={onChanged} /> : null}
     </div>
+  );
+}
+
+function RoutineList({ workspaceId, onChanged }: { workspaceId: string; onChanged?: () => void }) {
+  const [routines, setRoutines] = useState<{ id: string; goal: string; nextAt: string | null; paused: boolean }[]>([]);
+  const [busy, setBusy] = useState(false);
+  const load = async () => {
+    try {
+      const res = await v2.routines(workspaceId);
+      setRoutines(res.routines);
+    } catch {
+      setRoutines([]);
+    }
+  };
+  useEffect(() => {
+    void load();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [workspaceId]);
+  if (routines.length === 0) return null;
+  const act = async (fn: () => Promise<unknown>) => {
+    setBusy(true);
+    try {
+      await fn();
+      await load();
+      onChanged?.();
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <>
+      <h3 style={{ marginTop: 22 }}>Routines</h3>
+      {routines.map((routine) => (
+        <div key={routine.id} className="v2-row">
+          <div className="v2-row-flex v2-spread">
+            <div className="v2-grow">
+              <b style={{ fontWeight: 560 }}>{routine.goal}</b>
+              <small>{routine.nextAt ? `scheduled, next ${timeAgo(routine.nextAt)}` : "manual rerun"}</small>
+            </div>
+            <button className="v2-act" disabled={busy || routine.paused} onClick={() => void act(() => v2.runRoutine(workspaceId, routine.id))}>
+              Run now
+            </button>
+            <button className="v2-act" disabled={busy} onClick={() => void act(() => v2.pauseRoutine(workspaceId, routine.id, !routine.paused))}>
+              {routine.paused ? "Resume" : "Pause"}
+            </button>
+          </div>
+        </div>
+      ))}
+    </>
   );
 }
 
@@ -394,6 +444,20 @@ function MissionDetail({ workspaceId, missionId, onClose, onChanged }: { workspa
           {detail.mission.status === "proposed" ? (
             <button className="v2-primary" disabled={busy} onClick={() => void act(() => v2.startMission(workspaceId, missionId))}>
               Start mission
+            </button>
+          ) : null}
+          {detail.mission.status === "accepted" ? (
+            <button
+              className="v2-act"
+              disabled={busy}
+              title="Save this mission as a repeatable routine. Agent choices are forgotten; routing decides fresh each run."
+              onClick={() =>
+                void act(async () => {
+                  await v2.saveRoutine(workspaceId, missionId);
+                })
+              }
+            >
+              Make this a routine
             </button>
           ) : null}
           {detail.steps.map((step) => (

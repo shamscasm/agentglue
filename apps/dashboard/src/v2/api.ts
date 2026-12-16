@@ -105,6 +105,11 @@ export const v2 = {
     ),
   artifact: (wid: string, aid: string) =>
     request<{ artifact: { id: string; logicalKey: string; version: number; content: unknown; createdAt: string } }>(`/api/v2/workspaces/${wid}/artifacts/${aid}`),
+  routines: (wid: string) =>
+    request<{ routines: { id: string; goal: string; nextAt: string | null; paused: boolean; createdAt: string }[] }>(`/api/v2/workspaces/${wid}/routines`),
+  saveRoutine: (wid: string, mid: string) => request<{ templateId: string }>(`/api/v2/workspaces/${wid}/missions/${mid}/template`, { method: "POST", body: "{}" }),
+  runRoutine: (wid: string, tid: string) => request<{ missionId: string }>(`/api/v2/workspaces/${wid}/routines/${tid}/run`, { method: "POST", body: "{}" }),
+  pauseRoutine: (wid: string, tid: string, paused: boolean) => request(`/api/v2/workspaces/${wid}/routines/${tid}/pause`, { method: "POST", body: JSON.stringify({ paused }) }),
   onboarding: (wid: string) =>
     request<{ onboarding: { flow_version: string; dismissed_at: string | null; completed_at: string | null } | null }>(
       `/api/v2/workspaces/${wid}/onboarding`,
