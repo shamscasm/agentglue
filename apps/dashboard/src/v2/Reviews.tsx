@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { legacy } from "./api.js";
+import { legacy, v2 } from "./api.js";
 import { timeAgo } from "./Overview.js";
 import type { WorkspaceData } from "./Shell.js";
 
@@ -22,7 +22,12 @@ export function Reviews({
   return (
     <div className="v2-paper" style={{ marginTop: 24 }}>
       <h2>Your reviews</h2>
-      {open.length === 0 ? <p>All caught up. When an agent needs your input, it will appear here.</p> : null}
+      {data.missions.filter((m) => m.status === "awaiting_review").map((mission) => (
+        <MissionGate key={mission.id} workspaceId={workspaceId} mission={mission} onChanged={onChanged} />
+      ))}
+      {open.length === 0 && !data.missions.some((m) => m.status === "awaiting_review") ? (
+        <p>All caught up. When an agent needs your input, it will appear here.</p>
+      ) : null}
       {open.map((question) => (
         <QuestionCard key={question.id} workspaceId={workspaceId} question={question} legacyKey={legacyKey} onChanged={onChanged} />
       ))}
@@ -96,6 +101,44 @@ function QuestionCard({
         </button>
       </div>
       {error ? <small style={{ color: "#a33" }}>{error}</small> : null}
+    </div>
+  );
+}
+
+function MissionGate({ workspaceId, mission, onChanged }: { workspaceId: string; mission: { id: string; goal: string }; onChanged: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const decide = async (approved: boolean) => {
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const detail = await v2.mission(workspaceId, mission.id);
+      const gate = detail.steps.find((step) => step.status === "awaiting_review");
+      if (!gate) throw new Error("no open review gate");
+      await v2.decide(workspaceId, mission.id, { stepKey: gate.key, approved, note: approved ? undefined : "rejected from reviews" });
+      onChanged();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "decision failed");
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="v2-card">
+      <div className="v2-row-flex v2-spread">
+        <div className="v2-grow">
+          <h3>{mission.goal}</h3>
+          <small>mission review</small>
+        </div>
+        <button className="v2-act" disabled={busy} onClick={() => void decide(true)}>
+          Approve
+        </button>
+        <button className="v2-act" disabled={busy} onClick={() => void decide(false)}>
+          Reject
+        </button>
+      </div>
+      {error ? <small style={{ color: "#e88" }}>{error}</small> : null}
     </div>
   );
 }

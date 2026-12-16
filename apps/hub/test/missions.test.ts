@@ -219,3 +219,45 @@ describe("mission reconcile", () => {
     expect(compareStep.attempt).toBe(2);
   });
 });
+
+describe("preflight", () => {
+  it("reports ready with routes when capable agents exist", async () => {
+    const { db, store, workspace, alpha, beta } = await setupWorkspace();
+    const { preflightMission } = await import("../src/missions/preflight.js");
+    const spec = starterPlan("research-review", { goal: "compare tools" });
+    const result = await preflightMission(db, store, { workspaceId: workspace.id, spec });
+    expect(result.ready).toBe(true);
+    expect(result.routes.length).toBeGreaterThan(0);
+    // verifier independence: compare and check route to different agents
+    const compare = result.routes.find((r) => r.step === "compare");
+    const check = result.routes.find((r) => r.step === "check");
+    expect(compare?.agent).toBeTruthy();
+    expect(check?.agent).toBeTruthy();
+    expect(compare?.agent).not.toBe(check?.agent);
+    void alpha;
+    void beta;
+  });
+
+  it("empty workspaces report the exact fix", async () => {
+    const db = createTestD1();
+    const store = createD1Store(db);
+    const { workspace } = await store.createWorkspace({ name: "empty", mode: "peer" });
+    const { preflightMission } = await import("../src/missions/preflight.js");
+    const spec = starterPlan("research-review", { goal: "compare tools" });
+    const result = await preflightMission(db, store, { workspaceId: workspace.id, spec });
+    expect(result.ready).toBe(false);
+    expect(result.blockers[0]?.fix).toContain("connect your first agent");
+  });
+
+  it("one agent alone cannot independently verify", async () => {
+    const db = createTestD1();
+    const store = createD1Store(db);
+    const { workspace } = await store.createWorkspace({ name: "solo", mode: "peer" });
+    await store.createAgent(workspace.id, { name: "solo", platform: "chatgpt", wake: { kind: "poll" }, role: "member" });
+    const { preflightMission } = await import("../src/missions/preflight.js");
+    const spec = starterPlan("research-review", { goal: "compare tools" });
+    const result = await preflightMission(db, store, { workspaceId: workspace.id, spec });
+    expect(result.ready).toBe(false);
+    expect(result.blockers.some((b) => b.fix.includes("second agent"))).toBe(true);
+  });
+});

@@ -96,6 +96,13 @@ export const v2 = {
   startMission: (wid: string, mid: string) => request(`/api/v2/workspaces/${wid}/missions/${mid}/start`, { method: "POST" }),
   decide: (wid: string, mid: string, input: { stepKey: string; approved: boolean; note?: string }) =>
     request(`/api/v2/workspaces/${wid}/missions/${mid}/decisions`, { method: "POST", body: JSON.stringify(input) }),
+  preflight: (wid: string, input: { goal: string; starter?: string }) =>
+    request<{ ready: boolean; blockers: { step: string | null; problem: string; fix: string }[]; routes: { step: string; agentName: string | null; reachability: string }[] }>(
+      `/api/v2/workspaces/${wid}/preflight`,
+      { method: "POST", body: JSON.stringify(input) },
+    ),
+  artifact: (wid: string, aid: string) =>
+    request<{ artifact: { id: string; logicalKey: string; version: number; content: unknown; createdAt: string } }>(`/api/v2/workspaces/${wid}/artifacts/${aid}`),
   onboarding: (wid: string) =>
     request<{ onboarding: { flow_version: string; dismissed_at: string | null; completed_at: string | null } | null }>(
       `/api/v2/workspaces/${wid}/onboarding`,

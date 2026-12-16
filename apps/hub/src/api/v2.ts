@@ -347,5 +347,42 @@ export function createV2Api(deps: V2ApiDeps) {
     return c.json({ ok: true });
   });
 
+  
+  // artifact read: the owner sees the validated output content that agents
+  // produced. explicit version ids only, never guessed latest.
+  app.get("/workspaces/:wid/artifacts/:aid", async (c) => {
+    const workspace = await ownerWorkspace(c);
+    if (!deps.db) throw new HubError("internal", "artifacts are not enabled on this hub", 503);
+    const row = await deps.db
+      .prepare("SELECT a.id, a.logical_key, a.version, a.content_type, a.inline_json, a.created_at, a.mission_id FROM artifacts a JOIN missions m ON m.id = a.mission_id WHERE a.id = ? AND m.workspace_id = ?")
+      .bind(c.req.param("aid"), workspace.id)
+      .first<{ id: string; logical_key: string; version: number; content_type: string; inline_json: string | null; created_at: string; mission_id: string }>();
+    if (!row) throw HubError.notFound("artifact");
+    return c.json({
+      artifact: {
+        id: row.id,
+        logicalKey: row.logical_key,
+        version: row.version,
+        contentType: row.content_type,
+        content: row.inline_json ? JSON.parse(row.inline_json) : null,
+        createdAt: row.created_at,
+        missionId: row.mission_id,
+      },
+    });
+  });
+
+  
+  const preflightSchema = z.object({ goal: z.string().min(1).max(2000), starter: z.enum(["ask-return", "research-review", "build-check"]).optional() }).strict();
+  app.post("/workspaces/:wid/preflight", async (c) => {
+    const workspace = await ownerWorkspace(c);
+    if (!deps.db) throw new HubError("internal", "preflight is not enabled on this hub", 503);
+    const input = parseWith(preflightSchema, await readJson(c.req.raw));
+    const { starterPlan } = await import("../missions/planner.js");
+    const { preflightMission } = await import("../missions/preflight.js");
+    const spec = starterPlan(input.starter ?? "research-review", { goal: input.goal });
+    const result = await preflightMission(deps.db, deps.store, { workspaceId: workspace.id, spec });
+    return c.json(result);
+  });
+
   return app;
 }

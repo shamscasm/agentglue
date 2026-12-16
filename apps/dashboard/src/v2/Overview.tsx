@@ -47,12 +47,30 @@ function Home({
   onboardingSlot?: React.ReactNode;
 }) {
   const [objective, setObjective] = useState("");
+  const [preflight, setPreflight] = useState<{ ready: boolean; blockers: { problem: string; fix: string }[] } | null>(null);
   const [draftRevision, setDraftRevision] = useState(0);
   const [posting, setPosting] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const saveTimer = useRef<number | null>(null);
   const hasAgents = data.agents.length > 0;
   const cloud = !legacyKey;
+
+  // preflight answers "can my team do this now?" while the owner types.
+  // debounced, never sends work, and failure leaves no noise behind.
+  useEffect(() => {
+    if (!cloud || !workspaceId || objective.trim().length < 12) {
+      setPreflight(null);
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      v2
+        .preflight(workspaceId, { goal: objective.trim(), starter: data.agents.length >= 2 ? "research-review" : "ask-return" })
+        .then((result) => setPreflight(result))
+        .catch(() => setPreflight(null));
+    }, 900);
+    return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [objective, workspaceId, cloud]);
 
   // load the server-side objective draft once
   useEffect(() => {
@@ -137,6 +155,13 @@ function Home({
           </form>
         ) : null}
         {notice ? <p style={{ marginTop: 8, fontSize: 13 }}>{notice}</p> : null}
+        {preflight && objective.trim().length >= 12 ? (
+          <p style={{ marginTop: 8, fontSize: 13, color: preflight.ready ? "var(--color-success)" : "var(--color-accent-2)" }}>
+            {preflight.ready
+              ? "Your team can do this now."
+              : `${preflight.blockers[0]?.problem ?? "not ready"}${preflight.blockers[0]?.fix ? `. ${preflight.blockers[0].fix}` : ""}`}
+          </p>
+        ) : null}
       </div>
       {tiles.length ? (
         <div className="v2-people">
@@ -261,6 +286,51 @@ function Missions({ data, workspaceId, legacyKey, onChanged }: { data: Workspace
   );
 }
 
+function ArtifactPeek({ workspaceId, artifactId }: { workspaceId: string; artifactId: string }) {
+  const [open, setOpen] = useState(false);
+  const [content, setContent] = useState<unknown>(null);
+  const [failed, setFailed] = useState(false);
+  const load = async () => {
+    if (open) {
+      setOpen(false);
+      return;
+    }
+    try {
+      const res = await v2.artifact(workspaceId, artifactId);
+      setContent(res.artifact.content);
+      setOpen(true);
+    } catch {
+      setFailed(true);
+    }
+  };
+  return (
+    <div style={{ marginTop: 8 }}>
+      <button className="v2-act" style={{ padding: "4px 10px", fontSize: "0.82rem" }} onClick={() => void load()}>
+        {open ? "Hide output" : "View output"}
+      </button>
+      {failed ? <small style={{ marginLeft: 8 }}>output unavailable</small> : null}
+      {open ? (
+        <pre
+          style={{
+            marginTop: 10,
+            padding: 14,
+            borderRadius: 10,
+            background: "oklch(15% 0.02 268 / 0.5)",
+            fontSize: "0.8rem",
+            lineHeight: 1.55,
+            overflow: "auto",
+            maxHeight: 320,
+            whiteSpace: "pre-wrap",
+            color: "var(--color-ink-2)",
+          }}
+        >
+          {typeof content === "string" ? content : JSON.stringify(content, null, 2)}
+        </pre>
+      ) : null}
+    </div>
+  );
+}
+
 function MissionDetail({ workspaceId, missionId, onClose, onChanged }: { workspaceId: string; missionId: string; onClose: () => void; onChanged?: () => void }) {
   const ref = useRef<HTMLDialogElement>(null);
   const [detail, setDetail] = useState<Awaited<ReturnType<typeof v2.mission>> | null>(null);
@@ -335,6 +405,7 @@ function MissionDetail({ workspaceId, missionId, onClose, onChanged }: { workspa
                 </div>
                 <span className={`v2-badge ${stepBadge(step.status)}`}>{step.status.replace(/_/g, " ")}</span>
               </div>
+              {step.outputId ? <ArtifactPeek workspaceId={workspaceId} artifactId={step.outputId} /> : null}
               {step.status === "awaiting_review" && step.policy === "owner_review" ? (
                 <div className="v2-row-flex" style={{ marginTop: 10 }}>
                   <button className="v2-act" disabled={busy} onClick={() => void act(() => v2.decide(workspaceId, missionId, { stepKey: step.key, approved: true }))}>
