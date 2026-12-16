@@ -10,12 +10,39 @@ export default defineConfig({
     proxy: {
       "/api": {
         target: mockTarget,
-        changeOrigin: true,
+        changeOrigin: false,
         ws: true,
       },
       "/w": {
         target: mockTarget,
-        changeOrigin: true,
+        changeOrigin: false,
+        bypass(req) {
+          // /w/:wid is the SPA workspace route in v2; only worker-owned
+          // artifacts such as teamplay markdown proxy through.
+          if (!req.url?.endsWith(".md")) return req.url;
+        },
+      },
+      "/auth": {
+        target: mockTarget,
+        changeOrigin: false,
+      },
+      "/mcp": {
+        target: mockTarget,
+        changeOrigin: false,
+      },
+      "/oauth": {
+        target: mockTarget,
+        changeOrigin: false,
+      },
+      "/agent": {
+        target: mockTarget,
+        changeOrigin: false,
+        ws: true,
+      },
+      "/feed": {
+        target: mockTarget,
+        changeOrigin: false,
+        ws: true,
       },
     },
   },

@@ -1,0 +1,136 @@
+import { useState } from "react";
+import { legacy } from "./api.js";
+import { platformIcon, wakeLabel, type WorkspaceData } from "./Shell.js";
+import { timeAgo } from "./Overview.js";
+
+// Agents lists every connected assistant with its honest reachability state.
+// Evidence labels come from the connections ledger: what the hub has actually
+// observed, never a claim about what a provider supports.
+
+export function Agents({
+  workspaceId,
+  data,
+  legacyKey,
+  cloud,
+  onConnect,
+  onChanged,
+}: {
+  workspaceId: string;
+  data: WorkspaceData;
+  legacyKey: string | null;
+  cloud: boolean;
+  onConnect: () => void;
+  onChanged: () => void;
+}) {
+  return (
+    <div className="v2-paper" style={{ marginTop: 24 }}>
+      <h2>Your agents</h2>
+      <p>Select an agent to see when it can receive work.</p>
+      {data.agents.length === 0 ? <p>No agents yet.</p> : null}
+      {data.agents.map((agent) => (
+        <AgentRow key={agent.id} workspaceId={workspaceId} agent={agent} data={data} legacyKey={legacyKey} cloud={cloud} />
+      ))}
+      <div style={{ marginTop: 16 }}>
+        <button className="v2-primary" onClick={onConnect}>
+          Connect agent
+        </button>
+      </div>
+      <RecentActivity data={data} />
+    </div>
+  );
+}
+
+function AgentRow({
+  workspaceId,
+  agent,
+  data,
+  legacyKey,
+  cloud,
+}: {
+  workspaceId: string;
+  agent: { id: string; name: string; platform: string; status: string };
+  data: WorkspaceData;
+  legacyKey: string | null;
+  cloud: boolean;
+}) {
+  const [open, setOpen] = useState(false);
+  const [testing, setTesting] = useState(false);
+  const [testResult, setTestResult] = useState<string | null>(null);
+  const conn = data.connections.find((c) => c.agentId === agent.id);
+  const icon = platformIcon(agent.platform);
+  const stateLabel = conn?.evidence?.label ?? (conn ? wakeLabel(conn.wakeKind) : "On request");
+
+  const testWake = async () => {
+    setTesting(true);
+    setTestResult(null);
+    try {
+      const res = await fetch(`/api/workspaces/${workspaceId}/agents/${agent.id}/test-wake`, {
+        method: "POST",
+        credentials: "include",
+        headers: legacyKey ? { authorization: `Bearer ${legacyKey}` } : {},
+      });
+      const body = (await res.json()) as { ok?: boolean; detail?: string; error?: { message: string } };
+      setTestResult(res.ok && body.ok ? `Reachable: ${body.detail ?? "wake accepted"}` : body.error?.message ?? body.detail ?? "Not reachable right now");
+    } catch {
+      setTestResult("Test failed to run");
+    } finally {
+      setTesting(false);
+    }
+  };
+
+  return (
+    <div className="v2-card">
+      <button className="v2-row-flex v2-spread" style={{ width: "100%", background: "none", border: 0, padding: 0, cursor: "pointer", font: "inherit", color: "inherit", textAlign: "left" }} onClick={() => setOpen(!open)}>
+        <span className="v2-row-flex" style={{ gap: 12 }}>
+          <span className="v2-ico">{icon ? <img src={icon} alt="" /> : agent.name[0]}</span>
+          <span>
+            <h3 style={{ margin: 0 }}>{agent.name}</h3>
+            <small>
+              {agent.platform} · {stateLabel}
+            </small>
+          </span>
+        </span>
+        <span className={`v2-badge ${agent.status === "active" ? "green" : "grey"}`}>{agent.status === "active" ? "Connected" : agent.status}</span>
+      </button>
+      {open ? (
+        <div style={{ marginTop: 14 }}>
+          {conn?.evidence ? (
+            <div className="v2-row">
+              <b style={{ fontWeight: 560 }}>Reachability</b>
+              <small>
+                {conn.evidence.detail}
+                {conn.evidence.freshness ? ` · observed ${timeAgo(conn.evidence.freshness)}` : ""}
+              </small>
+            </div>
+          ) : null}
+          <div className="v2-row">
+            <b style={{ fontWeight: 560 }}>Delivery</b>
+            <small>{conn?.automatic ? "The hub can reach this agent without waiting for it to ask." : "This agent checks in when it can. Work waits safely in its inbox until then."}</small>
+          </div>
+          <div className="v2-row-flex" style={{ marginTop: 12 }}>
+            <button className="v2-act" onClick={() => void testWake()} disabled={testing}>
+              {testing ? "Testing..." : "Test reachability"}
+            </button>
+          </div>
+          {testResult ? <small style={{ display: "block", marginTop: 8 }}>{testResult}</small> : null}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+function RecentActivity({ data }: { data: WorkspaceData }) {
+  const recent = data.activity.slice(0, 8);
+  if (!recent.length) return null;
+  return (
+    <div style={{ marginTop: 24 }}>
+      <h3>Recent activity</h3>
+      {recent.map((entry) => (
+        <div key={entry.id} className="v2-row">
+          <b style={{ fontWeight: 560 }}>{entry.summary}</b>
+          <small>{timeAgo(entry.createdAt)}</small>
+        </div>
+      ))}
+    </div>
+  );
+}

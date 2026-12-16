@@ -1,0 +1,121 @@
+// v2 dashboard data layer. Session cookies ride with credentials: "include";
+// legacy owner-key sessions add an Authorization header. Both hit the same
+// REST endpoints because the hub's tenant boundary accepts either principal.
+// No secrets are kept in localStorage: the legacy key only exists for
+// unmigrated workspaces and lives in memory plus the opt-in session storage
+// of the v1 app.
+
+export type CloudSession = {
+  user: { id: string };
+  workspaces: { id: string; name: string; mode: string; role: string }[];
+  resumeTo: string | null; // "/w/:wid" path hint, never an auth decision
+};
+
+export type LegacyKey = { workspaceId: string; ownerKey: string } | null;
+
+export type ConnectionStatus = {
+  id: string;
+  agentId: string;
+  agentName: string;
+  platform: string;
+  wakeKind: string;
+  state: string;
+  evidence: { label: string; detail: string; freshness: string | null } | null;
+  automatic: boolean;
+};
+
+export type ApiProblem = { error: { code: string; message: string } };
+
+export class V2ApiError extends Error {
+  constructor(
+    public status: number,
+    public code: string,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+async function request<T>(path: string, init: RequestInit = {}, legacyKey?: string | null): Promise<T> {
+  const headers = new Headers(init.headers ?? {});
+  if (legacyKey) headers.set("authorization", `Bearer ${legacyKey}`);
+  if (init.body && !headers.has("content-type")) headers.set("content-type", "application/json");
+  const res = await fetch(path, { ...init, headers, credentials: "include" });
+  if (!res.ok) {
+    let code = "error";
+    let message = `request failed (${res.status})`;
+    try {
+      const body = (await res.json()) as ApiProblem;
+      code = body.error.code;
+      message = body.error.message;
+    } catch {
+      // keep defaults
+    }
+    throw new V2ApiError(res.status, code, message);
+  }
+  if (res.status === 204) return undefined as T;
+  return (await res.json()) as T;
+}
+
+export const v2 = {
+  session: () => request<CloudSession>("/api/v2/session"),
+  workspaces: () => request<{ workspaces: CloudSession["workspaces"] }>("/api/v2/workspaces"),
+  createWorkspace: (name: string, mode: "peer" | "lead" = "peer") =>
+    request<{ workspace: { id: string; name: string; mode: string } }>("/api/v2/workspaces", {
+      method: "POST",
+      body: JSON.stringify({ name, mode }),
+    }),
+  lastOpened: (wid: string) =>
+    request(`/api/v2/workspaces/${wid}/last-opened`, { method: "PUT" }),
+  connections: (wid: string) => request<{ connections: ConnectionStatus[] }>(`/api/v2/workspaces/${wid}/connections`),
+  probe: (wid: string, fromConnectionId: string, toConnectionId: string) =>
+    request<{ probe: { id: string } }>(`/api/v2/workspaces/${wid}/probes`, {
+      method: "POST",
+      body: JSON.stringify({ fromConnectionId, toConnectionId }),
+    }),
+  createPairIntent: (wid: string, surface: string) =>
+    request<{ intentId: string; code: string; expiresAt: string }>(`/api/v2/workspaces/${wid}/pair-intents`, {
+      method: "POST",
+      body: JSON.stringify({ surface }),
+    }),
+  pairIntent: (wid: string, id: string) =>
+    request<{ intent: { id: string; state: string; surface: string; expires_at: string } }>(`/api/v2/workspaces/${wid}/pair-intents/${id}`),
+  logout: () => request("/api/v2/logout", { method: "POST" }),
+  onboarding: (wid: string) =>
+    request<{ onboarding: { flow_version: string; dismissed_at: string | null; completed_at: string | null } | null }>(
+      `/api/v2/workspaces/${wid}/onboarding`,
+    ),
+  saveOnboarding: (wid: string, patch: { flowVersion?: string; dismissed?: boolean; completed?: boolean; pendingIntentId?: string | null }) =>
+    request(`/api/v2/workspaces/${wid}/onboarding`, { method: "PATCH", body: JSON.stringify(patch) }),
+  draft: (wid: string) => request<{ draft: { revision: number; body: string; updated_at: string | null } }>(`/api/v2/workspaces/${wid}/drafts/objective`),
+  saveDraft: (wid: string, revision: number, body: string) =>
+    request<{ revision: number; saved: boolean }>(`/api/v2/workspaces/${wid}/drafts/objective`, {
+      method: "PUT",
+      body: JSON.stringify({ revision, body }),
+    }),
+};
+
+// legacy workspace data endpoints, shared by both auth modes
+export const legacy = {
+  workspace: (wid: string, key?: string | null) => request<{ id: string; name: string; mode: string; status: string }>(`/api/workspaces/${wid}`, {}, key),
+  agents: (wid: string, key?: string | null) =>
+    request<{ id: string; name: string; platform: string; status: string }[]>(`/api/workspaces/${wid}/agents`, {}, key),
+  threads: (wid: string, key?: string | null) =>
+    request<{ id: string; subject: string; createdAt: string }[]>(`/api/workspaces/${wid}/threads`, {}, key),
+  tasks: (wid: string, key?: string | null) =>
+    request<{ id: string; title: string; status: string; assignedTo: string | null; createdAt: string }[]>(`/api/workspaces/${wid}/tasks`, {}, key),
+  activity: (wid: string, key?: string | null) =>
+    request<{ id: string; kind: string; summary: string; createdAt: string }[]>(`/api/workspaces/${wid}/activity`, {}, key),
+  questions: (wid: string, key?: string | null) =>
+    request<{ id: string; question: string; status: string; answer: string | null; createdAt: string }[]>(
+      `/api/workspaces/${wid}/questions`,
+      {},
+      key,
+    ),
+  answerQuestion: (wid: string, id: string, answer: string, key?: string | null) =>
+    request(`/api/workspaces/${wid}/questions/${id}/answer`, { method: "POST", body: JSON.stringify({ answer }) }, key),
+  createAgent: (wid: string, input: { name: string; platform: string; wake: { kind: string } }, key?: string | null) =>
+    request<{ agent: { id: string; token: string } }>(`/api/workspaces/${wid}/agents`, { method: "POST", body: JSON.stringify(input) }, key),
+  postObjective: (wid: string, input: { subject: string; body: string; toAgentId?: string }, key?: string | null) =>
+    request<{ thread: { id: string } }>(`/api/workspaces/${wid}/messages`, { method: "POST", body: JSON.stringify(input) }, key),
+};

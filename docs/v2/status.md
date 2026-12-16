@@ -15,7 +15,7 @@ Legend: DONE = implemented and locally verified, WIP = in progress, BLOCKED = ex
 | 03A Automatic transport | DONE | gate pass live on test worker: 10+10 bidirectional tasks over agent sockets with dashboard closed and zero idle pulls, exactly-once results both directions, offline recovery via reconcile-on-attach, two-tenant isolation (zero cross-tenant hints with identical agent names), paused workspace rejection, dedupe invariants; 216+5 tests with regression coverage for the scan-window routing bug and socket isolation leak |
 | 04 No-key onboarding | DONE | 241/241 tests; live smoke pass on test worker: test-IdP sign-in provisions owner+workspace+session, OAuth-lite register/approve/exchange mints working agent token, pairing code+challenge+echo verifies over real MCP, logout revokes; state single-use, concurrent provisioning converges, foreign workspace approval refused, wrong key never claims |
 | 04A Cloud accounts | DONE | 249/249 tests; live cloud smoke pass: session works on legacy API (migration bridge), foreign tenant 404 with no existence leak, anonymous creation guard verified both modes; cross-tenant suite covers connections, probes, onboarding, drafts, last-opened, lists, claims; cloud workspaces use sentinel hashes so legacy keys can never verify; drafts revision fencing proven |
-| 05 Dashboard | PENDING | |
+| 05 Dashboard | DONE (first pass) | Shell live with sky system: rail, hero composer, people tiles, paper routes (Overview/Missions/Reviews/Agents), pairing wizard end to end; PAIRING E2E PASS live over real MCP (intent, challenge echo, verified state); thread viewer preserves v1 reply flows; mobile rail verified at 390px; workspace switching with last-opened hints |
 | 05A First run | PENDING | |
 | 06 Real clients | PENDING | |
 | 07 Local sessions | PENDING | |
@@ -100,3 +100,8 @@ Tracking rows for these appear inside tickets 03 through 09 rather than as separ
 - commands: `node /tmp/cloud-smoke.mjs`, `npx vitest run` (249/249)
 - evidence: tenant boundary centralized in requireWorkspaceContext and applied to v2 API plus all 19 legacy route handlers; hosted-mode guard on anonymous creation (AGENTGLUE_HOSTED); membership-gated cloud endpoints for onboarding, last-opened, drafts with revision fencing; real isolation hole found and fixed (read endpoints returned 200-empty to foreign tenants)
 - risks: tenant-level quota admission control is only partially addressed by bounded scans; deep per-tenant dispatch fairness lands with ticket 08 budgets
+
+### ticket 05, 16 Dec 2026
+- commands: capture-shell.mjs routes, pairing-e2e.mjs, vite build
+- evidence: approved comp values implemented as shell.css design system; cloud session bootstrap with legacy key migration bridge; no secrets in localStorage for cloud accounts; objective drafts autosave server-side with revision fencing
+- risks: missions are v1 tasks view until ticket 08 lands the mission model; owner display names not yet captured from IdP profiles

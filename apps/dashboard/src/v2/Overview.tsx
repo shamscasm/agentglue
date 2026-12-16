@@ -1,0 +1,333 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import { legacy, v2 } from "./api.js";
+import { platformIcon, wakeLabel, type Page, type WorkspaceData } from "./Shell.js";
+
+// Overview carries the hero, the objective composer and the team tiles. The
+// composer autosaves a server-side draft and posts objectives as real owner
+// messages. In missions view the same surface lists tasks and threads.
+
+export function Overview({
+  workspaceId,
+  workspaceName,
+  data,
+  legacyKey,
+  page,
+  onConnect,
+  onChanged,
+}: {
+  workspaceId: string;
+  workspaceName: string;
+  data: WorkspaceData;
+  legacyKey: string | null;
+  page: Page;
+  onConnect: () => void;
+  onChanged: () => void;
+}) {
+  if (page === "missions") return <Missions data={data} workspaceId={workspaceId} legacyKey={legacyKey} />;
+  return <Home workspaceId={workspaceId} workspaceName={workspaceName} data={data} legacyKey={legacyKey} onConnect={onConnect} onChanged={onChanged} />;
+}
+
+function Home({
+  workspaceId,
+  workspaceName,
+  data,
+  legacyKey,
+  onConnect,
+  onChanged,
+}: {
+  workspaceId: string;
+  workspaceName: string;
+  data: WorkspaceData;
+  legacyKey: string | null;
+  onConnect: () => void;
+  onChanged: () => void;
+}) {
+  const [objective, setObjective] = useState("");
+  const [draftRevision, setDraftRevision] = useState(0);
+  const [posting, setPosting] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
+  const saveTimer = useRef<number | null>(null);
+  const hasAgents = data.agents.length > 0;
+  const cloud = !legacyKey;
+
+  // load the server-side objective draft once
+  useEffect(() => {
+    if (!cloud) return;
+    v2.draft(workspaceId)
+      .then(({ draft }) => {
+        if (draft.body) {
+          setObjective((current) => current || draft.body);
+          setDraftRevision(draft.revision);
+        }
+      })
+      .catch(() => {});
+  }, [workspaceId, cloud]);
+
+  const scheduleDraftSave = (value: string) => {
+    if (!cloud) return;
+    if (saveTimer.current) window.clearTimeout(saveTimer.current);
+    saveTimer.current = window.setTimeout(() => {
+      v2.saveDraft(workspaceId, draftRevision, value)
+        .then((res) => setDraftRevision(res.revision))
+        .catch(() => {});
+    }, 800);
+  };
+
+  const post = async () => {
+    const body = objective.trim();
+    if (!body || posting) return;
+    setPosting(true);
+    setNotice(null);
+    try {
+      const subject = body.length > 80 ? `${body.slice(0, 77)}...` : body;
+      await legacy.postObjective(workspaceId, { subject, body }, legacyKey);
+      setObjective("");
+      if (cloud) {
+        v2.saveDraft(workspaceId, draftRevision, "").catch(() => {});
+        setDraftRevision(0);
+      }
+      setNotice("Sent to your team.");
+      onChanged();
+    } catch (err) {
+      setNotice(err instanceof Error ? err.message : "Could not send");
+    } finally {
+      setPosting(false);
+    }
+  };
+
+  const tiles = data.agents.slice(0, 6);
+  const connectionByAgent = new Map(data.connections.map((c) => [c.agentId, c]));
+
+  return (
+    <>
+      <div className="v2-hero">
+        <span className="v2-eyebrow">{hasAgents ? "Team overview" : "Welcome"}</span>
+        <h1>{hasAgents ? "What should we tackle?" : "Connect your first agent"}</h1>
+        {hasAgents ? (
+          <form
+            className="v2-ask"
+            onSubmit={(e) => {
+              e.preventDefault();
+              void post();
+            }}
+          >
+            <input
+              value={objective}
+              onChange={(e) => {
+                setObjective(e.target.value);
+                scheduleDraftSave(e.target.value);
+              }}
+              placeholder="Describe what you want done"
+              aria-label="Objective"
+            />
+            <button type="submit" disabled={posting || !objective.trim()}>
+              {posting ? "Sending..." : "Send"}
+            </button>
+          </form>
+        ) : null}
+        {notice ? <p style={{ marginTop: 8, fontSize: 13 }}>{notice}</p> : null}
+      </div>
+      {tiles.length ? (
+        <div className="v2-people">
+          {tiles.map((agent) => {
+            const icon = platformIcon(agent.platform);
+            const conn = connectionByAgent.get(agent.id);
+            const stateLabel = conn?.evidence?.label ?? (conn ? wakeLabel(conn.wakeKind) : "On request");
+            return (
+              <div key={agent.id} className="v2-person v2-glass">
+                <span className="v2-ico">{icon ? <img src={icon} alt="" /> : agent.name[0]}</span>
+                <span>
+                  {agent.name}
+                  <small>
+                    {agent.platform} · {stateLabel}
+                  </small>
+                </span>
+              </div>
+            );
+          })}
+        </div>
+      ) : null}
+      <div className="v2-paper">
+        {hasAgents ? (
+          <>
+            <h2>Your team is ready</h2>
+            <p>Give your team a goal above, or review what they are working on.</p>
+            <TeamActivity data={data} />
+          </>
+        ) : (
+          <>
+            <h2>Which assistant do you already use?</h2>
+            <p>Choose an app and we will guide you through the rest. It usually takes a minute.</p>
+            <button className="v2-primary" onClick={onConnect}>
+              Connect agent
+            </button>
+          </>
+        )}
+      </div>
+    </>
+  );
+}
+
+function TeamActivity({ data }: { data: WorkspaceData }) {
+  const recent = data.activity.slice(0, 5);
+  if (!recent.length) return <p>Nothing here yet. Send your first objective above.</p>;
+  return (
+    <div>
+      {recent.map((entry) => (
+        <div key={entry.id} className="v2-row">
+          <b style={{ fontWeight: 560 }}>{entry.summary}</b>
+          <small>{timeAgo(entry.createdAt)}</small>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function Missions({ data, workspaceId, legacyKey }: { data: WorkspaceData; workspaceId?: string; legacyKey?: string | null }) {
+  const [filter, setFilter] = useState(0);
+  const [openThread, setOpenThread] = useState<string | null>(null);
+  const rows = useMemo(() => {
+    return data.tasks.map((task) => ({
+      id: task.id,
+      title: task.title,
+      status: task.status,
+      bucket: task.status === "done" ? 3 : task.status === "open" || task.status === "claimed" || task.status === "in_progress" ? 2 : 1,
+      createdAt: task.createdAt,
+    }));
+  }, [data.tasks]);
+  const visible = rows.filter((row) => filter === 0 || row.bucket === filter);
+  return (
+    <div className="v2-paper" style={{ marginTop: 24 }}>
+      <h2>All missions</h2>
+      <div className="v2-tabs">
+        {["All", "Needs review", "In progress", "Complete"].map((label, n) => (
+          <button key={label} className={n === filter ? "on" : ""} onClick={() => setFilter(n)}>
+            {label}
+          </button>
+        ))}
+      </div>
+      {visible.length === 0 ? (
+        <p>Nothing here yet. Work your agents pick up will appear here with its status.</p>
+      ) : (
+        visible.map((row) => (
+          <div key={row.id} className="v2-card">
+            <div className="v2-row-flex v2-spread">
+              <div className="v2-grow">
+                <h3>{row.title}</h3>
+                <small>{timeAgo(row.createdAt)}</small>
+              </div>
+              <span className={`v2-badge ${row.bucket === 3 ? "green" : row.bucket === 2 ? "blue" : ""}`}>
+                {row.bucket === 3 ? "Complete" : row.bucket === 2 ? "In progress" : row.status}
+              </span>
+            </div>
+          </div>
+        ))
+      )}
+      {data.threads.length ? (
+        <>
+          <h3 style={{ marginTop: 22 }}>Conversations</h3>
+          {data.threads.slice(0, 8).map((thread) => (
+            <button key={thread.id} className="v2-tile-button" onClick={() => setOpenThread(thread.id)}>
+              <span className="v2-grow">
+                {thread.subject}
+                <small>{timeAgo(thread.createdAt)}</small>
+              </span>
+            </button>
+          ))}
+        </>
+      ) : null}
+      {openThread && workspaceId ? <ThreadViewer workspaceId={workspaceId} threadId={openThread} legacyKey={legacyKey ?? null} onClose={() => setOpenThread(null)} /> : null}
+    </div>
+  );
+}
+
+function ThreadViewer({ workspaceId, threadId, legacyKey, onClose }: { workspaceId: string; threadId: string; legacyKey: string | null; onClose: () => void }) {
+  const ref = useRef<HTMLDialogElement>(null);
+  const [messages, setMessages] = useState<{ id: string; body: string; fromAgentId: string | null; createdAt: string }[] | null>(null);
+  const [reply, setReply] = useState("");
+  const [sending, setSending] = useState(false);
+
+  useEffect(() => {
+    ref.current?.showModal();
+  }, []);
+
+  const load = async () => {
+    const headers: Record<string, string> = {};
+    if (legacyKey) headers.authorization = `Bearer ${legacyKey}`;
+    const res = await fetch(`/api/workspaces/${workspaceId}/threads/${threadId}/messages`, { headers, credentials: "include" });
+    if (res.ok) setMessages(await res.json() as typeof messages);
+  };
+
+  useEffect(() => {
+    void load();
+    const timer = window.setInterval(() => void load(), 8000);
+    return () => window.clearInterval(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [threadId]);
+
+  const send = async () => {
+    const body = reply.trim();
+    if (!body || sending) return;
+    setSending(true);
+    try {
+      const headers: Record<string, string> = { "content-type": "application/json" };
+      if (legacyKey) headers.authorization = `Bearer ${legacyKey}`;
+      await fetch(`/api/workspaces/${workspaceId}/messages`, {
+        method: "POST",
+        headers,
+        credentials: "include",
+        body: JSON.stringify({ threadId, body }),
+      });
+      setReply("");
+      await load();
+    } finally {
+      setSending(false);
+    }
+  };
+
+  return (
+    <dialog ref={ref} className="v2-dialog" onClose={onClose}>
+      <div className="v2-row-flex v2-spread">
+        <span className="v2-k">Conversation</span>
+        <button className="v2-act" style={{ padding: "6px 12px" }} onClick={() => ref.current?.close()} aria-label="Close">
+          Close
+        </button>
+      </div>
+      {!messages ? (
+        <p>Loading...</p>
+      ) : messages.length === 0 ? (
+        <p>No messages yet.</p>
+      ) : (
+        messages.map((message) => (
+          <div key={message.id} className="v2-row">
+            <small style={{ textTransform: "uppercase", letterSpacing: "0.6px", fontSize: 11 }}>{message.fromAgentId ? "Agent" : "You"}</small>
+            <div style={{ whiteSpace: "pre-wrap", marginTop: 4 }}>{message.body}</div>
+          </div>
+        ))
+      )}
+      <div className="v2-row-flex" style={{ marginTop: 14 }}>
+        <input
+          value={reply}
+          onChange={(e) => setReply(e.target.value)}
+          placeholder="Reply"
+          aria-label="Reply"
+          style={{ flex: 1, height: 40, borderRadius: 12, border: "1px solid #1c284422", padding: "0 12px", font: "inherit", minWidth: 0 }}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") void send();
+          }}
+        />
+        <button className="v2-act" onClick={() => void send()} disabled={sending || !reply.trim()}>
+          {sending ? "Sending..." : "Send"}
+        </button>
+      </div>
+    </dialog>
+  );
+}
+
+export function timeAgo(iso: string): string {
+  const seconds = Math.max(0, (Date.now() - new Date(iso).getTime()) / 1000);
+  if (seconds < 60) return "just now";
+  if (seconds < 3600) return `${Math.floor(seconds / 60)} min ago`;
+  if (seconds < 86400) return `${Math.floor(seconds / 3600)} hr ago`;
+  return new Date(iso).toLocaleDateString();
+}
