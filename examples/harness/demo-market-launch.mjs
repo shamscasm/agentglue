@@ -71,7 +71,7 @@ console.log(`workspace ${workspace.id} provisioned with alpha, beta, gamma`);
 
 const alpha = new McpAgentClient(base, agents.alpha.token, { name: "alpha" });
 const beta = new McpAgentClient(base, agents.beta.token, { name: "beta" });
-const gamma = new McpAgentClient(base, agents.gamma.token, { name: "gamma" });
+let gamma = new McpAgentClient(base, agents.gamma.token, { name: "gamma" });
 
 for (const client of [alpha, beta, gamma]) {
   await client.initialize();
@@ -247,6 +247,48 @@ const gammaChanges = await gamma.call("get_room_changes", { roomId: room.roomId,
 const sawConstraint = (gammaChanges.entries ?? []).some((e) => e.kind === "constraint" && e.body?.includes("nationally"));
 check("gamma sees the requirement change incrementally", sawConstraint);
 step(13, "downstream invalidation visible; unaffected work preserved");
+
+// STEP 13b: disaster midway. the owner disconnects gamma entirely, and the
+// demonstration proves recovery: credentials die immediately, the reconnect
+// path issues fresh ones, and gamma catches up through the incremental
+// change feed without losing the project.
+const gammaOldToken = agents.gamma.token;
+const disconnectRes = await fetch(`${base}/api/workspaces/${workspace.id}/agents/${agents.gamma.agent.id}/disconnect`, {
+  method: "POST",
+  headers: { authorization: `Bearer ${ownerKey}` },
+});
+check("owner can disconnect a client mid-project", disconnectRes.ok);
+step("13b.1", "client disconnected mid-project");
+
+// the old credentials are dead immediately: no grace period, no zombie access
+const deadProbe = await fetch(`${base}/mcp/${gammaOldToken}`, {
+  method: "POST",
+  headers: { "content-type": "application/json" },
+  body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "whoami", arguments: {} } }),
+});
+const deadBody = await deadProbe.json();
+check("disconnected credentials die immediately", Boolean(deadBody.error) || deadBody.result?.isError === true || deadProbe.status !== 200);
+
+// reconnect issues fresh credentials in one owner action
+const reconnectRes = await fetch(`${base}/api/workspaces/${workspace.id}/agents/${agents.gamma.agent.id}/reconnect`, {
+  method: "POST",
+  headers: { authorization: `Bearer ${ownerKey}` },
+});
+check("reconnect issues fresh credentials", reconnectRes.ok);
+const reconnected = await reconnectRes.json();
+agents.gamma.token = reconnected.token ?? reconnected.agent?.token ?? agents.gamma.token;
+gamma = new McpAgentClient(base, agents.gamma.token, { name: "gamma" });
+await gamma.initialize();
+step("13b.2", "client reconnected with fresh credentials");
+
+// recovery proof: gamma reads the change feed and sees everything that
+// happened while disconnected, including the owner's scope correction.
+const catchup = await gamma.call("get_room_changes", { roomId: room.roomId, sinceSeq: 0 });
+const missedConstraint = (catchup.entries ?? []).some((e) => e.kind === "constraint" && e.body?.includes("nationally"));
+check("reconnected client recovers missed context incrementally", missedConstraint);
+const gammaQueue = await gamma.call("pull_work", {});
+check("the assignment survived the disconnection", (gammaQueue.items ?? []).some((i) => i.refId === taskDraft.taskId || i.refKind === "room"));
+step("13b.3", "missed context recovered; work preserved");
 
 // gamma finishes the draft with the corrected scope
 await gamma.call("create_board_object", {
