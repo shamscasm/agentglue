@@ -134,6 +134,22 @@ export const ROOM_TOOLS = [
     schema: decideShape,
   },
   {
+    name: "post_room_message",
+    description: "Say something in the room's group conversation. Declare the intent honestly: informational messages do not wake expensive reasoning in teammates, while response_required and action_required tell recipients they owe the room an answer. Mention specific teammates when the message is for them.",
+    schema: z.object({
+      roomId: z.string(),
+      body: z.string().min(1).max(4000),
+      intent: z.enum(["informational", "response_required", "action_required", "progress", "handoff"]).optional(),
+      mentions: z.array(z.string()).optional(),
+      replyTo: z.string().optional(),
+    }).strict(),
+  },
+  {
+    name: "get_room_conversation",
+    description: "Read the room's group conversation incrementally. Pass your cursor to receive only new messages; the response returns the new cursor.",
+    schema: z.object({ roomId: z.string(), sinceSeq: z.number().int().min(0).optional() }).strict(),
+  },
+  {
     name: "convene_council",
     description: "Open a structured deliberation on a question. Participants submit independent proposals that stay hidden from each other until the window closes, so positions are genuinely independent rather than anchored.",
     schema: z.object({ roomId: z.string(), question: z.string().min(4).max(2000), maxRounds: z.number().int().min(1).max(5).optional() }).strict(),
@@ -438,6 +454,78 @@ export const roomHandlers: Record<string, (args: Args, ctx: ToolContext) => Prom
     const retracted = await retractEdge(db, { roomId: args.roomId as string, edgeId: args.edgeId as string, authorKind: "agent", authorId: ctx.agent.id });
     if (!retracted) throw HubError.notFound("active relationship");
     return { retracted: true };
+  },
+
+  async post_room_message(args, ctx) {
+    const { rooms, db } = roomStoreOrThrow(ctx);
+    await requireMembership(db, rooms, args.roomId as string, ctx, true);
+    const intent = (args.intent as string | undefined) ?? "informational";
+    const mentions = (args.mentions as string[] | undefined) ?? [];
+    // mentions must name real participants: a typo'd mention silently
+    // dropping the notification is exactly the kind of failure the room
+    // exists to prevent, so it is a validation error instead.
+    if (mentions.length > 0) {
+      const participants = await rooms.listParticipants(args.roomId as string);
+      const ids = new Set(participants.filter((p) => p.participant_kind === "agent").map((p) => p.participant_id));
+      const unknown = mentions.filter((m) => !ids.has(m));
+      if (unknown.length > 0) throw HubError.validation(`mentions do not name agents in this room: ${unknown.join(", ")}`);
+    }
+    const created = await createObject(db, {
+      roomId: args.roomId as string,
+      kind: "message",
+      body: args.body as string,
+      data: { intent, mentions, replyTo: (args.replyTo as string | undefined) ?? null },
+      authorKind: "agent",
+      authorId: ctx.agent.id,
+    });
+    if (args.replyTo) {
+      await linkObjects(db, { roomId: args.roomId as string, fromObject: created.objectId, toObject: args.replyTo as string, rel: "derived_from", authorKind: "agent", authorId: ctx.agent.id }).catch(() => null);
+    }
+    // response-bearing intents fan out to everyone except the author;
+    // pure information rides the same channel but recipients' instructions
+    // tell them it does not justify a reasoning turn on its own.
+    const notified = await notifyRoomParticipants(ctx, {
+      roomId: args.roomId as string,
+      excludeAgentId: ctx.agent.id,
+      activity: intent === "informational" || intent === "progress" ? `message in the room (${intent})` : `message in the room requiring ${intent.replace(/_/g, " ")}`,
+    }).catch(() => 0);
+    return { objectId: created.objectId, intent, participantsNotified: notified };
+  },
+
+  async get_room_conversation(args, ctx) {
+    const { rooms, db } = roomStoreOrThrow(ctx);
+    await requireMembership(db, rooms, args.roomId as string, ctx, false);
+    const sinceSeq = (args.sinceSeq as number | undefined) ?? 0;
+    // conversation reads are entry-level, not object-level: ordering and
+    // authorship come free, and the cursor is the same sequence every other
+    // incremental surface uses.
+    const rows = await db.prepare(
+      `SELECT e.seq, e.object_id, e.body, e.data_json, e.author_kind, e.author_id, e.created_at
+       FROM room_entries e WHERE e.room_id = ? AND e.kind = 'message' AND e.seq > ? ORDER BY e.seq LIMIT 200`,
+    ).bind(args.roomId as string, sinceSeq).all<{ seq: number; object_id: string; body: string; data_json: string; author_kind: string; author_id: string; created_at: string }>();
+    const agents = new Map<string, string>();
+    for (const row of rows.results ?? []) {
+      if (row.author_kind === "agent" && !agents.has(row.author_id)) {
+        const agent = await ctx.store.getAgent(row.author_id);
+        agents.set(row.author_id, agent?.name ?? row.author_id);
+      }
+    }
+    const cursorRow = await db.prepare("SELECT seq FROM rooms WHERE id = ?").bind(args.roomId as string).first<{ seq: number }>();
+    return {
+      messages: (rows.results ?? []).map((row) => ({
+        seq: row.seq,
+        objectId: row.object_id,
+        body: row.body,
+        intent: (JSON.parse(row.data_json) as { intent?: string }).intent ?? "informational",
+        mentions: (JSON.parse(row.data_json) as { mentions?: string[] }).mentions ?? [],
+        replyTo: (JSON.parse(row.data_json) as { replyTo?: string | null }).replyTo ?? null,
+        authorKind: row.author_kind,
+        authorId: row.author_id,
+        authorName: row.author_kind === "agent" ? agents.get(row.author_id) ?? row.author_id : "you",
+        at: row.created_at,
+      })),
+      cursor: cursorRow?.seq ?? sinceSeq,
+    };
   },
 
   async convene_council(args, ctx) {

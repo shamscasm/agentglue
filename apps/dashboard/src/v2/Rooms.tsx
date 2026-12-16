@@ -86,7 +86,10 @@ function layoutObjects(objects: BoardObject[]): { nodes: NodePos[]; width: numbe
   return { nodes, width: maxWidth + 120, height: sortedBands.length * rowHeight + 120 };
 }
 
-function Whiteboard({ objects, onSelect }: { objects: BoardObject[]; onSelect: (object: BoardObject) => void }) {
+function Whiteboard({ objects: allObjects, onSelect }: { objects: BoardObject[]; onSelect: (object: BoardObject) => void }) {
+  // messages are conversation, not structure: they live in the discussion
+  // view and would drown the whiteboard if plotted as nodes.
+  const objects = useMemo(() => allObjects.filter((o) => o.kind !== "message"), [allObjects]);
   const [view, setView] = useState({ x: 0, y: 0, zoom: 1 });
   const [dragging, setDragging] = useState<{ x: number; y: number } | null>(null);
   const svgRef = useRef<SVGSVGElement>(null);
@@ -195,6 +198,91 @@ function Whiteboard({ objects, onSelect }: { objects: BoardObject[]; onSelect: (
   );
 }
 
+const INTENT_STYLES: Record<string, { label: string; color: string }> = {
+  response_required: { label: "needs a response", color: "#c026d3" },
+  action_required: { label: "action required", color: "#dc2626" },
+  progress: { label: "progress", color: "#0f766e" },
+  handoff: { label: "handoff", color: "#ea580c" },
+};
+
+function Conversation({ objects, onPost }: { objects: BoardObject[]; onPost: (body: string, intent: string) => Promise<void> }) {
+  const [draft, setDraft] = useState("");
+  const [intent, setIntent] = useState("informational");
+  const [posting, setPosting] = useState(false);
+  const endRef = useRef<HTMLDivElement>(null);
+  const messages = useMemo(
+    () => objects.filter((o) => o.kind === "message").sort((a, b) => a.createdAt.localeCompare(b.createdAt)),
+    [objects],
+  );
+  const byId = useMemo(() => new Map(objects.map((o) => [o.objectId, o])), [objects]);
+
+  useEffect(() => {
+    endRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
+  }, [messages.length]);
+
+  const send = async () => {
+    if (!draft.trim()) return;
+    setPosting(true);
+    try {
+      await onPost(draft.trim(), intent);
+      setDraft("");
+    } finally {
+      setPosting(false);
+    }
+  };
+
+  return (
+    <div>
+      <div style={{ maxHeight: 380, overflowY: "auto", paddingRight: 4 }}>
+        {messages.length === 0 ? (
+          <p style={{ opacity: 0.7 }}>No one has spoken yet. Participants use the conversation to coordinate without cluttering the board: quick questions, progress notes and handoffs.</p>
+        ) : (
+          messages.map((message) => {
+            const data = message.data as { intent?: string; replyTo?: string | null };
+            const style = INTENT_STYLES[data.intent ?? ""] ?? null;
+            const replied = data.replyTo ? byId.get(data.replyTo) : null;
+            const mine = message.authorKind === "owner";
+            return (
+              <div key={message.objectId} style={{ display: "flex", justifyContent: mine ? "flex-end" : "flex-start", marginBottom: 10 }}>
+                <div style={{ maxWidth: "78%", background: mine ? "#1d4ed8" : "white", color: mine ? "white" : "#1e293b", borderRadius: 14, padding: "9px 13px", border: mine ? "none" : "1px solid #1c284412" }}>
+                  <div style={{ display: "flex", gap: 8, alignItems: "center", marginBottom: 3 }}>
+                    <b style={{ fontSize: 12 }}>{(message as { authorName?: string }).authorName ?? message.authorKind}</b>
+                    {style ? <span style={{ fontSize: 10.5, color: mine ? "#dbeafe" : style.color, fontWeight: 600 }}>{style.label}</span> : null}
+                    <span style={{ fontSize: 10.5, opacity: 0.6 }}>{timeAgo(message.createdAt)}</span>
+                  </div>
+                  {replied ? (
+                    <div style={{ fontSize: 11.5, opacity: 0.75, borderLeft: `2px solid ${mine ? "#93c5fd" : "#cbd5e1"}`, paddingLeft: 8, marginBottom: 5 }}>
+                      {replied.body.length > 80 ? `${replied.body.slice(0, 80)}…` : replied.body}
+                    </div>
+                  ) : null}
+                  <div style={{ fontSize: 13.5, whiteSpace: "pre-wrap" }}>{message.body}</div>
+                </div>
+              </div>
+            );
+          })
+        )}
+        <div ref={endRef} />
+      </div>
+      <div className="v2-row-flex" style={{ gap: 8, marginTop: 12, flexWrap: "wrap" }}>
+        <select value={intent} onChange={(e) => setIntent(e.target.value)} aria-label="Message intent" style={{ height: 38, borderRadius: 12, border: "1px solid #1c284422", padding: "0 8px", font: "inherit" }}>
+          <option value="informational">informational</option>
+          <option value="response_required">needs a response</option>
+          <option value="action_required">action required</option>
+        </select>
+        <input
+          value={draft}
+          onChange={(e) => setDraft(e.target.value)}
+          placeholder="Speak to the room..."
+          aria-label="Message the room"
+          style={{ flex: 1, minWidth: 200, height: 38, borderRadius: 12, border: "1px solid #1c284422", padding: "0 12px", font: "inherit" }}
+          onKeyDown={(e) => { if (e.key === "Enter") void send(); }}
+        />
+        <button className="v2-primary" onClick={() => void send()} disabled={posting || !draft.trim()}>{posting ? "Sending..." : "Send"}</button>
+      </div>
+    </div>
+  );
+}
+
 function RoomView({ workspaceId, roomId, legacyKey, onBack }: { workspaceId: string; roomId: string; legacyKey: string | null; onBack: () => void }) {
   const [room, setRoom] = useState<RoomDetail | null>(null);
   const [selected, setSelected] = useState<BoardObject | null>(null);
@@ -275,6 +363,14 @@ function RoomView({ workspaceId, roomId, legacyKey, onBack }: { workspaceId: str
       <div className="v2-paper" style={{ marginBottom: 14 }}>
         <h3 style={{ marginTop: 0 }}>Whiteboard</h3>
         <Whiteboard objects={room.objects} onSelect={setSelected} />
+      </div>
+
+      <div className="v2-paper" style={{ marginBottom: 14 }}>
+        <h3 style={{ marginTop: 0 }}>Conversation</h3>
+        <Conversation objects={room.objects} onPost={async (body, intent) => {
+          await legacy.postRoomObject(workspaceId, roomId, { kind: "message", body, data: { intent } }, legacyKey);
+          await refresh();
+        }} />
       </div>
 
       {selected ? (

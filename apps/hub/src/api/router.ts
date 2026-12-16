@@ -570,6 +570,16 @@ export function createApiRouter(
     if (!room || room.workspace_id !== workspace.id) throw HubError.notFound("room");
     const board = await materializeBoard(db, room.id);
     const participants = await rooms.listParticipants(room.id);
+    // names matter in the conversation view: resolve agent ids once and
+    // attach them both to the participant list and to each object's author,
+    // so the client never renders raw ids.
+    const names = new Map<string, string>();
+    for (const p of participants) {
+      if (p.participant_kind === "agent" && !names.has(p.participant_id)) {
+        const agent = await store.getAgent(p.participant_id);
+        names.set(p.participant_id, agent?.name ?? "departed agent");
+      }
+    }
     return c.json({
       roomId: room.id,
       name: room.name,
@@ -578,8 +588,11 @@ export function createApiRouter(
       seq: room.seq,
       revision: room.revision,
       createdAt: room.created_at,
-      objects: board,
-      participants: participants.map((p) => ({ kind: p.participant_kind, id: p.participant_id, role: p.role })),
+      objects: board.map((object) => ({
+        ...object,
+        authorName: object.authorKind === "owner" ? "you" : names.get(object.authorId) ?? object.authorId,
+      })),
+      participants: participants.map((p) => ({ kind: p.participant_kind, id: p.participant_id, role: p.role, name: p.participant_kind === "owner" ? "you" : names.get(p.participant_id) ?? p.participant_id })),
     });
   });
 

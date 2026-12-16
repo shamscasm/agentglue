@@ -38,6 +38,9 @@ const proposal = await call(beta.token, "create_board_object", { roomId: room.ro
 const evidence = await call(beta.token, "create_board_object", { roomId: room.roomId, kind: "evidence", body: "Agency procurement cycles run 2-4 weeks in the demo dataset" });
 await call(alpha.token, "record_decision", { roomId: room.roomId, objectId: proposal.objectId, outcome: "accepted", rationale: "fits the quarter constraint" });
 await call(alpha.token, "create_board_object", { roomId: room.roomId, kind: "task", body: "scan competitor pricing", data: { assigneeAgentId: beta.agent.id } });
+await call(alpha.token, "post_room_message", { roomId: room.roomId, body: "beta, can you check whether the competitor list overlaps the pipeline?", intent: "response_required", mentions: [beta.agent.id] });
+const firstMessage = await call(alpha.token, "post_room_message", { roomId: room.roomId, body: "kicking off the launch planning now", intent: "progress" });
+await call(beta.token, "post_room_message", { roomId: room.roomId, body: "checked: two overlap, both already in stage two of the pipeline", intent: "informational", replyTo: firstMessage.objectId });
 check("collaboration provisioned through MCP", Boolean(proposal.objectId && evidence.objectId));
 
 // browser: sign in, open rooms
@@ -119,6 +122,28 @@ await sleep(1500);
 await shot("04-owner-contribution");
 const afterPost = await evaluate(`[...document.querySelectorAll("svg")].map((x) => x.textContent).sort((a, b) => b.length - a.length)[0] ?? ""`);
 check("owner contribution appears on the whiteboard", afterPost.includes("10k budget"));
+
+// conversation view: agent messages render with intents and threading
+const convoText = await evaluate(`[...document.querySelectorAll(".v2-paper")].map((p) => p.textContent).join(" ")`);
+check("conversation shows agent messages", convoText.includes("checked: two overlap"));
+check("response-required intent visible", convoText.includes("needs a response"));
+check("raw agent ids never render", !convoText.includes("ag_"));
+await shot("05-conversation");
+
+// owner speaks in the conversation
+await evaluate(`(() => {
+  const input = document.querySelector("input[placeholder='Speak to the room...']");
+  if (!input) return;
+  const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value").set;
+  setter.call(input, "please prioritize the Toronto agencies first");
+  input.dispatchEvent(new Event("input", { bubbles: true }));
+})()`);
+await sleep(300);
+await evaluate(`[...document.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Send")?.click()`);
+await sleep(1500);
+const afterOwner = await evaluate(`[...document.querySelectorAll(".v2-paper")].map((p) => p.textContent).join(" ")`);
+check("owner message appears in the conversation", afterOwner.includes("Toronto agencies first"));
+await shot("06-owner-speaks");
 
 const passed = results.filter((r) => r.ok).length;
 console.log(`\n${passed}/${results.length} rooms UI checks passed`);

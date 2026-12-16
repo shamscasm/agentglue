@@ -30,13 +30,14 @@ async function callToolRpc(path: string, token: string, tool: string, args: Reco
     undefined,
     harness.db,
   );
-  const body = (await res.json()) as { result?: { content?: { text: string }[]; isError?: boolean } };
+  const body = (await res.json()) as { result?: { content?: { text: string }[]; isError?: boolean }; error?: { message?: string } };
+  if (body.error) return { ok: false, error: `rpc: ${body.error.message ?? "unknown"}` };
   const text = body.result?.content?.[0]?.text ?? "";
   if (body.result?.isError) return { ok: false, error: text };
   try {
     return { ok: true, payload: JSON.parse(text) as Record<string, unknown> };
   } catch {
-    return { ok: false, error: `unparseable: ${text.slice(0, 120)}` };
+    return { ok: false, error: `unparseable: ${text.slice(0, 120)}` }; // rpcErrorProbe
   }
 }
 
@@ -191,6 +192,7 @@ describe("room collaboration through real MCP", () => {
 
     // alpha posts evidence; beta must learn about it without polling the room itself
     const posted = await callToolRpc(mcpPath, alpha.token, "create_board_object", { roomId, kind: "evidence", body: "competitor pricing leaked: 49 per seat" });
+    if (!posted.ok) console.log("POST ERROR:", posted.error);
     expect(posted.ok).toBe(true);
     expect(posted.payload!.participantsNotified).toBe(1);
 
@@ -297,6 +299,58 @@ describe("room collaboration through real MCP", () => {
     const forbidden = await callToolRpc(gammaPath, gamma.token, "close_council_proposals", { roomId, councilId: gammaCouncil.payload!.councilId });
     expect(forbidden.ok).toBe(false);
     expect(forbidden.error).toContain("lead");
+  });
+
+  it("group conversation: intents, mentions validation, incremental reads", async () => {
+    const { mcpPath, betaPath, gammaPath, alpha, beta, gamma } = await setup();
+    const room = await callToolRpc(mcpPath, alpha.token, "create_room", { name: "chat test", goal: "g" });
+    const roomId = room.payload!.roomId as string;
+    await callToolRpc(betaPath, beta.token, "join_room", { roomId });
+    await callToolRpc(gammaPath, gamma.token, "join_room", { roomId });
+
+    // a response_required message with a real mention
+    const posted = await callToolRpc(mcpPath, alpha.token, "post_room_message", {
+      roomId,
+      body: "beta, can you check whether the competitor list overlaps the pipeline?",
+      intent: "response_required",
+      mentions: [beta.agent.id],
+    });
+    if (!posted.ok) process.stderr.write(`POST ERROR: ${posted.error}\n`);
+    expect(posted.ok).toBe(true);
+    expect(posted.payload!.participantsNotified).toBeGreaterThanOrEqual(1);
+
+    // mentions must name real room participants
+    const outsider = await callToolRpc(mcpPath, alpha.token, "post_room_message", {
+      roomId, body: "ping", mentions: ["ag_does_not_exist"],
+    });
+    expect(outsider.ok).toBe(false);
+    expect(outsider.error).toContain("mentions");
+
+    // a reply threads onto the original
+    const reply = await callToolRpc(betaPath, beta.token, "post_room_message", {
+      roomId,
+      body: "checked: two overlap, both already in stage two",
+      intent: "informational",
+      replyTo: posted.payload!.objectId,
+    });
+    expect(reply.ok).toBe(true);
+
+    // incremental conversation reads: first read gets everything, the
+    // cursor then yields only new messages
+    const first = await callToolRpc(gammaPath, gamma.token, "get_room_conversation", { roomId });
+    expect((first.payload!.messages as unknown[]).length).toBe(2);
+    const msgs = first.payload!.messages as { body: string; intent: string; authorName: string; replyTo: string | null }[];
+    expect(msgs[0]?.intent).toBe("response_required");
+    expect(msgs[1]?.replyTo).toBe(posted.payload!.objectId);
+    expect(msgs.some((m) => m.authorName === "beta")).toBe(true);
+
+    const cursor = first.payload!.cursor as number;
+    const second = await callToolRpc(gammaPath, gamma.token, "get_room_conversation", { roomId, sinceSeq: cursor });
+    expect((second.payload!.messages as unknown[]).length).toBe(0);
+
+    await callToolRpc(mcpPath, alpha.token, "post_room_message", { roomId, body: "thanks, updating the board", intent: "progress" });
+    const third = await callToolRpc(gammaPath, gamma.token, "get_room_conversation", { roomId, sinceSeq: cursor });
+    expect((third.payload!.messages as unknown[]).length).toBe(1);
   });
 
   it("cross-workspace isolation: rooms are invisible across tenants", async () => {

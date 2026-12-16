@@ -15,7 +15,7 @@ export function newObjectId(): string {
 export const OBJECT_KINDS = [
   "goal", "subgoal", "constraint", "fact", "assumption", "question", "hypothesis",
   "proposal", "evidence", "objection", "decision", "task", "dependency", "artifact",
-  "result", "approval", "blocker", "memory", "summary", "note",
+  "result", "approval", "blocker", "memory", "summary", "note", "message",
 ] as const;
 export type ObjectKind = (typeof OBJECT_KINDS)[number];
 
