@@ -76,8 +76,6 @@ not a hook failure. Nothing to fix.
 ### Open, in priority order
 
 - [ ] Durable Object live room coordination.
-- [ ] Rooms UI, remaining view: timeline replay (whiteboard, conversation,
-      work and council views all done, 17/17 browser checks).
 - [ ] Allocation scoring: deterministic candidate ranking by capability
       match and workload before model arbitration (registry, volunteering
       and atomic assignment are done; observed reliability scoring open).
@@ -114,7 +112,7 @@ not a hook failure. Nothing to fix.
 | Workspace inventory | 2/2 tests | auth.test.ts |
 | Wizard journey | 27/27 browser checks | verify-connect-wizard.mjs |
 | Event resume and replay | 6/6 real workerd | verify-event-resume.mjs |
-| Rooms UI all views | 17/17 browser checks | verify-rooms-ui.mjs |
+| Rooms UI all five views | 20/20 browser checks | verify-rooms-ui.mjs |
 | Council deliberation arc | 7/7 room tests | roomMcp.test.ts |
 | Room write budget | 8/8 object tests | roomObjects.test.ts |
 | Delegation depth cap | enforced in delegate_task | tools.ts (unit coverage open) |
