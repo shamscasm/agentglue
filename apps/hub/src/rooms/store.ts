@@ -200,6 +200,20 @@ export function createRoomStore(db: D1Database): RoomStore {
       }
       const entry = await first<RoomEntryRow>(db, "SELECT * FROM room_entries WHERE id = ?", [entryId]);
       if (!entry) throw new RoomError("not_found", "entry insert failed");
+
+      // every entry is also an envelope in the workspace event log: the log
+      // is the replay and delivery backbone, while this table stays the
+      // blackboard truth. recipients are deliberately unset here because
+      // room membership is the scope, and members who join later must still
+      // replay history; consumers filter by membership at read time.
+      try {
+        const { emitRoomEntryEvent } = await import("../events/log.js");
+        await emitRoomEntryEvent(db, { entryId: entry.id, roomId: input.roomId, kind: entry.kind, objectId: entry.object_id ?? entry.id, authorKind: input.authorKind, authorId: input.authorId });
+      } catch {
+        // the entry itself is the source of truth; a log write failure must
+        // never reject the collaboration write that already committed. the
+        // reconciling sweep backfills within a minute.
+      }
       return entry;
     },
 

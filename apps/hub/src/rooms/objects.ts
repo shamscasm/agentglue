@@ -109,6 +109,12 @@ export async function createObject(
     );
   }
   await db.batch(statements);
+  try {
+    const { emitRoomEntryEvent } = await import("../events/log.js");
+    await emitRoomEntryEvent(db, { entryId, roomId: input.roomId, kind: input.kind, objectId, authorKind: input.authorKind, authorId: input.authorId });
+  } catch {
+    // the sweep reconciles anything the inline write-through misses
+  }
   return { objectId, revision: 1, entryId };
 }
 
@@ -166,6 +172,12 @@ export async function updateObject(
   if (headUpdate.meta?.changes !== 1) {
     // unreachable in serialized sqlite, but the contract is explicit
     throw new ObjectError("conflict", "the object changed underneath this write");
+  }
+  try {
+    const { emitRoomEntryEvent } = await import("../events/log.js");
+    await emitRoomEntryEvent(db, { entryId, roomId: input.roomId, kind: head.kind, objectId: input.objectId, authorKind: input.authorKind, authorId: input.authorId });
+  } catch {
+    // the sweep reconciles anything the inline write-through misses
   }
   return { revision: input.expectedRevision + 1, entryId };
 }

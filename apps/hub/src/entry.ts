@@ -283,6 +283,8 @@ export default {
     // deleted on every tick. privacy by deletion, not just by omission.
     const { purgeAnalytics } = await import("./auth/retention.js");
     ctx.waitUntil(purgeAnalytics(env.DB, env));
+    const { reconcileRoomEntries } = await import("./events/log.js");
+    ctx.waitUntil(reconcileRoomEntries(env.DB).catch(() => 0));
   },
 };
 

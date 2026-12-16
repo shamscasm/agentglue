@@ -34,3 +34,56 @@ export function hintFrame(input: { itemId: string; connectionId: string; generat
   };
   return JSON.stringify(frame);
 }
+
+// Frame v2: the activation envelope. v1 told the client only that something
+// exists, which forced a poll to find out what. v2 carries enough to decide:
+// what kind of work, from whom, in which room, with what urgency. The
+// payload itself stays a reference because the socket and pull_work share
+// the same credential scope, so nothing here widens access; it widens the
+// client's ability to act without a round trip.
+export interface ActivationFrame {
+  v: 2;
+  type: "work.available";
+  itemId: string;
+  connectionId: string;
+  generation: number;
+  expiresAt: string | null;
+  kind: string;
+  refId: string;
+  originId: string | null;
+  priority: number;
+  roomId: string | null;
+  summary: string | null;
+  seq: number | null;
+}
+
+export function activationFrame(input: {
+  itemId: string;
+  connectionId: string;
+  generation: number;
+  expiresAt: string | null;
+  kind: string;
+  refId: string;
+  originId?: string | null;
+  priority?: number;
+  roomId?: string | null;
+  summary?: string | null;
+  seq?: number | null;
+}): string {
+  const frame: ActivationFrame = {
+    v: 2,
+    type: "work.available",
+    itemId: input.itemId,
+    connectionId: input.connectionId,
+    generation: input.generation,
+    expiresAt: input.expiresAt,
+    kind: input.kind,
+    refId: input.refId,
+    originId: input.originId ?? null,
+    priority: input.priority ?? 3,
+    roomId: input.roomId ?? null,
+    summary: input.summary ?? null,
+    seq: input.seq ?? null,
+  };
+  return JSON.stringify(frame);
+}

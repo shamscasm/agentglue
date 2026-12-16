@@ -175,14 +175,19 @@ export class WorkspaceFeed {
       server.accept();
       server.close(CLOSE_UNAUTHORIZED, "unauthorized");
     } else {
-      server.serializeAttachment({ role: "agent", connectionId: binding.connectionId, agentId: binding.agentId });
+      server.serializeAttachment({ role: "agent", connectionId: binding.connectionId, agentId: binding.agentId, workspaceId: binding.workspaceId });
       this.ctx.acceptWebSocket(server);
       server.send(JSON.stringify({ type: "hello", role: "agent", connectionId: binding.connectionId }));
+      // resume: everything addressed to this agent (or broadcast, or in its
+      // rooms) since the cursor it last acknowledged, in order. a disconnect
+      // never silently loses work because the log, not the socket, is the
+      // source of truth and replay is always possible.
+      this.ctx.waitUntil(this.replayMissed(server, binding.agentId, binding.workspaceId));
     }
     return new Response(null, { status: 101, webSocket: client });
   }
 
-  private async consumeAgentTicket(ticket: string): Promise<{ connectionId: string; agentId: string } | null> {
+  private async consumeAgentTicket(ticket: string): Promise<{ connectionId: string; agentId: string; workspaceId: string } | null> {
     if (!ticket) return null;
     try {
       const hash = hashTicket(ticket);
@@ -209,9 +214,58 @@ export class WorkspaceFeed {
       // generation the ticket was issued for
       const conn = await this.env.DB.prepare("SELECT generation, state FROM connections WHERE id = ?").bind(match[2]).first<{ generation: number; state: string }>();
       if (!conn || conn.state === "revoked" || conn.generation !== Number(match[3])) return null;
-      return { agentId: match[1]!, connectionId: match[2]! };
+      return { agentId: match[1]!, connectionId: match[2]!, workspaceId: row.workspace_id };
     } catch {
       return null;
+    }
+  }
+
+  // Resume replay: workspace broadcasts, directly addressed events and
+  // room-scoped events for rooms the agent participates in, after its
+  // acknowledged cursor. Frames are the envelope itself: the client never
+  // has to poll to discover what happened while it was gone.
+  private async replayMissed(server: WebSocket, agentId: string, workspaceId: string): Promise<void> {
+    try {
+      const cursor = await this.env.DB.prepare("SELECT last_seq FROM event_cursors WHERE workspace_id = ? AND cursor_owner = ?")
+        .bind(workspaceId, `agent:${agentId}`)
+        .first<{ last_seq: number }>();
+      const rows = await this.env.DB.prepare(
+        `SELECT el.event_id, el.seq, el.event_type, el.room_id, el.object_id, el.object_version, el.priority, el.payload_json, el.actor_kind, el.actor_id, el.created_at
+         FROM event_log el
+         WHERE el.workspace_id = ? AND el.seq > ?
+           AND (el.expires_at IS NULL OR el.expires_at > ?)
+           AND (
+             el.recipient_ids_json LIKE ?
+             OR (el.recipient_ids_json IS NULL AND el.permission_scope = 'workspace')
+             OR (el.permission_scope = 'room' AND el.room_id IN (SELECT room_id FROM room_participants WHERE participant_kind = 'agent' AND participant_id = ?))
+           )
+         ORDER BY el.seq ASC LIMIT 200`,
+      )
+        .bind(workspaceId, cursor?.last_seq ?? 0, new Date().toISOString(), `%"${agentId}"%`, agentId)
+        .all<Record<string, unknown>>();
+      for (const row of rows.results ?? []) {
+        try {
+          server.send(JSON.stringify({
+            v: 2,
+            type: "event",
+            eventId: row.event_id,
+            seq: row.seq,
+            eventType: row.event_type,
+            roomId: row.room_id,
+            objectId: row.object_id,
+            objectVersion: row.object_version,
+            priority: row.priority,
+            actorKind: row.actor_kind,
+            actorId: row.actor_id,
+            payload: JSON.parse((row.payload_json as string) ?? "{}"),
+            at: row.created_at,
+          }));
+        } catch {
+          return; // the socket died mid-replay; the next connect replays again
+        }
+      }
+    } catch {
+      // replay is best effort at attach time: pull_work remains the fallback
     }
   }
 
@@ -279,6 +333,28 @@ export class WorkspaceFeed {
     try {
       frame = JSON.parse(message) as { type?: unknown; itemId?: unknown };
     } catch {
+      return;
+    }
+    // cursor acknowledgement: the agent says it has processed every event up
+    // to this sequence. monotonic in the database, so stale or duplicated
+    // acks can never rewind what was already acknowledged.
+    if (frame.type === "ack" && typeof (frame as { seq?: unknown }).seq === "number") {
+      try {
+        const meta = ws.deserializeAttachment() as { role?: string; agentId?: string; workspaceId?: string } | null;
+        if (!meta || meta.role !== "agent" || !meta.agentId || !meta.workspaceId) return;
+        const seq = Math.floor((frame as { seq: number }).seq);
+        if (!Number.isFinite(seq)) return;
+        const now = new Date().toISOString();
+        await this.env.DB.prepare(
+          `INSERT INTO event_cursors (workspace_id, cursor_owner, last_seq, updated_at) VALUES (?, ?, ?, ?)
+           ON CONFLICT (workspace_id, cursor_owner) DO UPDATE SET last_seq = MAX(last_seq, excluded.last_seq), updated_at = excluded.updated_at`,
+        )
+          .bind(meta.workspaceId, `agent:${meta.agentId}`, seq, now)
+          .run();
+      } catch {
+        // a failed ack write means the next connect replays the event again,
+        // which is exactly what at-least-once means; never throw here.
+      }
       return;
     }
     if (frame.type !== "hint.received" || typeof frame.itemId !== "string") return;

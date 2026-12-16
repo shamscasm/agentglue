@@ -34,6 +34,46 @@ export async function trySocketHint(env: Env, input: { workspaceId: string; conn
   }
 }
 
+// Envelope delivery: the v2 frame carries the activation context itself, so
+// a connected client can decide what to do without a round trip. Falls back
+// to nothing (caller falls through to poll) when no live socket accepts it.
+export async function trySocketActivation(
+  env: Env,
+  input: {
+    workspaceId: string;
+    connectionId: string;
+    itemId: string;
+    generation: number;
+    expiresAt: string | null;
+    kind: string;
+    refId: string;
+    originId?: string | null;
+    priority?: number;
+    roomId?: string | null;
+    summary?: string | null;
+    seq?: number | null;
+  },
+): Promise<number> {
+  try {
+    if (!env.WORKSPACE_FEED) return 0;
+    const { activationFrame } = await import("./agentSocket.js");
+    const id = env.WORKSPACE_FEED.idFromName(input.workspaceId);
+    const stub = env.WORKSPACE_FEED.get(id);
+    const response = await stub.fetch("https://feed/agent-hint", {
+      method: "POST",
+      body: JSON.stringify({
+        connectionId: input.connectionId,
+        frame: activationFrame(input),
+      }),
+    });
+    if (!response.ok) return 0;
+    const body = (await response.json()) as { delivered?: number };
+    return typeof body.delivered === "number" ? body.delivered : 0;
+  } catch {
+    return 0;
+  }
+}
+
 // Select and execute the route for one freshly created work item. Returns
 // the chosen route. Socket delivery records a delivered job; anything else
 // leaves delivery to the existing wake or poll paths.
@@ -43,13 +83,32 @@ export async function routeWorkItem(
   input: { workspaceId: string; itemId: string; connectionId: string | null; expiresAt: string | null },
 ): Promise<RouteKind> {
   if (input.connectionId) {
-    const delivered = await trySocketHint(env, {
-      workspaceId: input.workspaceId,
-      connectionId: input.connectionId,
-      itemId: input.itemId,
-      generation: 1,
-      expiresAt: input.expiresAt,
-    });
+    // the frame carries what the item is, not just that it exists. fetching
+    // the row here is one read per activation, which is nothing next to the
+    // reasoning turn it unlocks.
+    const item = await work.getWorkItem(input.itemId);
+    let roomId: string | null = null;
+    if (item?.ref_kind === "room") roomId = item.ref_id;
+    const delivered = item
+      ? await trySocketActivation(env, {
+          workspaceId: input.workspaceId,
+          connectionId: input.connectionId,
+          itemId: input.itemId,
+          generation: 1,
+          expiresAt: input.expiresAt,
+          kind: item.ref_kind,
+          refId: item.ref_id,
+          originId: item.origin_id,
+          roomId,
+          summary: null,
+        })
+      : await trySocketHint(env, {
+          workspaceId: input.workspaceId,
+          connectionId: input.connectionId,
+          itemId: input.itemId,
+          generation: 1,
+          expiresAt: input.expiresAt,
+        });
     if (delivered > 0) {
       await work.insertDeliveryJob({
         id: newWorkId("dj"),
