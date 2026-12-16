@@ -262,6 +262,30 @@ describe("legacy key claim", () => {
     expect(newEntry?.inventory.live).toBe(0);
   });
 
+  it("the inventory headcount drops when an agent is removed", async () => {
+    const { router, env, store, db } = setup();
+    const { cookie } = await signIn(router, env);
+    const create = await call(router, env, "/api/v2/workspaces", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ name: "headcount" }),
+    }, cookie);
+    const wid = ((await create.json()) as { workspace: { id: string } }).workspace.id;
+    const a = await store.createAgent(wid, { name: "leaving", platform: "openai" });
+    await store.createAgent(wid, { name: "staying", platform: "anthropic" });
+
+    const before = await call(router, env, "/api/v2/workspaces", {}, cookie);
+    const beforeBody = (await before.json()) as { workspaces: { id: string; inventory: { agents: number } }[] };
+    expect(beforeBody.workspaces.find((w) => w.id === wid)?.inventory.agents).toBe(2);
+
+    const { removeAgent } = await import("../src/agents/lifecycle.js");
+    await removeAgent(db, store, a.agent.id);
+
+    const after = await call(router, env, "/api/v2/workspaces", {}, cookie);
+    const afterBody = (await after.json()) as { workspaces: { id: string; inventory: { agents: number } }[] };
+    expect(afterBody.workspaces.find((w) => w.id === wid)?.inventory.agents).toBe(1);
+  });
+
   it("rename and pause update the workspace through the owner patch endpoint", async () => {
     const { router, env } = setup();
     const { cookie } = await signIn(router, env);
