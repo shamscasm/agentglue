@@ -86,6 +86,9 @@ describe("WorkspaceFeed in workerd", () => {
       platform: "neutral",
       target: "es2022",
       logLevel: "silent",
+      // workerd provides node: builtins under nodejs_compat; bundling them
+      // would both fail and shadow the real implementations
+      external: ["node:*"],
     });
 
     // miniflare v5 takes the tool-builder config shape: an explicit worker

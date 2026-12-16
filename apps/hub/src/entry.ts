@@ -14,6 +14,7 @@ import { createWorkStore } from "./work/store.js";
 import { routeWorkItem } from "./delivery/selectRoute.js";
 import { flushEventDeliveries } from "./events/deliver.js";
 import { WorkspaceFeed } from "./feed/index.js";
+import { createAuthRouter } from "./api/auth.js";
 
 // One store per request. The hooks close over the store getter, which is only
 // ever called when events fire, after construction. dispatch and waitUntil make
@@ -134,6 +135,23 @@ async function v2ApiHandler(c: Context<{ Bindings: Env }>) {
   return v2.fetch(new Request(url.toString(), c.req.raw), c.env, c.executionCtx);
 }
 
+// Cloud account and OAuth-lite routes. These are path-exact inside the
+// router, so the wildcard here never shadows the legacy API.
+async function authHandler(c: Context<{ Bindings: Env }>) {
+  const store = makeStore(c.env, (p) => c.executionCtx.waitUntil(p));
+  const router = createAuthRouter({ store, db: c.env.DB });
+  return router.fetch(c.req.raw, c.env, c.executionCtx);
+}
+
+app.all("/auth/*", authHandler);
+app.all("/oauth/*", authHandler);
+app.all("/api/v2/session", authHandler);
+app.all("/api/v2/logout", authHandler);
+app.all("/api/v2/logout-all", authHandler);
+app.all("/api/v2/workspaces", authHandler);
+app.all("/api/v2/workspaces/claim", authHandler);
+app.all("/api/v2/workspaces/:wid/pair-intents", authHandler);
+app.all("/api/v2/workspaces/:wid/pair-intents/:id", authHandler);
 app.all("/api/v2/*", v2ApiHandler);
 app.all("/api/*", apiHandler);
 app.get("/w/:slug/teamplay.md", apiHandler);

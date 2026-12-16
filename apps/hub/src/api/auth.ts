@@ -1,0 +1,318 @@
+// Cloud account routes: owner sign-in, session bootstrap, workspace
+// provisioning and legacy key claim, plus the OAuth-lite endpoints MCP
+// clients use. Human authentication is always the owner session cookie;
+// agent authentication is always the v1 agent token. The two never mix.
+
+import { Hono } from "hono";
+import type { Env } from "../env.js";
+import type { Store } from "@agentglue/shared";
+import { finishOidc, startOidc, testIdpAuthorize, testIdpEnabled } from "../auth/oidc.js";
+import { clearSessionCookie, createOwnerSession, revokeAllOwnerSessions, revokeOwnerSession, sessionCookie, sessionTokenFromRequest, verifyOwnerSession } from "../auth/sessions.js";
+import { ensureDefaultWorkspace, resolveOwner } from "../auth/provision.js";
+import { exchangeCode, issueCode, parseAuthorizeRequest, registerClient, validateClientRedirect } from "../auth/oauth.js";
+import { createPairIntent } from "../connections/pair.js";
+
+function json(status: number, body: unknown): Response {
+  return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+}
+
+function err(status: number, code: string, message: string): Response {
+  return json(status, { error: { code, message } });
+}
+
+export interface AuthRouteDeps {
+  store: Store;
+  db: D1Database;
+}
+
+interface OwnerContext {
+  ownerId: string;
+  sessionHash: string;
+}
+
+async function requireOwner(db: D1Database, request: Request): Promise<OwnerContext | null> {
+  const token = sessionTokenFromRequest(request);
+  if (!token) return null;
+  return verifyOwnerSession(db, token);
+}
+
+export function createAuthRouter(deps: AuthRouteDeps): Hono<{ Bindings: Env }> {
+  const app = new Hono<{ Bindings: Env }>();
+  const { db, store } = deps;
+
+  // --- sign-in flow ---------------------------------------------------------
+
+  app.get("/auth/google/start", async (c) => startOidc(db, c.env, c.req.raw));
+
+  app.get("/auth/test-idp/authorize", async (c) => testIdpAuthorize(db, c.env, c.req.raw));
+
+  app.get("/auth/google/callback", async (c) => {
+    const result = await finishOidc(db, c.env, c.req.raw);
+    if ("error" in result) {
+      // cancellation and failures land back on sign-in with a retry, never in
+      // a half-provisioned state
+      const origin = new URL(c.req.url).origin;
+      return new Response(null, { status: 302, headers: { location: `${origin}/?signin=failed` } });
+    }
+    const ownerId = await resolveOwner(db, result.identity);
+    const provisioned = await ensureDefaultWorkspace(db, ownerId, (input) =>
+      store.createWorkspace(input).then((w) => ({ id: w.workspace.id })),
+    );
+    if (!provisioned) {
+      return Response.redirect("/?signin=provisioning-timeout", 302);
+    }
+    await db.prepare("UPDATE owners SET last_workspace_id = ? WHERE id = ?").bind(provisioned.workspaceId, ownerId).run();
+    const session = await createOwnerSession(db, ownerId);
+    const secure = new URL(c.req.url).protocol === "https:";
+    return new Response(null, {
+      status: 302,
+      headers: {
+        location: `/w/${provisioned.workspaceId}`,
+        "set-cookie": sessionCookie(session.token, session.expiresAt, secure),
+      },
+    });
+  });
+
+  // --- session bootstrap and logout ------------------------------------------
+
+  app.get("/api/v2/session", async (c) => {
+    const owner = await requireOwner(db, c.req.raw);
+    if (!owner) return err(401, "unauthorized", "not signed in");
+    const memberships = await db
+      .prepare("SELECT m.workspace_id, w.name, w.mode, m.role FROM memberships m JOIN workspaces w ON w.id = m.workspace_id WHERE m.owner_id = ? AND m.status = 'active' ORDER BY m.created_at ASC")
+      .bind(owner.ownerId)
+      .all<{ workspace_id: string; name: string; mode: string; role: string }>();
+    const ownerRow = await db.prepare("SELECT last_workspace_id FROM owners WHERE id = ?").bind(owner.ownerId).first<{ last_workspace_id: string | null }>();
+    const workspaces = (memberships.results ?? []).map((m) => ({ id: m.workspace_id, name: m.name, mode: m.mode, role: m.role }));
+    const last = ownerRow?.last_workspace_id && workspaces.some((w) => w.id === ownerRow.last_workspace_id) ? ownerRow.last_workspace_id : (workspaces[0]?.id ?? null);
+    return json(200, {
+      user: { id: owner.ownerId },
+      workspaces,
+      resumeTo: last ? `/w/${last}` : null,
+    });
+  });
+
+  app.post("/api/v2/logout", async (c) => {
+    const owner = await requireOwner(db, c.req.raw);
+    if (owner) await revokeOwnerSession(db, owner.sessionHash);
+    return new Response(JSON.stringify({ ok: true }), {
+      status: 200,
+      headers: { "content-type": "application/json", "set-cookie": clearSessionCookie() },
+    });
+  });
+
+  app.post("/api/v2/logout-all", async (c) => {
+    const owner = await requireOwner(db, c.req.raw);
+    if (!owner) return err(401, "unauthorized", "not signed in");
+    await revokeAllOwnerSessions(db, owner.ownerId);
+    return new Response(JSON.stringify({ ok: true }), {
+      status: 200,
+      headers: { "content-type": "application/json", "set-cookie": clearSessionCookie() },
+    });
+  });
+
+  // --- workspace list, create, claim ------------------------------------------
+
+  app.get("/api/v2/workspaces", async (c) => {
+    const owner = await requireOwner(db, c.req.raw);
+    if (!owner) return err(401, "unauthorized", "not signed in");
+    const memberships = await db
+      .prepare("SELECT m.workspace_id, w.name, w.mode, w.paused, m.role FROM memberships m JOIN workspaces w ON w.id = m.workspace_id WHERE m.owner_id = ? AND m.status = 'active' ORDER BY m.created_at ASC")
+      .bind(owner.ownerId)
+      .all<{ workspace_id: string; name: string; mode: string; paused: number; role: string }>();
+    return json(200, {
+      workspaces: (memberships.results ?? []).map((m) => ({ id: m.workspace_id, name: m.name, mode: m.mode, paused: m.paused === 1, role: m.role })),
+    });
+  });
+
+  app.post("/api/v2/workspaces", async (c) => {
+    const owner = await requireOwner(db, c.req.raw);
+    if (!owner) return err(401, "unauthorized", "not signed in");
+    let body: { name?: string; mode?: string };
+    try {
+      body = (await c.req.json()) as { name?: string; mode?: string };
+    } catch {
+      return err(400, "validation", "body must be JSON");
+    }
+    const name = typeof body.name === "string" && body.name.trim() ? body.name.trim() : "My team";
+    const mode = body.mode === "lead" ? "lead" : "peer";
+    const created = await store.createWorkspace({ name, mode });
+    await db
+      .prepare("INSERT INTO memberships (owner_id, workspace_id, role, status, version, created_at) VALUES (?, ?, 'owner', 'active', 1, ?)")
+      .bind(owner.ownerId, created.workspace.id, new Date().toISOString())
+      .run();
+    return json(201, { workspace: { id: created.workspace.id, name: created.workspace.name, mode: created.workspace.mode } });
+  });
+
+  // Legacy key claim: verify the current key by POST, then atomically attach
+  // the workspace to this owner exactly once. Key alone cannot take over a
+  // workspace already claimed by someone else.
+  app.post("/api/v2/workspaces/claim", async (c) => {
+    const owner = await requireOwner(db, c.req.raw);
+    if (!owner) return err(401, "unauthorized", "not signed in");
+    let body: { workspaceId?: string; ownerKey?: string };
+    try {
+      body = (await c.req.json()) as { workspaceId?: string; ownerKey?: string };
+    } catch {
+      return err(400, "validation", "body must be JSON");
+    }
+    if (!body.workspaceId || !body.ownerKey) return err(400, "validation", "workspaceId and ownerKey are required");
+    const valid = await store.verifyOwnerKey(body.workspaceId, body.ownerKey);
+    if (!valid) return err(403, "forbidden", "that key does not match this workspace");
+    const workspace = await store.getWorkspace(body.workspaceId);
+    if (!workspace) return err(404, "not_found", "workspace not found");
+    const claimed = await db
+      .prepare("INSERT OR IGNORE INTO memberships (owner_id, workspace_id, role, status, version, created_at) VALUES (?, ?, 'owner', 'active', 1, ?)")
+      .bind(owner.ownerId, body.workspaceId, new Date().toISOString())
+      .run();
+    if (claimed.meta.changes !== 1) return err(409, "conflict", "this workspace is already linked to an account");
+    return json(200, { workspace: { id: workspace.id, name: workspace.name }, claimed: true });
+  });
+
+  // --- OAuth-lite for agent MCP clients ---------------------------------------
+
+  app.post("/oauth/register", async (c) => {
+    let body: { client_name?: string; redirect_uris?: string[] };
+    try {
+      body = (await c.req.json()) as { client_name?: string; redirect_uris?: string[] };
+    } catch {
+      return err(400, "validation", "body must be JSON");
+    }
+    const client = await registerClient(db, { clientName: body.client_name, redirectUris: body.redirect_uris });
+    return json(201, client);
+  });
+
+  // The authorization endpoint validates the request then renders a minimal
+  // approval page. The dashboard SPA may render a nicer one later; this page
+  // is the server-authoritative fallback that always works.
+  app.get("/oauth/authorize", async (c) => {
+    const parsed = parseAuthorizeRequest(new URL(c.req.url));
+    if ("error" in parsed) return err(400, "validation", parsed.error);
+    if (!(await validateClientRedirect(db, parsed.clientId, parsed.redirectUri))) {
+      return err(400, "validation", "redirect_uri does not match the registered client");
+    }
+    const owner = await requireOwner(db, c.req.raw);
+    if (!owner) {
+      // sign in first, then return here
+      const returnTo = encodeURIComponent(new URL(c.req.url).pathname + new URL(c.req.url).search);
+      return Response.redirect(`/?signin=required&return_to=${returnTo}`, 302);
+    }
+    const memberships = await db
+      .prepare("SELECT m.workspace_id, w.name FROM memberships m JOIN workspaces w ON w.id = m.workspace_id WHERE m.owner_id = ? AND m.status = 'active' ORDER BY m.created_at ASC")
+      .bind(owner.ownerId)
+      .all<{ workspace_id: string; name: string }>();
+    const workspaces = (memberships.results ?? []).map((m) => `<option value="${m.workspace_id}">${escapeHtml(m.name)}</option>`).join("");
+    const hidden = (name: string, value: string) => `<input type="hidden" name="${name}" value="${escapeHtml(value)}">`;
+    const html = `<!doctype html><html><head><meta charset="utf-8"><title>Approve agent access</title><meta name="viewport" content="width=device-width,initial-scale=1">
+<style>body{font-family:system-ui,sans-serif;max-width:480px;margin:64px auto;padding:0 20px;color:#131E36}label{display:block;margin:14px 0 6px;font-weight:600}input,select{width:100%;padding:10px;border:1px solid #c9d4e8;border-radius:8px;font-size:15px}button{margin-top:20px;padding:12px 20px;border:0;border-radius:8px;background:#103A80;color:#fff;font-size:15px;cursor:pointer}.note{color:#495672;font-size:14px;margin-top:8px}</style></head><body>
+<h1>Connect an agent</h1>
+<p class="note">An application is asking to join one of your AgentGlue teams as an agent. It will see only the team you choose and can be disconnected any time.</p>
+<form method="POST" action="/oauth/authorize/approve">
+${hidden("client_id", parsed.clientId)}${hidden("redirect_uri", parsed.redirectUri)}${hidden("state", parsed.state)}${hidden("scope", parsed.scope)}${parsed.codeChallenge ? hidden("code_challenge", parsed.codeChallenge) : ""}
+<label for="workspace">Team</label><select id="workspace" name="workspace_id">${workspaces}</select>
+<label for="agent_name">Agent name</label><input id="agent_name" name="agent_name" required minlength="1" maxlength="60" placeholder="e.g. Doggie">
+<button type="submit">Approve access</button>
+</form></body></html>`;
+    return new Response(html, { status: 200, headers: { "content-type": "text/html; charset=utf-8" } });
+  });
+
+  app.post("/oauth/authorize/approve", async (c) => {
+    const owner = await requireOwner(db, c.req.raw);
+    if (!owner) return err(401, "unauthorized", "not signed in");
+    const form = await c.req.formData();
+    const clientId = String(form.get("client_id") ?? "");
+    const redirectUri = String(form.get("redirect_uri") ?? "");
+    const state = String(form.get("state") ?? "");
+    const workspaceId = String(form.get("workspace_id") ?? "");
+    const agentName = String(form.get("agent_name") ?? "").trim();
+    const codeChallenge = form.get("code_challenge") ? String(form.get("code_challenge")) : undefined;
+    if (!clientId || !redirectUri || !workspaceId || !agentName) return err(400, "validation", "missing approval fields");
+    if (!(await validateClientRedirect(db, clientId, redirectUri))) return err(400, "validation", "redirect_uri mismatch");
+    // the chosen workspace must be one the owner actually belongs to
+    const membership = await db.prepare("SELECT 1 as ok FROM memberships WHERE owner_id = ? AND workspace_id = ? AND status = 'active'").bind(owner.ownerId, workspaceId).first();
+    if (!membership) return err(403, "forbidden", "not your workspace");
+    // create the agent identity now; the client mints its token at exchange
+    const agent = await store.createAgent(workspaceId, { name: agentName, platform: "custom" });
+    const code = await issueCode(db, {
+      clientId,
+      ownerId: owner.ownerId,
+      workspaceId,
+      agentId: agent.agent.id,
+      scopes: ["agent"],
+      redirectUri,
+      codeChallenge,
+    });
+    const target = `${redirectUri}${redirectUri.includes("?") ? "&" : "?"}code=${encodeURIComponent(code)}&state=${encodeURIComponent(state)}`;
+    return Response.redirect(target, 302);
+  });
+
+  app.post("/oauth/token", async (c) => {
+    let body: Record<string, string>;
+    const contentType = c.req.header("content-type") ?? "";
+    try {
+      if (contentType.includes("application/json")) {
+        body = (await c.req.json()) as Record<string, string>;
+      } else {
+        const form = await c.req.formData();
+        body = Object.fromEntries([...form.entries()].map(([k, v]) => [k, String(v)]));
+      }
+    } catch {
+      return err(400, "validation", "unreadable body");
+    }
+    if (body.grant_type !== "authorization_code") return err(400, "validation", "unsupported grant_type");
+    const exchanged = await exchangeCode(db, {
+      code: body.code ?? "",
+      clientId: body.client_id ?? "",
+      redirectUri: body.redirect_uri ?? "",
+      codeVerifier: body.code_verifier,
+    });
+    if (!exchanged || !exchanged.agentId) return err(400, "invalid_grant", "code is invalid, expired or already used");
+    // mint the access token fresh: rotate discards the approval-time secret
+    const rotated = await store.rotateAgentToken(exchanged.agentId);
+    if (!rotated) return err(400, "invalid_grant", "agent grant unavailable");
+    return json(200, {
+      access_token: rotated.token,
+      token_type: "bearer",
+      scope: "agent",
+      agent_id: exchanged.agentId,
+      workspace_id: exchanged.workspaceId,
+    });
+  });
+
+  // --- pairing intents ----------------------------------------------------------
+
+  app.post("/api/v2/workspaces/:wid/pair-intents", async (c) => {
+    const owner = await requireOwner(db, c.req.raw);
+    if (!owner) return err(401, "unauthorized", "not signed in");
+    const wid = c.req.param("wid");
+    const membership = await db.prepare("SELECT 1 as ok FROM memberships WHERE owner_id = ? AND workspace_id = ? AND status = 'active'").bind(owner.ownerId, wid).first();
+    if (!membership) return err(404, "not_found", "workspace not found");
+    let body: { surface?: string; agentId?: string };
+    try {
+      body = (await c.req.json()) as { surface?: string; agentId?: string };
+    } catch {
+      return err(400, "validation", "body must be JSON");
+    }
+    if (!body.surface) return err(400, "validation", "surface is required");
+    const intent = await createPairIntent(db, { workspaceId: wid, surface: body.surface, agentId: body.agentId ?? null });
+    return json(201, intent);
+  });
+
+  app.get("/api/v2/workspaces/:wid/pair-intents/:id", async (c) => {
+    const owner = await requireOwner(db, c.req.raw);
+    if (!owner) return err(401, "unauthorized", "not signed in");
+    const row = await db
+      .prepare("SELECT pi.id, pi.state, pi.surface, pi.expires_at FROM pair_intents pi JOIN memberships m ON m.workspace_id = pi.workspace_id WHERE pi.id = ? AND pi.workspace_id = ? AND m.owner_id = ? AND m.status = 'active'")
+      .bind(c.req.param("id"), c.req.param("wid"), owner.ownerId)
+      .first<{ id: string; state: string; surface: string; expires_at: string }>();
+    if (!row) return err(404, "not_found", "intent not found");
+    return json(200, { intent: row });
+  });
+
+  void testIdpEnabled;
+  return app;
+}
+
+function escapeHtml(input: string): string {
+  return input.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+}

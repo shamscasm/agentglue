@@ -219,6 +219,29 @@ export function createConnectionStore(db: D1Database) {
       }
       return { created, existing };
     },
+
+    // Pairing: server-authoritative confirmation delegating to pair.ts. The
+    // store owns the db handle, so the MCP tool layer reaches pairing
+    // through here rather than growing its own database access.
+    async beginPairing(input: { workspaceId: string; agentId: string; code: string }) {
+      const { beginPairingConfirmation } = await import("./pair.js");
+      return beginPairingConfirmation(db, input);
+    },
+
+    async finishPairing(input: { workspaceId: string; agentId: string; challengeId: string; echo: string }) {
+      const { finishPairingConfirmation } = await import("./pair.js");
+      return finishPairingConfirmation(db, input);
+    },
+
+    async activateConnectionForAgent(agentId: string, surface: string): Promise<void> {
+      // Pairing verification upgrades the agent's provisional connection to
+      // active. Legacy connections are already active, so this is a no-op
+      // for them, which keeps the v1 path compatible.
+      await db
+        .prepare("UPDATE connections SET state = 'active', verified_at = ? WHERE agent_id = ? AND surface = ? AND state = 'provisional'")
+        .bind(new Date().toISOString(), agentId, surface)
+        .run();
+    },
   };
 }
 

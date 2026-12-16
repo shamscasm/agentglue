@@ -30,3 +30,4 @@ HUB_NAME = "agentglue-test"
 # Harness allowlist: the test worker is the only permitted target for the
 # golden-path harness and live-style integration scripts.
 AGENTGLUE_TEST_ENV = "local"
+AGENTGLUE_TEST_IDP = "local"

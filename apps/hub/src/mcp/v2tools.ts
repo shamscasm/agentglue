@@ -39,7 +39,21 @@ const ackWorkShape = z
   })
   .strict();
 
+const confirmPairingShape = z
+  .object({
+    code: z.string().min(4).max(32).optional(),
+    challengeId: z.string().min(1).optional(),
+    echo: z.string().min(1).optional(),
+  })
+  .strict();
+
 export const V2_TOOLS = [
+  {
+    name: "confirm_pairing",
+    description:
+      "Confirm a pairing invitation from your team. First call with the displayed code to receive a server challenge, then call again with the challenge id and its echo to prove two authenticated round trips. The code alone never grants access.",
+    schema: confirmPairingShape,
+  },
   {
     name: "connection_status",
     description:
@@ -73,6 +87,39 @@ async function resolveConnectionForAgent(ctx: V2ToolContext) {
 }
 
 export const v2Handlers: Record<string, (args: Args, ctx: V2ToolContext) => Promise<unknown>> = {
+  async confirm_pairing(args, ctx) {
+    if (!ctx.connections) throw HubError.validation("pairing is not enabled on this hub");
+    const code = args.code as string | undefined;
+    const challengeId = args.challengeId as string | undefined;
+    const echo = args.echo as string | undefined;
+
+    if (code && !challengeId) {
+      const begun = await ctx.connections.beginPairing({ workspaceId: ctx.workspace.id, agentId: ctx.agent.id, code });
+      if (!begun.ok) throw HubError.validation(begun.error);
+      return {
+        phase: "challenged",
+        challengeId: begun.challengeId,
+        echo: begun.echo,
+        expiresAt: begun.expiresAt,
+        instruction: "call confirm_pairing again with this challengeId and echo to finish verification",
+      };
+    }
+    if (challengeId && echo) {
+      const finished = await ctx.connections.finishPairing({ workspaceId: ctx.workspace.id, agentId: ctx.agent.id, challengeId, echo });
+      if (!finished.ok) throw HubError.validation(finished.error);
+      await ctx.connections.activateConnectionForAgent(ctx.agent.id, finished.surface);
+      return {
+        phase: "verified",
+        intentId: finished.intentId,
+        surface: finished.surface,
+        agent: { id: ctx.agent.id, name: ctx.agent.name },
+        workspace: { id: ctx.workspace.id, name: ctx.workspace.name },
+        note: "connection verified. Your team can see you as Connected. Complete the connection test only, then stop.",
+      };
+    }
+    throw HubError.validation("pass either code (step one) or challengeId plus echo (step two)");
+  },
+
   async connection_status(_args, ctx) {
     const connection = await resolveConnectionForAgent(ctx);
     return {

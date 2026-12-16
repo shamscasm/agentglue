@@ -13,7 +13,7 @@ Legend: DONE = implemented and locally verified, WIP = in progress, BLOCKED = ex
 | 02 Return path | DONE | 209/209 tests; live on test worker: assignment item exactly once, completion return exactly once (pull + v1 mirror), strict claim rejects wrong claimant, pull never consumes, keyset pagination lossless, work items survive real worker restart (D1 proof) |
 | 03 Delivery | DONE | 217/217 tests; lease fencing proven: 50 concurrent dispatchers exactly one send, parallel cron+inline exactly one, crashed worker lease expiry recovered by cron, mid-send generation bump yields exactly one followup, 501 rows drain across bounded ticks, event deliveries lease-fenced with expiry stop; golden path passes live |
 | 03A Automatic transport | DONE | gate pass live on test worker: 10+10 bidirectional tasks over agent sockets with dashboard closed and zero idle pulls, exactly-once results both directions, offline recovery via reconcile-on-attach, two-tenant isolation (zero cross-tenant hints with identical agent names), paused workspace rejection, dedupe invariants; 216+5 tests with regression coverage for the scan-window routing bug and socket isolation leak |
-| 04 No-key onboarding | PENDING | |
+| 04 No-key onboarding | DONE | 241/241 tests; live smoke pass on test worker: test-IdP sign-in provisions owner+workspace+session, OAuth-lite register/approve/exchange mints working agent token, pairing code+challenge+echo verifies over real MCP, logout revokes; state single-use, concurrent provisioning converges, foreign workspace approval refused, wrong key never claims |
 | 04A Cloud accounts | PENDING | |
 | 05 Dashboard | PENDING | |
 | 05A First run | PENDING | |
@@ -86,3 +86,12 @@ Tracking rows for these appear inside tickets 03 through 09 rather than as separ
 - reference client is a test application only; zero real provider integration claimed
 - files: apps/hub/src/delivery/{selectRoute,agentSocket}.ts, apps/hub/src/feed/workspaceFeed.ts agent channel, examples/harness/{push-client,gate-03a}.mjs, packages/shared constants amendment
 - risks: generation bump/takeover semantics for second receivers land with ticket 04 connection lifecycle; result items never close (design question recorded in decisions)
+
+### ticket 04, 16 Dec 2026
+- commands: `node /tmp/auth-smoke.mjs` against test worker, `npx vitest run` (241/241)
+- evidence: full sign-in to verified-pairing chain live; 13 auth tests + 7 pairing tests new
+- bugs found: pairing alphabet was 31 chars indexed mod 32, splicing "undefined" into display codes; Response.redirect relative-url failures in error path
+- migration 0006: oidc_states, oauth_clients, oauth_codes, pair_challenges, owner_provisioning
+- production safety: test IdP requires AGENTGLUE_TEST_IDP=local AND loopback hostname; production worker carries neither; Google OIDC path implemented with real JWKS verification but untested until staging (external dependency, tracked)
+- files: apps/hub/src/auth/{sessions,provision,oidc,oauth}.ts, apps/hub/src/connections/pair.ts, apps/hub/src/api/auth.ts, confirm_pairing MCP tool
+- risks: Google JWKS path unverified live; approval page is server-rendered minimal HTML pending ticket 05 SPA consent screens

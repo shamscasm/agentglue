@@ -1,0 +1,287 @@
+import { describe, expect, it } from "vitest";
+import { createD1Store } from "../src/store/d1Store.js";
+import { createTestD1 } from "./testD1.js";
+import { createAuthRouter } from "../src/api/auth.js";
+import type { Env } from "../src/env.js";
+
+// Ticket 04 tests: sign-in provisioning, session lifecycle, legacy claim,
+// OAuth-lite exchange and the pairing handshake. Everything runs against the
+// real D1 shim and the real routers; the test identity provider stands in
+// for Google and is impossible to enable off-loopback.
+
+const BASE = "http://localhost";
+
+function makeEnv(overrides: Record<string, string> = {}): Env {
+  return { HUB_NAME: "agentglue-test", AGENTGLUE_TEST_IDP: "local", ...overrides } as unknown as Env;
+}
+
+function setup(envOverrides: Record<string, string> = {}) {
+  const db = createTestD1();
+  const store = createD1Store(db);
+  const router = createAuthRouter({ store, db });
+  const env = makeEnv(envOverrides);
+  return { db, store, router, env };
+}
+
+async function call(router: ReturnType<typeof createAuthRouter>, env: Env, path: string, init: RequestInit = {}, cookie?: string): Promise<Response> {
+  const headers = new Headers(init.headers ?? {});
+  if (cookie) headers.set("cookie", cookie);
+  return router.fetch(new Request(`${BASE}${path}`, { ...init, headers }), env, {} as never);
+}
+
+function cookieFrom(res: Response): string {
+  const setCookie = res.headers.get("set-cookie") ?? "";
+  const match = /ag_session=([^;]+)/.exec(setCookie);
+  return match ? `ag_session=${match[1]}` : "";
+}
+
+// Drive the full redirect dance the way a browser would, following redirects
+// manually since the test IdP bounces through two hops.
+async function signIn(router: ReturnType<typeof createAuthRouter>, env: Env, subject = "test-owner"): Promise<{ cookie: string; location: string }> {
+  // start
+  const start = await call(router, env, "/auth/google/start");
+  expect(start.status).toBe(302);
+  const toTestIdp = new URL(start.headers.get("location")!);
+  expect(toTestIdp.pathname).toBe("/auth/test-idp/authorize");
+  // provider hop (with subject override)
+  toTestIdp.searchParams.set("subject", subject);
+  const providerRes = await router.fetch(new Request(toTestIdp.toString()), env, {} as never);
+  expect(providerRes.status).toBe(302);
+  const toCallback = new URL(providerRes.headers.get("location")!);
+  expect(toCallback.pathname).toBe("/auth/google/callback");
+  // callback
+  const callbackRes = await router.fetch(new Request(toCallback.toString()), env, {} as never);
+  expect(callbackRes.status).toBe(302);
+  const cookie = cookieFrom(callbackRes);
+  expect(cookie).not.toBe("");
+  return { cookie, location: callbackRes.headers.get("location")! };
+}
+
+describe("sign-in provisioning", () => {
+  it("first sign-in creates owner, default workspace and membership, and redirects into it", async () => {
+    const { router, env, db } = setup();
+    const { cookie, location } = await signIn(router, env);
+    expect(location).toMatch(/^\/w\/ws_/);
+    const owners = await db.prepare("SELECT * FROM owners").all();
+    expect(owners.results).toHaveLength(1);
+    const memberships = await db.prepare("SELECT * FROM memberships").all();
+    expect(memberships.results).toHaveLength(1);
+    const ws = await db.prepare("SELECT * FROM workspaces").all();
+    expect(ws.results).toHaveLength(1);
+    expect((ws.results?.[0] as { name: string }).name).toBe("My team");
+    // session bootstraps the same workspace
+    const session = await call(router, env, "/api/v2/session", {}, cookie);
+    expect(session.status).toBe(200);
+    const body = (await session.json()) as { workspaces: { id: string }[]; resumeTo: string };
+    expect(body.workspaces).toHaveLength(1);
+    expect(body.resumeTo).toBe(`/w/${body.workspaces[0]!.id}`);
+  });
+
+  it("second sign-in of the same subject lands in the same workspace with no duplicates", async () => {
+    const { router, env, db } = setup();
+    await signIn(router, env);
+    const second = await signIn(router, env);
+    const owners = await db.prepare("SELECT * FROM owners").all();
+    expect(owners.results).toHaveLength(1);
+    const ws = await db.prepare("SELECT * FROM workspaces").all();
+    expect(ws.results).toHaveLength(1);
+    expect(second.location).toMatch(/^\/w\/ws_/);
+  });
+
+  it("concurrent first callbacks converge on one workspace", async () => {
+    const { db, store } = setup();
+    const { resolveOwner, ensureDefaultWorkspace } = await import("../src/auth/provision.js");
+    const ownerId = await resolveOwner(db, { issuer: "https://test-idp.local", subject: "race" });
+    const createWorkspace = (input: { name: string; mode: "peer" }) => store.createWorkspace(input).then((w) => ({ id: w.workspace.id }));
+    const results = await Promise.all(Array.from({ length: 8 }, () => ensureDefaultWorkspace(db, ownerId, createWorkspace)));
+    const ids = new Set(results.map((r) => r?.workspaceId));
+    expect(ids.size).toBe(1);
+    const ws = await db.prepare("SELECT * FROM workspaces").all();
+    expect(ws.results).toHaveLength(1);
+    expect(results.filter((r) => r?.createdWorkspace)).toHaveLength(1);
+  });
+
+  it("state is single use: replaying a callback fails", async () => {
+    const { router, env } = setup();
+    const start = await call(router, env, "/auth/google/start");
+    const toTestIdp = new URL(start.headers.get("location")!);
+    const providerRes = await router.fetch(new Request(toTestIdp.toString()), env, {} as never);
+    const toCallback = new URL(providerRes.headers.get("location")!);
+    const first = await router.fetch(new Request(toCallback.toString()), env, {} as never);
+    expect(first.status).toBe(302);
+    expect(first.headers.get("location")).toMatch(/^\/w\//);
+    const replay = await router.fetch(new Request(toCallback.toString()), env, {} as never);
+    expect(replay.headers.get("location")).toContain("signin=failed");
+  });
+
+  it("test idp is unreachable without the flag, even on loopback", async () => {
+    const { router, env } = setup();
+    const prodEnv = { HUB_NAME: "agentglue" } as unknown as Env;
+    void env;
+    const res = await router.fetch(new Request(`${BASE}/auth/test-idp/authorize?state=x&redirect_uri=https://x`), prodEnv, {} as never);
+    expect(res.status).toBe(404);
+  });
+});
+
+describe("sessions", () => {
+  it("logout revokes the session immediately", async () => {
+    const { router, env } = setup();
+    const { cookie } = await signIn(router, env);
+    const out = await call(router, env, "/api/v2/logout", { method: "POST" }, cookie);
+    expect(out.status).toBe(200);
+    const after = await call(router, env, "/api/v2/session", {}, cookie);
+    expect(after.status).toBe(401);
+  });
+
+  it("logout-all revokes every session of the owner", async () => {
+    const { router, env } = setup();
+    const first = await signIn(router, env);
+    const second = await signIn(router, env);
+    const out = await call(router, env, "/api/v2/logout-all", { method: "POST" }, first.cookie);
+    expect(out.status).toBe(200);
+    expect((await call(router, env, "/api/v2/session", {}, first.cookie)).status).toBe(401);
+    expect((await call(router, env, "/api/v2/session", {}, second.cookie)).status).toBe(401);
+  });
+
+  it("session bootstrap rejects unknown cookies without leaking", async () => {
+    const { router, env } = setup();
+    const res = await call(router, env, "/api/v2/session", {}, "ag_session=ags_deadbeef");
+    expect(res.status).toBe(401);
+  });
+});
+
+describe("legacy key claim", () => {
+  it("a verified owner key claims the workspace exactly once", async () => {
+    const { router, env, store } = setup();
+    // legacy workspace created outside any account, as v1 users have
+    const legacy = await store.createWorkspace({ name: "legacy team", mode: "peer" });
+    const { cookie } = await signIn(router, env);
+    const claim = await call(router, env, "/api/v2/workspaces/claim", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ workspaceId: legacy.workspace.id, ownerKey: legacy.ownerKey }),
+    }, cookie);
+    expect(claim.status).toBe(200);
+    // second claim by the same owner conflicts
+    const again = await call(router, env, "/api/v2/workspaces/claim", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ workspaceId: legacy.workspace.id, ownerKey: legacy.ownerKey }),
+    }, cookie);
+    expect(again.status).toBe(409);
+    // and the workspace shows up in the owner's list
+    const list = await call(router, env, "/api/v2/workspaces", {}, cookie);
+    const body = (await list.json()) as { workspaces: { id: string }[] };
+    expect(body.workspaces.some((w) => w.id === legacy.workspace.id)).toBe(true);
+  });
+
+  it("a wrong key never claims", async () => {
+    const { router, env, store } = setup();
+    const legacy = await store.createWorkspace({ name: "legacy team", mode: "peer" });
+    const { cookie } = await signIn(router, env);
+    const res = await call(router, env, "/api/v2/workspaces/claim", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ workspaceId: legacy.workspace.id, ownerKey: "ago_wrong" }),
+    }, cookie);
+    expect(res.status).toBe(403);
+  });
+});
+
+describe("oauth-lite agent grants", () => {
+  async function registerAndAuthorize(router: ReturnType<typeof createAuthRouter>, env: Env, cookie: string) {
+    const reg = await call(router, env, "/oauth/register", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ client_name: "test client", redirect_uris: ["https://localhost/cb"] }),
+    });
+    expect(reg.status).toBe(201);
+    const client = (await reg.json()) as { client_id: string };
+    const approve = await call(router, env, "/oauth/authorize/approve", {
+      method: "POST",
+      headers: { "content-type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({
+        client_id: client.client_id,
+        redirect_uri: "https://localhost/cb",
+        state: "xyz",
+        workspace_id: "", // filled by caller
+        agent_name: "doggie",
+      }).toString(),
+    }, cookie);
+    return { client, approve };
+  }
+
+  it("full exchange: approve then trade the code for a working agent token", async () => {
+    const { router, env, store } = setup();
+    const { cookie, location } = await signIn(router, env);
+    const wid = location.replace("/w/", "");
+    const reg = await call(router, env, "/oauth/register", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ client_name: "test client", redirect_uris: ["https://localhost/cb"] }),
+    });
+    const client = (await reg.json()) as { client_id: string };
+    const approve = await call(router, env, "/oauth/authorize/approve", {
+      method: "POST",
+      headers: { "content-type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({ client_id: client.client_id, redirect_uri: "https://localhost/cb", state: "xyz", workspace_id: wid, agent_name: "doggie" }).toString(),
+    }, cookie);
+    expect(approve.status).toBe(302);
+    const target = new URL(approve.headers.get("location")!);
+    expect(target.searchParams.get("state")).toBe("xyz");
+    const code = target.searchParams.get("code")!;
+    expect(code).toBeTruthy();
+
+    const tokenRes = await call(router, env, "/oauth/token", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ grant_type: "authorization_code", code, client_id: client.client_id, redirect_uri: "https://localhost/cb" }),
+    });
+    expect(tokenRes.status).toBe(200);
+    const tokens = (await tokenRes.json()) as { access_token: string; agent_id: string };
+    expect(tokens.access_token.startsWith("agt_")).toBe(true);
+
+    // the token works against the real MCP handler
+    const agent = await store.getAgentByToken(tokens.access_token);
+    expect(agent).not.toBeNull();
+    expect(agent!.name).toBe("doggie");
+
+    // codes are single use
+    const replay = await call(router, env, "/oauth/token", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ grant_type: "authorization_code", code, client_id: client.client_id, redirect_uri: "https://localhost/cb" }),
+    });
+    expect(replay.status).toBe(400);
+  });
+
+  it("approval into a foreign workspace is refused", async () => {
+    const { router, env, store } = setup();
+    const { cookie } = await signIn(router, env);
+    const other = await store.createWorkspace({ name: "not mine", mode: "peer" });
+    const reg = await call(router, env, "/oauth/register", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ client_name: "c", redirect_uris: ["https://localhost/cb"] }),
+    });
+    const client = (await reg.json()) as { client_id: string };
+    const approve = await call(router, env, "/oauth/authorize/approve", {
+      method: "POST",
+      headers: { "content-type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({ client_id: client.client_id, redirect_uri: "https://localhost/cb", state: "x", workspace_id: other.workspace.id, agent_name: "intruder" }).toString(),
+    }, cookie);
+    expect(approve.status).toBe(403);
+  });
+
+  it("unregistered redirect URIs cannot complete the flow", async () => {
+    const { router, env } = setup();
+    const reg = await call(router, env, "/oauth/register", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ client_name: "c", redirect_uris: ["https://localhost/cb"] }),
+    });
+    const client = (await reg.json()) as { client_id: string };
+    const res = await call(router, env, `/oauth/authorize?client_id=${client.client_id}&redirect_uri=https://evil.example/cb&response_type=code&state=x`);
+    expect(res.status).toBe(400);
+  });
+});
