@@ -59,6 +59,25 @@ export async function preflightMission(db: D1Database, store: Store, input: { wo
     return { ready: false, blockers, routes };
   }
 
+  // contact honesty: an agent that exists in the roster but has never been
+  // seen and has no live connection will never drain the work. assignment
+  // is structurally possible, so this is a warning-shaped blocker rather
+  // than a hard stop, but the owner must hear it before the green light.
+  const anyContact = active.some((a) => a.lastSeenAt);
+  if (!anyContact) {
+    const liveConns = await db
+      .prepare("SELECT 1 AS ok FROM connections WHERE workspace_id = ? AND state != 'revoked' LIMIT 1")
+      .bind(input.workspaceId)
+      .first();
+    if (!liveConns) {
+      blockers.push({
+        step: null,
+        problem: "no agent has made contact yet, so work would wait in the queue",
+        fix: "finish the install steps in the Agents tab so an agent can pick work up",
+      });
+    }
+  }
+
   const candidates = await loadPreflightCandidates(db, store, input.workspaceId);
   const excluded = new Set<string>();
   for (const step of input.spec.steps) {

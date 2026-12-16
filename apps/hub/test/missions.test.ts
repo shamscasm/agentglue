@@ -224,6 +224,10 @@ describe("preflight", () => {
   it("reports ready with routes when capable agents exist", async () => {
     const { db, store, workspace, alpha, beta } = await setupWorkspace();
     const { preflightMission } = await import("../src/missions/preflight.js");
+    // contact is part of capability: agents that have never been seen warn
+    const seen = new Date().toISOString();
+    await store.touchAgent(alpha.id, seen);
+    await store.touchAgent(beta.id, seen);
     const spec = starterPlan("research-review", { goal: "compare tools" });
     const result = await preflightMission(db, store, { workspaceId: workspace.id, spec });
     expect(result.ready).toBe(true);
@@ -403,4 +407,26 @@ describe("parallel check", () => {
     const synth = detail!.steps.find((s) => s.step_key === "synthesize")!;
     expect(["blocked", "waiting"]).toContain(synth.status);
   });
+
+  it("preflight warns when no agent has ever made contact", async () => {
+    const { createTestD1 } = await import("./testD1.js");
+    const { createD1Store } = await import("../src/store/d1Store.js");
+    const { preflightMission } = await import("../src/missions/preflight.js");
+    const db = createTestD1();
+    const store = createD1Store(db);
+    const { workspace } = await store.createWorkspace({ name: "preflight contact", mode: "peer" });
+    const a = await store.createAgent(workspace.id, { name: "a", platform: "openai" });
+    const { starterPlan } = await import("../src/missions/planner.js");
+    const spec = starterPlan("ask-return", { goal: "research the market and report back" });
+
+    // never seen, no connections: the owner must hear the work would wait
+    const cold = await preflightMission(db, store, { workspaceId: workspace.id, spec });
+    expect(cold.blockers.some((b) => b.problem.includes("never made contact") || b.problem.includes("no agent has made contact"))).toBe(true);
+
+    // after first contact the warning clears
+    await store.touchAgent(a.agent.id, new Date().toISOString());
+    const warm = await preflightMission(db, store, { workspaceId: workspace.id, spec });
+    expect(warm.blockers.some((b) => b.problem.includes("made contact"))).toBe(false);
+  });
+
 });
