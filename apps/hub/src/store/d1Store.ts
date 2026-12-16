@@ -552,8 +552,17 @@ export function createD1Store(db: D1Database, hooks?: StoreHooks): Store & impor
     async rotateAgentToken(id) {
       const token = newAgentToken();
       const tokenHash = await hashToken(token);
-      const result = await run("UPDATE agents SET token_hash = ? WHERE id = ?", [tokenHash, id]);
-      return result.meta.changes === 1 ? { token } : null;
+      // rotation invalidates every proof tied to the old credential: the
+      // install correlation and the connection evidence die together with
+      // the secret they were earned by. this lives in the one code path
+      // that rewrites token_hash because workerd miscounts changes when a
+      // database trigger fires, which made rotation look like a missing row.
+      const batch = await db.batch([
+        db.prepare("UPDATE agents SET token_hash = ? WHERE id = ?").bind(tokenHash, id),
+        db.prepare("UPDATE agents SET install_id = NULL, install_owner = NULL, install_surface = NULL, install_verified = 0 WHERE id = ?").bind(id),
+        db.prepare("UPDATE connections SET last_tool_at = NULL, last_inbox_at = NULL, verified_at = NULL, verified_mode = NULL WHERE agent_id = ? AND state != 'revoked'").bind(id),
+      ]);
+      return batch[0] && batch[0].meta.changes === 1 ? { token } : null;
     },
 
     async touchAgent(id, at) {
