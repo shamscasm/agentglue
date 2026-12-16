@@ -1,5 +1,5 @@
-import { useState } from "react";
-import { legacy } from "./api.js";
+import { useEffect, useState } from "react";
+import { legacy, v2 } from "./api.js";
 import { platformIcon, wakeLabel, type WorkspaceData } from "./Shell.js";
 import { timeAgo } from "./Overview.js";
 
@@ -35,7 +35,59 @@ export function Agents({
           Connect agent
         </button>
       </div>
+      {cloud ? <DeviceList workspaceId={workspaceId} onChanged={onChanged} /> : null}
       <RecentActivity data={data} />
+    </div>
+  );
+}
+
+function DeviceList({ workspaceId, onChanged }: { workspaceId: string; onChanged: () => void }) {
+  const [devices, setDevices] = useState<{ id: string; hostname: string; pairedAt: string; revokedAt: string | null }[]>([]);
+  const [busy, setBusy] = useState(false);
+  const load = async () => {
+    try {
+      const res = await v2.devices(workspaceId);
+      setDevices(res.devices);
+    } catch {
+      setDevices([]);
+    }
+  };
+  useEffect(() => {
+    void load();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [workspaceId]);
+  if (devices.length === 0) return null;
+  return (
+    <div style={{ marginTop: 20 }}>
+      <h3>Paired devices</h3>
+      <p style={{ marginTop: -6 }}>Machines running the local bridge. Revoking cuts the device off immediately and cannot be undone; pair again to reconnect.</p>
+      {devices.map((device) => (
+        <div key={device.id} className="v2-row" style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+          <span style={{ fontSize: 14 }}>
+            <b style={{ fontWeight: 560 }}>{device.hostname}</b>{" "}
+            <small>{device.revokedAt ? `revoked ${timeAgo(device.revokedAt)}` : `paired ${timeAgo(device.pairedAt)}`}</small>
+          </span>
+          {device.revokedAt ? (
+            <small style={{ opacity: 0.6 }}>Revoked</small>
+          ) : (
+            <button
+              className="v2-act"
+              style={{ padding: "4px 10px", fontSize: "0.82rem" }}
+              disabled={busy}
+              onClick={() => {
+                setBusy(true);
+                v2
+                  .revokeDevice(workspaceId, device.id)
+                  .then(() => load())
+                  .then(onChanged)
+                  .finally(() => setBusy(false));
+              }}
+            >
+              Revoke
+            </button>
+          )}
+        </div>
+      ))}
     </div>
   );
 }

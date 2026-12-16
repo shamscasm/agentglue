@@ -380,6 +380,43 @@ export function createV2Api(deps: V2ApiDeps) {
     return c.json({ token: result.token, agentId: result.agentId, deviceId: result.deviceId }, 201);
   });
 
+  // owner-side device management: devices are the owner's to see and revoke.
+  // revoke uses the same enforcement as device-initiated uninstall: rotation
+  // plus pause, immediate and irreversible for that credential.
+  app.get("/workspaces/:wid/devices", async (c) => {
+    const workspace = await ownerWorkspace(c);
+    if (!deps.db) throw new HubError("internal", "devices are not enabled on this hub", 503);
+    const rows = await deps.db
+      .prepare("SELECT d.id, d.agent_id, d.identity_json, d.created_at, d.revoked_at, a.name FROM bridge_devices d JOIN agents a ON a.id = d.agent_id WHERE d.workspace_id = ? ORDER BY d.created_at DESC")
+      .bind(workspace.id)
+      .all<{ id: string; agent_id: string; identity_json: string; created_at: string; revoked_at: string | null; name: string }>();
+    return c.json({
+      devices: (rows.results ?? []).map((row) => {
+        let hostname = row.name;
+        try {
+          const identity = JSON.parse(row.identity_json) as { hostname?: string };
+          if (identity.hostname) hostname = identity.hostname;
+        } catch {
+          // identity is best-effort metadata
+        }
+        return { id: row.id, agentId: row.agent_id, hostname, pairedAt: row.created_at, revokedAt: row.revoked_at };
+      }),
+    });
+  });
+
+  app.post("/workspaces/:wid/devices/:did/revoke", async (c) => {
+    const workspace = await ownerWorkspace(c);
+    if (!deps.db) throw new HubError("internal", "devices are not enabled on this hub", 503);
+    const device = await deps.db.prepare("SELECT * FROM bridge_devices WHERE id = ? AND workspace_id = ?").bind(c.req.param("did"), workspace.id).first<{ id: string; agent_id: string; revoked_at: string | null }>();
+    if (!device) throw HubError.notFound("device");
+    if (!device.revoked_at) {
+      await deps.db.prepare("UPDATE bridge_devices SET revoked_at = ? WHERE id = ?").bind(new Date().toISOString(), device.id).run();
+      if (deps.store.rotateAgentToken) await deps.store.rotateAgentToken(device.agent_id).catch(() => null);
+      await deps.store.updateAgent(device.agent_id, { status: "paused" });
+    }
+    return c.json({ ok: true });
+  });
+
   app.post("/bridge/revoke", async (c) => {
     if (!deps.bridgeRevoke) throw new HubError("internal", "bridge revoke is not enabled on this hub", 503);
     const auth = c.req.header("authorization") ?? "";
