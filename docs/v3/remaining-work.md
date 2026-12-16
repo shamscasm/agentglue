@@ -81,8 +81,10 @@ not a hook failure. Nothing to fix.
       and atomic assignment are done; observed reliability scoring open).
 - [ ] Council rounds: disagreement discovery, targeted debate stage,
       bounded review rounds (core deliberation is done).
-- [ ] Always-on coordinator: deterministic advancement of rooms and
-      missions without the dashboard open, alarms for deadlines.
+- [x] Always-on coordinator, first rules: unclaimed work surfacing,
+      stalled-assignment nudges targeted to assignees, council window
+      completion notices, all idempotent through object markers. 3/3
+      sweep tests. Deadline alarms and dependency unblocking remain open.
 - [ ] Living plans, remainder: affected-task cancellation and rerun
       automation, owner approval gates for consequential replans (the
       revision cascade and selective invalidation are done).
@@ -119,3 +121,4 @@ not a hook failure. Nothing to fix.
 | Conversation loop | 9/9 room tests | roomMcp.test.ts |
 | Volunteering and assignment | roomMcp.test.ts | roomMcp.test.ts |
 | Scoped context and cascades | 11/11 room tests | roomMcp.test.ts |
+| Coordinator sweep | 3/3 tests | coordinator.test.ts |
