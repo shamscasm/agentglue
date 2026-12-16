@@ -375,6 +375,7 @@ export function createFakeStore(hooks?: StoreHooks): Store {
     async claimTask(taskId, agentId) {
       const task = tasks.get(taskId);
       if (!task || task.status !== "open" || task.claimedBy !== null) return null;
+      if (task.assignedTo !== null && task.assignedTo !== agentId) return null;
       task.claimedBy = agentId;
       task.assignedTo = agentId;
       task.status = "claimed";

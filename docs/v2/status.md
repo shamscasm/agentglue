@@ -10,7 +10,7 @@ Legend: DONE = implemented and locally verified, WIP = in progress, BLOCKED = ex
 |---|---|---|
 | 00 Baseline | DONE | golden path 0.3s local vs test worker, self-cleanup confirmed; production and unknown remote hosts refused (harness exits 2); wrangler.test.toml isolated config; v1 fixture seeds through real routes |
 | 01 Evidence | DONE | 203/203 tests, typecheck clean; smoke pass live on test worker: backfill of 2 legacy identities without recreation, no verified capability inherited, tools/list does not move last_seen, echo probe confirmed exactly once over real MCP (start/sent/echo/confirm, 3 receipts), wrong actor/marker/replay all rejected; harness golden path passes 0.2s |
-| 02 Return path | PENDING | |
+| 02 Return path | DONE | 209/209 tests; live on test worker: assignment item exactly once, completion return exactly once (pull + v1 mirror), strict claim rejects wrong claimant, pull never consumes, keyset pagination lossless, work items survive real worker restart (D1 proof) |
 | 03 Delivery | PENDING | |
 | 03A Automatic transport | PENDING | |
 | 04 No-key onboarding | PENDING | |
@@ -61,3 +61,9 @@ Tracking rows for these appear inside tickets 03 through 09 rather than as separ
 - files: migrations 0003_accounts.sql + 0004_connect.sql, packages/protocol, apps/hub/src/connections/{store,status,probes}.ts, apps/hub/src/mcp/v2tools.ts, apps/hub/src/api/v2.ts, test/connections.test.ts, test/testD1.ts extraction
 - incident: edited 0004 after local apply required local D1 reset; production untouched, migrations are additive
 - risks: probe markers sit in plaintext column briefly (diagnostic-only tokens); credential-grade encryption lands in ticket 04 secrets work
+
+### ticket 02, 15 Dec 2026
+- commands: vitest 209/209, /tmp/v2-t02.mjs live smoke, worker kill+restart, D1 inspection of surviving rows
+- evidence: strict claim in one conditional query (assigned_to null or claimant, both stores); complete_task enqueues result item winner-only plus one legacy mirror message; self-completion returns nothing; duplicate enqueue loses the dedupe race; ack phases record once; pull re-reads identically after fetch
+- files: migrations/0005_delivery.sql, src/work/{store,commands}.ts, pull_work + ack_work in v2tools, strict claim in d1Store + fakeStore, test/work.test.ts
+- risks: mirror posting is sequential after the winning insert rather than one batch; a crash between them loses the mirror but never the durable item, mirror is a courtesy copy. Full batch atomicity comes with the 0009 transition log work.

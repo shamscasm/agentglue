@@ -24,6 +24,7 @@ export interface ToolContext {
   baseUrl: string;
   eventStore?: import("../events/model.js").EventStore;
   connections?: import("../connections/store.js").ConnectionStore;
+  work?: import("../work/store.js").WorkStore;
 }
 
 // Tools that change hub state. Everything else (whoami, team_roster,
@@ -202,6 +203,13 @@ const handlers: Record<string, (args: Args, ctx: ToolContext) => Promise<unknown
       const note = `Delegated task${target}: "${task.title}" (task id: ${task.id}). The full brief is on the task.`;
       await postAgentMessage(ctx, thread, assignee?.id ?? null, note);
     }
+    // Exactly-once assignment work item: keyed by task id, so retries never
+    // double-enqueue. The passive thread note above is linked to the same
+    // task and never re-emitted by claims or progress updates.
+    if (assignee && ctx.work) {
+      const { enqueueAssignment } = await import("../work/commands.js");
+      await enqueueAssignment(ctx.work, ctx.connections, { workspaceId: ctx.workspace.id, task, assignee, origin: ctx.agent });
+    }
     return { task };
   },
 
@@ -232,6 +240,28 @@ const handlers: Record<string, (args: Args, ctx: ToolContext) => Promise<unknown
   async complete_task(args, ctx) {
     const task = await loadOwnedTask(ctx, args.taskId as string, "complete");
     const updated = await ctx.store.updateTask(task.id, ctx.agent.id, { status: "done", result: args.result as string });
+    // Completion return: the delegator gets exactly one durable result even
+    // when the worker never posts a reply. The dedupe winner also mirrors
+    // one direct inbox message so v1 polling clients see it.
+    if (updated && ctx.work) {
+      const { enqueueResult, mirrorResultMessage } = await import("../work/commands.js");
+      const won = await enqueueResult(ctx.work, ctx.connections, {
+        workspaceId: ctx.workspace.id,
+        task: updated,
+        worker: ctx.agent,
+        delegatorId: updated.createdBy,
+        result: args.result as string,
+      });
+      if (won) {
+        await mirrorResultMessage(ctx.store, {
+          workspaceId: ctx.workspace.id,
+          task: updated,
+          worker: ctx.agent,
+          delegatorId: updated.createdBy,
+          result: args.result as string,
+        });
+      }
+    }
     return { task: updated };
   },
 

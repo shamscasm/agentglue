@@ -860,11 +860,15 @@ export function createD1Store(db: D1Database, hooks?: StoreHooks): Store {
 
     async claimTask(taskId, agentId) {
       const updatedAt = nowIso();
+      // Strict conditional claim: the task must be open, unclaimed and either
+      // unassigned or assigned to this claimant, all in one query. Anything
+      // less lets a bot steal a task assigned to someone else.
       const result = await run(
         `UPDATE tasks
          SET claimed_by = ?, assigned_to = ?, status = 'claimed', updated_at = ?
-         WHERE id = ? AND status = 'open' AND claimed_by IS NULL`,
-        [agentId, agentId, updatedAt, taskId],
+         WHERE id = ? AND status = 'open' AND claimed_by IS NULL
+           AND (assigned_to IS NULL OR assigned_to = ?)`,
+        [agentId, agentId, updatedAt, taskId, agentId],
       );
       if (result.meta.changes !== 1) return null;
       const event: TaskEvent = {

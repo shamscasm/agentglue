@@ -24,6 +24,21 @@ const testHandoffShape = z
   })
   .strict();
 
+const pullWorkShape = z
+  .object({
+    cursor: z.string().min(1).optional(),
+    limit: z.number().int().min(1).max(25).default(25).optional(),
+  })
+  .strict();
+
+const ackWorkShape = z
+  .object({
+    itemId: z.string().min(1),
+    phase: z.enum(["fetched", "accepted", "picked_up"]),
+    operationId: z.string().min(1).max(128).optional(),
+  })
+  .strict();
+
 export const V2_TOOLS = [
   {
     name: "connection_status",
@@ -36,6 +51,18 @@ export const V2_TOOLS = [
     description:
       "Advance a diagnostic handoff probe. The only permitted payload is the echo of the probe marker. Phases: start (initiator obtains the marker), sent (initiator reports dispatch), echo (target echoes the marker), confirm (initiator confirms retrieval).",
     schema: testHandoffShape,
+  },
+  {
+    name: "pull_work",
+    description:
+      "List your outstanding work: assignments, messages, questions, test requests and returned results. Pulling never consumes anything, so you can restart and pull again. Claim a task before starting it, then report with the task tools.",
+    schema: pullWorkShape,
+  },
+  {
+    name: "ack_work",
+    description:
+      "Record evidence that you fetched or accepted a work item, or picked it up for execution. Acknowledging never removes the item and never completes the task.",
+    schema: ackWorkShape,
   },
 ] as const;
 
@@ -67,6 +94,54 @@ export const v2Handlers: Record<string, (args: Args, ctx: V2ToolContext) => Prom
         note: "receive modes are labeled from evidence, not configuration; a polling or manual path is honest, not broken",
       },
       repair: null,
+    };
+  },
+
+  async pull_work(args, ctx) {
+    if (!ctx.work) throw HubError.validation("work queue is not enabled on this hub");
+    const { pullWork } = await import("../work/commands.js");
+    const limit = typeof args.limit === "number" ? args.limit : 25;
+    const { items, nextCursor } = await pullWork(ctx.work, {
+      recipientId: ctx.agent.id,
+      cursor: (args.cursor as string | undefined) ?? null,
+      limit,
+    });
+    return {
+      items,
+      count: items.length,
+      nextCursor,
+      nextAction:
+        items.length === 0
+          ? "No outstanding work. Stop pulling and wait for a wake or your next scheduled check."
+          : "Claim each task with claim_task before starting. Report completion with complete_task; the result returns to whoever asked even if you never send a message.",
+    };
+  },
+
+  async ack_work(args, ctx) {
+    if (!ctx.work) throw HubError.validation("work queue is not enabled on this hub");
+    const connection = await resolveConnectionForAgent(ctx);
+    if (!connection) throw HubError.validation("this agent has no connection record yet");
+    const item = await ctx.work.getWorkItem(args.itemId as string);
+    if (!item || item.workspace_id !== ctx.workspace.id) throw HubError.notFound("work item");
+    // Receipts are evidence for the authenticated recipient only. Nobody can
+    // acknowledge work owed to someone else.
+    if (item.recipient_id !== ctx.agent.id) throw HubError.forbidden("this work item belongs to another agent");
+    const now = new Date().toISOString();
+    const inserted = await ctx.work.insertReceipt({
+      item_id: item.id,
+      connection_id: connection.id,
+      phase: args.phase as string,
+      at: now,
+      proof_ref: (args.operationId as string | undefined) ?? null,
+    });
+    if (args.phase === "accepted" && item.state === "outstanding") {
+      await ctx.work.setWorkItemState(item.id, "acknowledged");
+    }
+    return {
+      itemId: item.id,
+      phase: args.phase,
+      recorded: inserted,
+      note: inserted ? "evidence recorded" : "this phase was already recorded; acknowledging twice changes nothing",
     };
   },
 

@@ -10,6 +10,7 @@ import { dispatchOne, flushOutbox, wakeAdapters } from "./wake/index.js";
 import { createD1EventStore } from "./events/store.js";
 import { createConnectionStore } from "./connections/store.js";
 import { createV2Api } from "./api/v2.js";
+import { createWorkStore } from "./work/store.js";
 import { attemptDelivery, flushEventDeliveries } from "./events/deliver.js";
 import { WorkspaceFeed } from "./feed/index.js";
 
@@ -51,10 +52,10 @@ app.get("/healthz", (c) => c.json({ ok: true, name: c.env.HUB_NAME ?? "agentglue
 
 // MCP endpoint: token in path or bearer header. The handler 405s non-POST itself.
 app.all("/mcp", (c) =>
-  handleMcpRequest(c.req.raw, makeStore(c.env, (p) => c.executionCtx.waitUntil(p)), baseUrl(c.env, c.req.raw), createD1EventStore(c.env.DB), createConnectionStore(c.env.DB)),
+  handleMcpRequest(c.req.raw, makeStore(c.env, (p) => c.executionCtx.waitUntil(p)), baseUrl(c.env, c.req.raw), createD1EventStore(c.env.DB), createConnectionStore(c.env.DB), createWorkStore(c.env.DB)),
 );
 app.all("/mcp/:token", (c) =>
-  handleMcpRequest(c.req.raw, makeStore(c.env, (p) => c.executionCtx.waitUntil(p)), baseUrl(c.env, c.req.raw), createD1EventStore(c.env.DB), createConnectionStore(c.env.DB)),
+  handleMcpRequest(c.req.raw, makeStore(c.env, (p) => c.executionCtx.waitUntil(p)), baseUrl(c.env, c.req.raw), createD1EventStore(c.env.DB), createConnectionStore(c.env.DB), createWorkStore(c.env.DB)),
 );
 
 // Live feed websocket: the DO validates the owner key itself.
