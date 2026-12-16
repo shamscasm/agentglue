@@ -16,6 +16,7 @@ export type WorkspaceData = {
   tasks: { id: string; title: string; status: string; assignedTo: string | null; createdAt: string }[];
   threads: { id: string; subject: string; createdAt: string }[];
   activity: { id: string; kind: string; summary: string; createdAt: string }[];
+  missions: { id: string; goal: string; status: string; createdAt: string }[];
 };
 
 export type ShellProps = {
@@ -105,12 +106,13 @@ export function Shell({ session, legacyKey, initialWorkspaceId, onSignOut }: She
     if (!workspaceId) return;
     try {
       const key = legacyKey;
-      const [agents, questions, tasks, threads, activity] = await Promise.all([
+      const [agents, questions, tasks, threads, activity, missionList] = await Promise.all([
         legacy.agents(workspaceId, key),
         legacy.questions(workspaceId, key),
         legacy.tasks(workspaceId, key),
         legacy.threads(workspaceId, key),
         legacy.activity(workspaceId, key),
+        v2.missions(workspaceId).then((r) => r.missions).catch(() => []),
       ]);
       let connections: ConnectionStatus[] = [];
       if (session) {
@@ -128,7 +130,7 @@ export function Shell({ session, legacyKey, initialWorkspaceId, onSignOut }: She
           // keep current name
         }
       }
-      setData({ agents, questions, tasks, threads, activity, connections });
+      setData({ agents, questions, tasks, threads, activity, connections, missions: missionList });
       setError(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : "failed to load");

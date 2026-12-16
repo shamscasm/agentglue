@@ -36,6 +36,7 @@ export interface V2ApiDeps {
   connections: ConnectionStore;
   requireOwnerWorkspace: (workspaceId: string, authorization: string | undefined) => Promise<Workspace>;
   insertTicket: (row: { hash: string; workspace_id: string; session_ref: string; expires_at: string }) => Promise<void>;
+  missions?: import("../missions/reducer.js").MissionStore;
 }
 
 const createProbeSchema = z
@@ -117,6 +118,114 @@ export function createV2Api(deps: V2ApiDeps) {
     const row = await deps.connections.getProbe(c.req.param("id"));
     if (!row || row.workspace_id !== workspace.id) throw HubError.notFound("probe");
     return c.json(projectProbe(row));
+  });
+
+  
+  // --- missions ---------------------------------------------------------------
+
+  const createMissionSchema = z
+    .object({
+      goal: z.string().min(1).max(2000),
+      starter: z.enum(["ask-return", "research-review", "build-check"]).optional(),
+      assigneeAgentId: z.string().optional(),
+      reviewerAgentId: z.string().optional(),
+    })
+    .strict();
+
+  app.post("/workspaces/:wid/missions", async (c) => {
+    const workspace = await ownerWorkspace(c);
+    if (!deps.missions) throw new HubError("internal", "missions are not enabled on this hub", 503);
+    const input = parseWith(createMissionSchema, await readJson(c.req.raw));
+    const { starterPlan } = await import("../missions/planner.js");
+    const spec = starterPlan(input.starter ?? "research-review", {
+      goal: input.goal,
+      assigneeAgentId: input.assigneeAgentId ?? null,
+      reviewerAgentId: input.reviewerAgentId ?? null,
+    });
+    const created = await deps.missions.createMission({
+      workspaceId: workspace.id,
+      goal: input.goal,
+      spec,
+      starter: input.starter ?? "research-review",
+      actor: "owner",
+    });
+    if (!created.ok) throw HubError.validation(created.errors.map((e) => `${e.field}: ${e.message}`).join("; "));
+    return c.json({ mission: { id: created.missionId, status: "proposed" }, planPreview: spec }, 201);
+  });
+
+  app.get("/workspaces/:wid/missions", async (c) => {
+    const workspace = await ownerWorkspace(c);
+    if (!deps.missions) throw new HubError("internal", "missions are not enabled on this hub", 503);
+    const rows = await deps.missions.listMissions(workspace.id);
+    return c.json({
+      missions: rows.map((row) => ({
+        id: row.id,
+        goal: row.goal,
+        status: row.status,
+        revision: row.revision,
+        createdAt: row.created_at,
+        updatedAt: row.updated_at,
+      })),
+    });
+  });
+
+  app.get("/workspaces/:wid/missions/:mid", async (c) => {
+    const workspace = await ownerWorkspace(c);
+    if (!deps.missions) throw new HubError("internal", "missions are not enabled on this hub", 503);
+    const detail = await deps.missions.getMission(workspace.id, c.req.param("mid"));
+    if (!detail) throw HubError.notFound("mission");
+    return c.json({
+      mission: {
+        id: detail.mission.id,
+        goal: detail.mission.goal,
+        status: detail.mission.status,
+        revision: detail.mission.revision,
+        createdAt: detail.mission.created_at,
+        updatedAt: detail.mission.updated_at,
+      },
+      steps: detail.steps.map((step) => ({
+        key: step.step_key,
+        title: step.spec.title,
+        status: step.status,
+        attempt: step.attempt,
+        policy: step.spec.policy,
+        output: step.spec.output,
+        reason: step.reason,
+        outputId: step.output_id,
+      })),
+    });
+  });
+
+  app.post("/workspaces/:wid/missions/:mid/start", async (c) => {
+    const workspace = await ownerWorkspace(c);
+    if (!deps.missions) throw new HubError("internal", "missions are not enabled on this hub", 503);
+    const result = await deps.missions.startMission({ workspaceId: workspace.id, missionId: c.req.param("mid"), actor: "owner" });
+    if (!result.ok) throw new HubError("conflict", result.reason ?? "cannot start", 409);
+    return c.json({ ok: true });
+  });
+
+  const decisionSchema = z
+    .object({
+      stepKey: z.string().min(1),
+      approved: z.boolean(),
+      note: z.string().max(2000).optional(),
+    })
+    .strict();
+
+  app.post("/workspaces/:wid/missions/:mid/decisions", async (c) => {
+    const workspace = await ownerWorkspace(c);
+    if (!deps.missions) throw new HubError("internal", "missions are not enabled on this hub", 503);
+    const input = parseWith(decisionSchema, await readJson(c.req.raw));
+    const result = await deps.missions.ownerDecision({
+      workspaceId: workspace.id,
+      missionId: c.req.param("mid"),
+      stepKey: input.stepKey,
+      approved: input.approved,
+      note: input.note,
+      actor: "owner",
+    });
+    if (!result.ok) throw new HubError("conflict", result.reason ?? "decision failed", 409);
+    return c.json({ ok: true });
   });
 
   return app;

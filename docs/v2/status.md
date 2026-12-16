@@ -19,7 +19,7 @@ Legend: DONE = implemented and locally verified, WIP = in progress, BLOCKED = ex
 | 05A First run | DONE | 250/250 tests; ONBOARDING E2E PASS (dismissal survives sign-out and re-sign-in cross-device); 05A E2E PASS: legacy claim exactly-once, double claim by second owner 409, legacy keys stay valid post-claim; fresh-owner welcome flow verified visually with real fresh account |
 | 06 Real clients | PENDING | |
 | 07 Local sessions | PENDING | |
-| 08 Missions | PENDING | |
+| 08 Missions | DONE (core) | 256/256 tests; MISSION E2E PASS live over real MCP: research-review executes compare->check->owner-gate with validated contracts, different-agent enforcement, exactly one repair per invalid output, attempt exhaustion fails honestly; missions UI live with detail view and owner decisions |
 | 09 Repeat | PENDING | |
 
 ## Extended scope (follow-up requirements, merged 15 Dec 2026)
@@ -110,3 +110,8 @@ Tracking rows for these appear inside tickets 03 through 09 rather than as separ
 - commands: onboarding-e2e.mjs, fresh-user capture, vitest run (250/250)
 - evidence: server-side onboarding state machine (welcome, skip, resume, complete) with cross-device persistence; legacy claim migration path; stale-data-on-switch fixed by clearing workspace data on tenant change; real bug found and fixed (double claim co-ownership hole)
 - risks: consent copy is minimal; handoff test onboarding step currently routes to the agents page rather than a guided probe dialog
+
+### ticket 08, 16 Dec 2026
+- commands: mission-e2e.mjs, missions.test.ts (6/6), full suite 256/256
+- evidence: migrations 0007/0008/0009 applied; deterministic reducer rides v1 task machinery unchanged; comparison.v1 and recommendation.v1 contracts validated; journal transitions in 0004 table; composer creates missions in cloud mode while legacy-key flow preserves v1 behavior
+- risks: reconcile cron for expired leases not yet implemented; artifact content not yet surfaced in the detail dialog; routing uses neutral priors until outcome history exists

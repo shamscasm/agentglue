@@ -11,6 +11,7 @@ import { createD1EventStore } from "./events/store.js";
 import { createConnectionStore } from "./connections/store.js";
 import { createV2Api } from "./api/v2.js";
 import { createWorkStore } from "./work/store.js";
+import { createMissionStore } from "./missions/reducer.js";
 import { routeWorkItem } from "./delivery/selectRoute.js";
 import { flushEventDeliveries } from "./events/deliver.js";
 import { WorkspaceFeed } from "./feed/index.js";
@@ -50,14 +51,20 @@ app.get("/healthz", (c) => c.json({ ok: true, name: c.env.HUB_NAME ?? "agentglue
 
 // MCP endpoint: token in path or bearer header. The handler 405s non-POST itself.
 app.all("/mcp", (c) =>
-  handleMcpRequest(c.req.raw, makeStore(c.env, (p) => c.executionCtx.waitUntil(p)), baseUrl(c.env, c.req.raw), createD1EventStore(c.env.DB), createConnectionStore(c.env.DB), createWorkStore(c.env.DB), async (input) => {
-    await routeWorkItem(c.env, createWorkStore(c.env.DB), input);
-  }),
+  (() => {
+    const store = makeStore(c.env, (p) => c.executionCtx.waitUntil(p));
+    return handleMcpRequest(c.req.raw, store, baseUrl(c.env, c.req.raw), createD1EventStore(c.env.DB), createConnectionStore(c.env.DB), createWorkStore(c.env.DB), async (input) => {
+      await routeWorkItem(c.env, createWorkStore(c.env.DB), input);
+    }, createMissionStore(c.env.DB, store));
+  })(),
 );
 app.all("/mcp/:token", (c) =>
-  handleMcpRequest(c.req.raw, makeStore(c.env, (p) => c.executionCtx.waitUntil(p)), baseUrl(c.env, c.req.raw), createD1EventStore(c.env.DB), createConnectionStore(c.env.DB), createWorkStore(c.env.DB), async (input) => {
-    await routeWorkItem(c.env, createWorkStore(c.env.DB), input);
-  }),
+  (() => {
+    const store = makeStore(c.env, (p) => c.executionCtx.waitUntil(p));
+    return handleMcpRequest(c.req.raw, store, baseUrl(c.env, c.req.raw), createD1EventStore(c.env.DB), createConnectionStore(c.env.DB), createWorkStore(c.env.DB), async (input) => {
+      await routeWorkItem(c.env, createWorkStore(c.env.DB), input);
+    }, createMissionStore(c.env.DB, store));
+  })(),
 );
 
 // Agent socket: the DO validates and consumes the single-use ticket itself.
@@ -119,6 +126,7 @@ async function v2ApiHandler(c: Context<{ Bindings: Env }>) {
       const ctx = await requireWorkspaceContext(c.env.DB, store, c.req.raw, workspaceId);
       return ctx.workspace;
     },
+    missions: createMissionStore(c.env.DB, store),
     insertTicket: async (row) => {
       await c.env.DB.prepare("INSERT INTO ws_tickets (hash, workspace_id, session_ref, expires_at, consumed_at) VALUES (?, ?, ?, ?, NULL)")
         .bind(row.hash, row.workspace_id, row.session_ref, row.expires_at)

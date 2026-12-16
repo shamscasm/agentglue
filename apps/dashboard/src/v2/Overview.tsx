@@ -25,7 +25,7 @@ export function Overview({
   onChanged: () => void;
   onboardingSlot?: React.ReactNode;
 }) {
-  if (page === "missions") return <Missions data={data} workspaceId={workspaceId} legacyKey={legacyKey} />;
+  if (page === "missions") return <Missions data={data} workspaceId={workspaceId} legacyKey={legacyKey} onChanged={onChanged} />;
   return <Home workspaceId={workspaceId} workspaceName={workspaceName} data={data} legacyKey={legacyKey} onConnect={onConnect} onChanged={onChanged} onboardingSlot={onboardingSlot} />;
 }
 
@@ -83,8 +83,15 @@ function Home({
     setPosting(true);
     setNotice(null);
     try {
-      const subject = body.length > 80 ? `${body.slice(0, 77)}...` : body;
-      await legacy.postObjective(workspaceId, { subject, body }, legacyKey);
+      if (cloud) {
+        // objectives become missions: the hub validates, routes and tracks them
+        const starter = data.agents.length >= 2 ? "research-review" : "ask-return";
+        const created = await v2.createMission(workspaceId, { goal: body, starter });
+        await v2.startMission(workspaceId, created.mission.id).catch(() => {});
+      } else {
+        const subject = body.length > 80 ? `${body.slice(0, 77)}...` : body;
+        await legacy.postObjective(workspaceId, { subject, body }, legacyKey);
+      }
       setObjective("");
       if (cloud) {
         v2.saveDraft(workspaceId, draftRevision, "").catch(() => {});
@@ -189,19 +196,22 @@ function TeamActivity({ data }: { data: WorkspaceData }) {
   );
 }
 
-function Missions({ data, workspaceId, legacyKey }: { data: WorkspaceData; workspaceId?: string; legacyKey?: string | null }) {
+function Missions({ data, workspaceId, legacyKey, onChanged }: { data: WorkspaceData; workspaceId?: string; legacyKey?: string | null; onChanged?: () => void }) {
   const [filter, setFilter] = useState(0);
   const [openThread, setOpenThread] = useState<string | null>(null);
+  const [openMission, setOpenMission] = useState<string | null>(null);
   const rows = useMemo(() => {
-    return data.tasks.map((task) => ({
-      id: task.id,
-      title: task.title,
-      status: task.status,
-      bucket: task.status === "done" ? 3 : task.status === "open" || task.status === "claimed" || task.status === "in_progress" ? 2 : 1,
-      createdAt: task.createdAt,
+    return data.missions.map((mission) => ({
+      id: mission.id,
+      goal: mission.goal,
+      status: mission.status,
+      bucket: mission.status === "accepted" ? 3 : mission.status === "awaiting_review" ? 1 : mission.status === "failed" || mission.status === "cancelled" ? 1 : 2,
+      createdAt: mission.createdAt,
     }));
-  }, [data.tasks]);
+  }, [data.missions]);
   const visible = rows.filter((row) => filter === 0 || row.bucket === filter);
+  const statusLabel = (status: string) =>
+    status === "awaiting_review" ? "Needs review" : status === "accepted" ? "Complete" : status === "proposed" ? "Ready to start" : status === "failed" ? "Failed" : status === "running" || status === "ready" ? "In progress" : status;
   return (
     <div className="v2-paper" style={{ marginTop: 24 }}>
       <h2>All missions</h2>
@@ -213,18 +223,19 @@ function Missions({ data, workspaceId, legacyKey }: { data: WorkspaceData; works
         ))}
       </div>
       {visible.length === 0 ? (
-        <p>Nothing here yet. Work your agents pick up will appear here with its status.</p>
+        <p>Nothing here yet. Send your team a goal from the overview and it will appear here with live status.</p>
       ) : (
         visible.map((row) => (
           <div key={row.id} className="v2-card">
             <div className="v2-row-flex v2-spread">
               <div className="v2-grow">
-                <h3>{row.title}</h3>
+                <h3>{row.goal}</h3>
                 <small>{timeAgo(row.createdAt)}</small>
               </div>
-              <span className={`v2-badge ${row.bucket === 3 ? "green" : row.bucket === 2 ? "blue" : ""}`}>
-                {row.bucket === 3 ? "Complete" : row.bucket === 2 ? "In progress" : row.status}
-              </span>
+              <span className={`v2-badge ${row.bucket === 3 ? "green" : row.bucket === 2 ? "blue" : ""}`}>{statusLabel(row.status)}</span>
+              <button className="v2-act" onClick={() => setOpenMission(row.id)}>
+                Open
+              </button>
             </div>
           </div>
         ))
@@ -243,7 +254,102 @@ function Missions({ data, workspaceId, legacyKey }: { data: WorkspaceData; works
         </>
       ) : null}
       {openThread && workspaceId ? <ThreadViewer workspaceId={workspaceId} threadId={openThread} legacyKey={legacyKey ?? null} onClose={() => setOpenThread(null)} /> : null}
+      {openMission && workspaceId ? (
+        <MissionDetail workspaceId={workspaceId} missionId={openMission} onClose={() => setOpenMission(null)} onChanged={onChanged} />
+      ) : null}
     </div>
+  );
+}
+
+function MissionDetail({ workspaceId, missionId, onClose, onChanged }: { workspaceId: string; missionId: string; onClose: () => void; onChanged?: () => void }) {
+  const ref = useRef<HTMLDialogElement>(null);
+  const [detail, setDetail] = useState<Awaited<ReturnType<typeof v2.mission>> | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    ref.current?.showModal();
+  }, []);
+
+  const load = async () => {
+    try {
+      setDetail(await v2.mission(workspaceId, missionId));
+    } catch {
+      setDetail(null);
+    }
+  };
+
+  useEffect(() => {
+    void load();
+    const timer = window.setInterval(() => void load(), 8000);
+    return () => window.clearInterval(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [missionId]);
+
+  const act = async (fn: () => Promise<unknown>) => {
+    setBusy(true);
+    setError(null);
+    try {
+      await fn();
+      await load();
+      onChanged?.();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "action failed");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const stepBadge = (status: string) =>
+    status === "accepted" ? "green" : status === "assigned" || status === "claimed" || status === "running" ? "blue" : status === "awaiting_review" ? "" : "grey";
+
+  return (
+    <dialog ref={ref} className="v2-dialog" onClose={onClose}>
+      <div className="v2-row-flex v2-spread">
+        <span className="v2-k">Mission</span>
+        <button className="v2-act" style={{ padding: "6px 12px" }} onClick={() => ref.current?.close()} aria-label="Close">
+          Close
+        </button>
+      </div>
+      {!detail ? (
+        <p>Loading...</p>
+      ) : (
+        <>
+          <h2 style={{ fontSize: 20 }}>{detail.mission.goal}</h2>
+          <p>
+            Status: {detail.mission.status}
+            {detail.mission.status === "awaiting_review" ? " · your decision is needed" : ""}
+          </p>
+          {error ? <p style={{ color: "#a33" }}>{error}</p> : null}
+          {detail.mission.status === "proposed" ? (
+            <button className="v2-primary" disabled={busy} onClick={() => void act(() => v2.startMission(workspaceId, missionId))}>
+              Start mission
+            </button>
+          ) : null}
+          {detail.steps.map((step) => (
+            <div key={step.key} className="v2-row">
+              <div className="v2-row-flex v2-spread">
+                <div className="v2-grow">
+                  <b style={{ fontWeight: 560 }}>{step.title}</b>
+                  {step.reason ? <small>{step.reason}</small> : null}
+                </div>
+                <span className={`v2-badge ${stepBadge(step.status)}`}>{step.status.replace(/_/g, " ")}</span>
+              </div>
+              {step.status === "awaiting_review" && step.policy === "owner_review" ? (
+                <div className="v2-row-flex" style={{ marginTop: 10 }}>
+                  <button className="v2-act" disabled={busy} onClick={() => void act(() => v2.decide(workspaceId, missionId, { stepKey: step.key, approved: true }))}>
+                    Approve
+                  </button>
+                  <button className="v2-act" disabled={busy} onClick={() => void act(() => v2.decide(workspaceId, missionId, { stepKey: step.key, approved: false, note: "rejected by owner" }))}>
+                    Reject
+                  </button>
+                </div>
+              ) : null}
+            </div>
+          ))}
+        </>
+      )}
+    </dialog>
   );
 }
 

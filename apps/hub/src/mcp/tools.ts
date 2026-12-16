@@ -26,6 +26,7 @@ export interface ToolContext {
   connections?: import("../connections/store.js").ConnectionStore;
   work?: import("../work/store.js").WorkStore;
   routeWork?: (input: { workspaceId: string; itemId: string; connectionId: string | null; expiresAt: string | null }) => Promise<void>;
+  missions?: import("../missions/reducer.js").MissionStore;
 }
 
 // Tools that change hub state. Everything else (whoami, team_roster,
@@ -251,7 +252,20 @@ const handlers: Record<string, (args: Args, ctx: ToolContext) => Promise<unknown
     // Completion return: the delegator gets exactly one durable result even
     // when the worker never posts a reply. The dedupe winner also mirrors
     // one direct inbox message so v1 polling clients see it.
-    if (updated && ctx.work) {
+    if (updated && updated.createdBy.startsWith("mission:")) {
+      // mission-bound work returns into the reducer, not an agent delegator.
+      // validation, artifact acceptance and dependent scheduling happen there.
+      if (ctx.missions) {
+        await ctx.missions.onTaskCompleted({
+          workspaceId: ctx.workspace.id,
+          taskId: updated.id,
+          resultBody: args.result as string,
+          actor: ctx.agent.id,
+        });
+      }
+      const assignment = ctx.work ? await ctx.work.findByDedupeKey(ctx.workspace.id, `assigned:${task.id}`) : null;
+      if (assignment && assignment.state !== "done") await ctx.work!.setWorkItemState(assignment.id, "done");
+    } else if (updated && ctx.work) {
       const { enqueueResult, mirrorResultMessage } = await import("../work/commands.js");
       const won = await enqueueResult(ctx.work, ctx.connections, {
         workspaceId: ctx.workspace.id,

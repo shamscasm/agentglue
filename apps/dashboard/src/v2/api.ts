@@ -81,6 +81,21 @@ export const v2 = {
   pairIntent: (wid: string, id: string) =>
     request<{ intent: { id: string; state: string; surface: string; expires_at: string } }>(`/api/v2/workspaces/${wid}/pair-intents/${id}`),
   logout: () => request("/api/v2/logout", { method: "POST" }),
+  missions: (wid: string) =>
+    request<{ missions: { id: string; goal: string; status: string; revision: number; createdAt: string; updatedAt: string }[] }>(`/api/v2/workspaces/${wid}/missions`),
+  mission: (wid: string, mid: string) =>
+    request<{
+      mission: { id: string; goal: string; status: string; revision: number };
+      steps: { key: string; title: string; status: string; attempt: number; policy: string; output: string; reason: string | null; outputId: string | null }[];
+    }>(`/api/v2/workspaces/${wid}/missions/${mid}`),
+  createMission: (wid: string, input: { goal: string; starter?: string; assigneeAgentId?: string; reviewerAgentId?: string }) =>
+    request<{ mission: { id: string; status: string }; planPreview: unknown }>(`/api/v2/workspaces/${wid}/missions`, {
+      method: "POST",
+      body: JSON.stringify(input),
+    }),
+  startMission: (wid: string, mid: string) => request(`/api/v2/workspaces/${wid}/missions/${mid}/start`, { method: "POST" }),
+  decide: (wid: string, mid: string, input: { stepKey: string; approved: boolean; note?: string }) =>
+    request(`/api/v2/workspaces/${wid}/missions/${mid}/decisions`, { method: "POST", body: JSON.stringify(input) }),
   onboarding: (wid: string) =>
     request<{ onboarding: { flow_version: string; dismissed_at: string | null; completed_at: string | null } | null }>(
       `/api/v2/workspaces/${wid}/onboarding`,
