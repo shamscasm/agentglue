@@ -55,6 +55,13 @@ not a hook failure. Nothing to fix.
       alternatives, minority objections and uncertainty, honest
       single-agent degradation. 7/7 room tests. Targeted debate rounds
       and disagreement discovery remain open.
+- [x] Group conversations: intent-carrying messages, validated mentions,
+      reply threading, incremental reads, conversation UI with owner
+      participation. 8/8 MCP tests, part of 12/12 browser checks.
+- [x] Capability registry, volunteering and atomic assignment: declared
+      skills with lifecycle-derived availability and live workload,
+      public rationales, lead-only atomic assignment spawning real v1
+      tasks. 9/9 room tests.
 - [x] Execution budgets, first guards: delegation depth cap of five with
       the depth riding on the task itself, self-delegation refused, room
       write budget of thirty per agent per minute. Workspace-level time
@@ -63,15 +70,14 @@ not a hook failure. Nothing to fix.
 ### Open, in priority order
 
 - [ ] Durable Object live room coordination.
-- [ ] Real-time group conversation experience: room messaging as
-      first-class communication with informational versus action-required
-      semantics, mentions (loop prevention partially landed in budgets).
-- [ ] Rooms UI, remaining views: conversation, work board, council view,
-      timeline replay.
+- [ ] Rooms UI, remaining views: work board, council view, timeline replay
+      (conversation view done: intents, threading, owner participation,
+      12/12 browser checks).
 - [ ] Incremental context sync beyond raw seq: scoped retrieval, snapshots,
       get_relevant_context.
-- [ ] Capability registry and autonomous volunteering: declared skills,
-      observed reliability, atomic assignment, deterministic scoring.
+- [ ] Allocation scoring: deterministic candidate ranking by capability
+      match and workload before model arbitration (registry, volunteering
+      and atomic assignment are done; observed reliability scoring open).
 - [ ] Council rounds: disagreement discovery, targeted debate stage,
       bounded review rounds (core deliberation is done).
 - [ ] Always-on coordinator: deterministic advancement of rooms and
@@ -107,3 +113,5 @@ not a hook failure. Nothing to fix.
 | Council deliberation arc | 7/7 room tests | roomMcp.test.ts |
 | Room write budget | 8/8 object tests | roomObjects.test.ts |
 | Delegation depth cap | enforced in delegate_task | tools.ts (unit coverage open) |
+| Conversation loop | 9/9 room tests | roomMcp.test.ts |
+| Volunteering and assignment | 9/9 room tests | roomMcp.test.ts |
