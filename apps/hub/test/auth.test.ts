@@ -77,6 +77,54 @@ describe("sign-in provisioning", () => {
     expect(body.resumeTo).toBe(`/w/${body.workspaces[0]!.id}`);
   });
 
+  it("an explicit return_to wins over the default workspace landing", async () => {
+    // regression: the callback hardcoded the workspace redirect for everyone,
+    // which broke connector installs because owners never made it back to
+    // the consent page they were approving
+    const { router, env } = setup();
+    const start = await call(router, env, "/auth/google/start?return_to=" + encodeURIComponent("/oauth/authorize?client_id=x"));
+    const toTestIdp = new URL(start.headers.get("location")!);
+    const providerRes = await router.fetch(new Request(toTestIdp.toString()), env, {} as never);
+    const toCallback = new URL(providerRes.headers.get("location")!);
+    const callbackRes = await router.fetch(new Request(toCallback.toString()), env, {} as never);
+    expect(callbackRes.status).toBe(302);
+    expect(callbackRes.headers.get("location")).toBe("/oauth/authorize?client_id=x");
+  });
+
+  it("return_to cannot become an open redirect", async () => {
+    const { router, env } = setup();
+    const start = await call(router, env, "/auth/google/start?return_to=" + encodeURIComponent("https://evil.example.com/steal"));
+    const toTestIdp = new URL(start.headers.get("location")!);
+    const providerRes = await router.fetch(new Request(toTestIdp.toString()), env, {} as never);
+    const toCallback = new URL(providerRes.headers.get("location")!);
+    const callbackRes = await router.fetch(new Request(toCallback.toString()), env, {} as never);
+    expect(callbackRes.status).toBe(302);
+    // sanitized back to the workspace landing, never the external target
+    expect(callbackRes.headers.get("location")).toMatch(/^\/w\/ws_/);
+  });
+
+  it("unsigned consent redirects through sign-in with return_to intact", async () => {
+    // regression: workerd rejects relative redirect targets, so this used to
+    // 500 and kill every signed-out connector install at the first step
+    const { router, env } = setup();
+    const reg = await call(router, env, "/oauth/register", {
+      method: "POST",
+      body: JSON.stringify({ client_name: "redirect check", redirect_uris: ["https://app.example.com/cb"] }),
+    });
+    const client = (await reg.json()) as { client_id: string };
+    const res = await call(
+      router,
+      env,
+      `/oauth/authorize?client_id=${client.client_id}&redirect_uri=${encodeURIComponent("https://app.example.com/cb")}&response_type=code&state=s`,
+    );
+    expect(res.status).toBe(302);
+    const location = res.headers.get("location") ?? "";
+    expect(location).toContain("signin=required");
+    expect(location).toContain("return_to=");
+    // must be absolute: workerd throws for relative redirect targets
+    expect(location.startsWith("http")).toBe(true);
+  });
+
   it("second sign-in of the same subject lands in the same workspace with no duplicates", async () => {
     const { router, env, db } = setup();
     await signIn(router, env);

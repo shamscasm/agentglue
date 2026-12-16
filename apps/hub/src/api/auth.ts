@@ -312,8 +312,28 @@ export function createAuthRouter(deps: AuthRouteDeps): Hono<{ Bindings: Env }> {
     const clientName = clientRow?.client_name ?? "";
     const platformHint = /chatgpt|openai/i.test(clientName) ? "chatgpt" : /claude/i.test(clientName) ? "claude" : /grok|xai/i.test(clientName) ? "grok" : /muse|meta/i.test(clientName) ? "muse" : "custom";
     const defaultName = clientName ? `${clientName}` : "";
-    const html = `<!doctype html><html><head><meta charset="utf-8"><title>Approve agent access</title><meta name="viewport" content="width=device-width,initial-scale=1">
-<style>body{font-family:system-ui,sans-serif;max-width:480px;margin:64px auto;padding:0 20px;color:#131E36}label{display:block;margin:14px 0 6px;font-weight:600}input,select{width:100%;padding:10px;border:1px solid #c9d4e8;border-radius:8px;font-size:15px}button{margin-top:20px;padding:12px 20px;border:0;border-radius:8px;background:#103A80;color:#fff;font-size:15px;cursor:pointer}.note{color:#495672;font-size:14px;margin-top:8px}#existing-wrap{display:none}</style></head><body>
+    const html = `<!doctype html><html><head><meta charset="utf-8"><title>Approve agent access · AgentGlue</title><meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+*{box-sizing:border-box;margin:0}
+body{font-family:system-ui,-apple-system,sans-serif;min-height:100dvh;display:flex;padding:24px;color:#131e36;background:#0a1633}
+.sky{position:fixed;inset:0;width:100%;height:100%;object-fit:cover;z-index:0}
+.scrim{position:fixed;inset:0;background:linear-gradient(180deg,rgba(8,20,48,0.16),rgba(8,20,48,0.42));z-index:1}
+.card{position:relative;z-index:2;margin:auto;width:min(440px,100%);background:rgba(246,249,255,0.94);backdrop-filter:blur(28px);border:1px solid rgba(255,255,255,0.65);border-radius:24px;padding:32px 30px;box-shadow:0 24px 70px rgba(5,15,40,0.35)}
+.brand{display:flex;align-items:center;gap:9px;font-weight:700;font-size:15px;letter-spacing:0.01em;color:#17213b;margin-bottom:22px}
+.brand img{width:24px;height:24px}
+h1{font-size:24px;letter-spacing:-0.02em;font-weight:650;margin-bottom:10px}
+.note{color:#495672;font-size:14.5px;line-height:1.55;margin-bottom:6px}
+label{display:block;margin:16px 0 6px;font-weight:600;font-size:13.5px}
+input,select{width:100%;padding:11px 12px;border:1px solid #c9d4e8;border-radius:11px;font-size:15px;background:#fff;color:#131e36}
+input:focus,select:focus{outline:2px solid rgba(16,58,128,0.35);border-color:#103a80}
+button{margin-top:24px;width:100%;padding:13px 20px;border:0;border-radius:12px;background:#17213b;color:#fff;font-size:15.5px;font-weight:600;cursor:pointer}
+button:hover{background:#253256}
+.safe{margin-top:16px;font-size:12.5px;color:#6a7899;text-align:center;line-height:1.5}
+#existing-wrap{display:none}
+</style></head><body>
+<img class="sky" src="/photos/agentglue-sky.png" alt=""><div class="scrim"></div>
+<div class="card">
+<div class="brand"><img src="/logo-mark.png" alt="" onerror="this.style.display='none'">AgentGlue</div>
 <h1>Connect an agent</h1>
 <p class="note">${clientName ? escapeHtml(clientName) : "An application"} is asking to join one of your AgentGlue teams as an agent. It will see only the team you choose and can be disconnected any time.</p>
 <form method="POST" action="/oauth/authorize/approve">
@@ -323,6 +343,8 @@ ${hidden("client_id", parsed.clientId)}${hidden("redirect_uri", parsed.redirectU
 <div id="name-wrap"><label for="agent_name">Agent name</label><input id="agent_name" name="agent_name" required minlength="1" maxlength="60" value="${escapeHtml(defaultName)}" placeholder="e.g. Doggie"></div>
 <button type="submit">Approve access</button>
 </form>
+<p class="safe">The agent gets access only to the team you pick here. You can disconnect it at any time from the Agents page.</p>
+</div>
 <script>
 var ws = document.getElementById("workspace");
 var wrap = document.getElementById("existing-wrap");
