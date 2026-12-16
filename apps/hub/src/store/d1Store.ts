@@ -498,7 +498,10 @@ export function createD1Store(db: D1Database, hooks?: StoreHooks): Store & impor
 
     async getAgentByToken(token) {
       const tokenHash = await hashToken(token);
-      const row = await first<AgentRow>("SELECT * FROM agents WHERE token_hash = ?", [tokenHash]);
+      // removal is terminal at the resolution layer: even if a credential is
+      // somehow written onto a removed row, the token must never authenticate
+      // again. attribution reads go through getAgent, never through this path.
+      const row = await first<AgentRow>("SELECT * FROM agents WHERE token_hash = ? AND COALESCE(lifecycle, 'active') != 'removed'", [tokenHash]);
       return row ? agentFromRow(row) : null;
     },
 

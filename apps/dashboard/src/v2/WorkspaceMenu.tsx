@@ -22,6 +22,8 @@ export function WorkspaceMenu({
   const [creating, setCreating] = useState(false);
   const [newName, setNewName] = useState("");
   const [isAdmin, setIsAdmin] = useState(false);
+  const [renaming, setRenaming] = useState<string | null>(null);
+  const [renameValue, setRenameValue] = useState("");
 
   useEffect(() => {
     ref.current?.showModal();
@@ -36,6 +38,20 @@ export function WorkspaceMenu({
       .then((r) => setIsAdmin(r.ok))
       .catch(() => {});
   }, [session]);
+
+  const rename = async (id: string) => {
+    const name = renameValue.trim();
+    if (!name) return;
+    try {
+      await v2.updateWorkspace(id, { name });
+      setRenaming(null);
+      // the session list is owned by the shell; rechoosing the workspace
+      // forces a refresh, and the server is already the source of truth.
+      onChoose(id);
+    } catch {
+      // the dialog stays open; retrying is cheap
+    }
+  };
 
   const create = async () => {
     const name = newName.trim();
@@ -59,13 +75,51 @@ export function WorkspaceMenu({
       <h2>Your workspaces</h2>
       {session ? <p>Signed in with your cloud account.</p> : null}
       {session?.workspaces.map((ws) => (
-        <button key={ws.id} className="v2-tile-button" onClick={() => onChoose(ws.id)}>
-          <span className="v2-avatar">{ws.name.slice(0, 2).toUpperCase()}</span>
-          <span className="v2-grow">
-            {ws.name}
-            <small>{ws.id === activeId ? "Current workspace" : "Switch to this workspace"}</small>
-          </span>
-        </button>
+        <div key={ws.id} className="v2-tile-button" style={{ cursor: "default" }}>
+          <button
+            style={{ all: "unset", display: "flex", gap: 10, alignItems: "center", flex: 1, cursor: "pointer", minWidth: 0 }}
+            onClick={() => onChoose(ws.id)}
+          >
+            <span className="v2-avatar">{ws.name.slice(0, 2).toUpperCase()}</span>
+            <span className="v2-grow">
+              {ws.name}
+              <small>
+                {ws.id === activeId ? "Current workspace · " : ""}
+                {ws.inventory
+                  ? ws.inventory.agents === 0
+                    ? "no agents yet"
+                    : `${ws.inventory.agents} agent${ws.inventory.agents === 1 ? "" : "s"} · ${ws.inventory.live > 0 ? `${ws.inventory.live} live` : "none live"}${ws.inventory.lastContact ? ` · last contact ${new Date(ws.inventory.lastContact).toLocaleDateString()}` : ""}`
+                  : ""}
+              </small>
+            </span>
+          </button>
+          {renaming === ws.id ? (
+            <span style={{ display: "flex", gap: 6, alignItems: "center" }}>
+              <input
+                value={renameValue}
+                onChange={(e) => setRenameValue(e.target.value)}
+                aria-label="Rename workspace"
+                style={{ height: 32, borderRadius: 8, border: "1px solid #1c284422", padding: "0 8px", font: "inherit", width: 120 }}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") void rename(ws.id);
+                  if (e.key === "Escape") setRenaming(null);
+                }}
+              />
+              <button className="v2-act" style={{ padding: "4px 10px" }} onClick={() => void rename(ws.id)} disabled={!renameValue.trim()}>
+                Save
+              </button>
+            </span>
+          ) : (
+            <button
+              className="v2-act"
+              style={{ padding: "4px 10px" }}
+              onClick={() => { setRenaming(ws.id); setRenameValue(ws.name); }}
+              aria-label={`Rename ${ws.name}`}
+            >
+              Rename
+            </button>
+          )}
+        </div>
       ))}
       {session ? (
         creating ? (

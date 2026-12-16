@@ -120,6 +120,30 @@ export async function removeAgent(db: D1Database, store: Store, agentId: string)
 // function assumes the decision is made. Identity fields are scrubbed so no
 // personal or provider-identifying detail survives, while the row itself
 // stays so historical attribution never dangles.
+// Reconnection is the only way back from disconnection: fresh credentials
+// plus reactivation in one operation, so there is no state where a valid
+// token exists on an inactive agent. Removed agents never come back; a
+// removed identity is terminal by design.
+export async function reconnectAgent(db: D1Database, store: Store, agentId: string): Promise<LifecycleResult & { token?: string }> {
+  const agent = await db.prepare("SELECT lifecycle FROM agents WHERE id = ?").bind(agentId).first<{ lifecycle: string }>();
+  if (!agent) return { ok: false, error: "agent not found", effects: [] };
+  if (agent.lifecycle === "removed") return { ok: false, error: "a removed agent cannot reconnect; create a new agent identity instead", effects: [] };
+  if (agent.lifecycle !== "disconnected") return { ok: false, error: `only a disconnected agent needs reconnection; this agent is ${agent.lifecycle}`, effects: [] };
+  const rotated = await store.rotateAgentToken(agentId);
+  if (!rotated) return { ok: false, error: "credential rotation failed", effects: [] };
+  await db.prepare("UPDATE agents SET lifecycle = 'active', status = 'active' WHERE id = ?").bind(agentId).run();
+  return {
+    ok: true,
+    state: "active",
+    token: rotated.token,
+    effects: [
+      "fresh credentials issued; any previously leaked or stored token is dead",
+      "agent reconnected and active",
+      "connections and subscriptions must be re-established: disconnection cancelled them permanently",
+    ],
+  };
+}
+
 export async function deleteAgent(db: D1Database, store: Store, agentId: string): Promise<LifecycleResult> {
   const removal = await removeAgent(db, store, agentId);
   if (!removal.ok) return removal;

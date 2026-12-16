@@ -7,7 +7,14 @@
 
 export type CloudSession = {
   user: { id: string };
-  workspaces: { id: string; name: string; mode: string; role: string }[];
+  workspaces: {
+    id: string;
+    name: string;
+    mode: string;
+    role: string;
+    paused?: boolean;
+    inventory?: { agents: number; active: number; live: number; offline: number; lastContact: string | null };
+  }[];
   resumeTo: string | null; // "/w/:wid" path hint, never an auth decision
 };
 
@@ -73,6 +80,11 @@ export const v2 = {
     }),
   lastOpened: (wid: string) =>
     request(`/api/v2/workspaces/${wid}/last-opened`, { method: "PUT" }),
+  updateWorkspace: (wid: string, patch: { name?: string; paused?: boolean }) =>
+    request<{ workspace: { id: string; name: string; mode: string; paused: boolean } }>(`/api/v2/workspaces/${wid}`, {
+      method: "PATCH",
+      body: JSON.stringify(patch),
+    }),
   installs: (wid: string) => request<{ installs: { id: string; name: string; surface: string; verified: number }[] }>(`/api/v2/workspaces/${wid}/connector-installs`),
   connections: (wid: string, key?: string | null) => request<{ connections: ConnectionStatus[] }>(`/api/v2/workspaces/${wid}/connections`, {}, key),
   probe: (wid: string, fromConnectionId: string, toConnectionId: string) =>
@@ -219,6 +231,8 @@ export const legacy = {
     request(`/api/workspaces/${wid}/agents/${agentId}`, { method: "PATCH", body: JSON.stringify(patch) }, key),
   agentLifecycle: (wid: string, agentId: string, action: "pause" | "resume" | "disconnect" | "remove", key?: string | null) =>
     request<LifecycleResult>(`/api/workspaces/${wid}/agents/${agentId}/${action}`, { method: "POST", body: JSON.stringify({}) }, key),
+  reconnectAgent: (wid: string, agentId: string, key?: string | null) =>
+    request<LifecycleResult & { token?: string }>(`/api/workspaces/${wid}/agents/${agentId}/reconnect`, { method: "POST", body: JSON.stringify({}) }, key),
   deleteAgent: (wid: string, agentId: string, key?: string | null) =>
     request<LifecycleResult>(`/api/workspaces/${wid}/agents/${agentId}`, { method: "DELETE", body: JSON.stringify({ confirm: true }) }, key),
   testDelivery: (wid: string, agentId: string, key?: string | null) =>

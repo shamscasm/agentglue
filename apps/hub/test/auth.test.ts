@@ -225,6 +225,71 @@ describe("legacy key claim", () => {
     expect(body.workspaces.some((w) => w.id === legacy.workspace.id)).toBe(true);
   });
 
+  it("the workspace list carries the cross-workspace connection inventory", async () => {
+    const { router, env, store, db } = setup();
+    const { cookie } = await signIn(router, env);
+    // two workspaces for the same owner: one with a live agent, one empty.
+    // the inventory is what lets the owner spot a connection still living
+    // in the old workspace.
+    const mk = async (name: string) => {
+      const res = await call(router, env, "/api/v2/workspaces", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ name }),
+      }, cookie);
+      return ((await res.json()) as { workspace: { id: string } }).workspace.id;
+    };
+    const oldWs = await mk("old test workspace");
+    const newWs = await mk("new workspace");
+    const { createConnectionStore } = await import("../src/connections/store.js");
+    const { agent } = await store.createAgent(oldWs, { name: "stale bot", platform: "openai" });
+    const connections = createConnectionStore(db);
+    await connections.insert({
+      id: `conn_${Math.random().toString(36).slice(2)}`, workspace_id: oldWs, agent_id: agent.id, surface: "mcp", label: "connector",
+      provider_ref_hash: null, generation: 1, state: "active", requested_mode: "on_request", verified_mode: null,
+      expected_seconds: null, last_tool_at: null, last_inbox_at: null, verified_at: null, revoked_at: null, created_at: new Date().toISOString(),
+    });
+    await db.prepare("UPDATE connections SET last_tool_at = ? WHERE agent_id = ?").bind(new Date().toISOString(), agent.id).run();
+
+    const list = await call(router, env, "/api/v2/workspaces", {}, cookie);
+    const body = (await list.json()) as { workspaces: { id: string; name: string; inventory: { agents: number; live: number; offline: number; lastContact: string | null } }[] };
+    const oldEntry = body.workspaces.find((w) => w.id === oldWs);
+    const newEntry = body.workspaces.find((w) => w.id === newWs);
+    expect(oldEntry?.inventory.agents).toBe(1);
+    expect(oldEntry?.inventory.live).toBe(1);
+    expect(oldEntry?.inventory.lastContact).toBeTruthy();
+    expect(newEntry?.inventory.agents).toBe(0);
+    expect(newEntry?.inventory.live).toBe(0);
+  });
+
+  it("rename and pause update the workspace through the owner patch endpoint", async () => {
+    const { router, env } = setup();
+    const { cookie } = await signIn(router, env);
+    const create = await call(router, env, "/api/v2/workspaces", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ name: "before" }),
+    }, cookie);
+    const wid = ((await create.json()) as { workspace: { id: string } }).workspace.id;
+    const patch = await call(router, env, `/api/v2/workspaces/${wid}`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ name: "after", paused: true }),
+    }, cookie);
+    expect(patch.status).toBe(200);
+    const body = (await patch.json()) as { workspace: { name: string; paused: boolean } };
+    expect(body.workspace.name).toBe("after");
+    expect(body.workspace.paused).toBe(true);
+    // a non-member cannot touch the workspace
+    const intruder = await signIn(router, env, "intruder");
+    const forbidden = await call(router, env, `/api/v2/workspaces/${wid}`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ name: "hijacked" }),
+    }, intruder.cookie);
+    expect(forbidden.status).toBe(404);
+  });
+
   it("a wrong key never claims", async () => {
     const { router, env, store } = setup();
     const legacy = await store.createWorkspace({ name: "legacy team", mode: "peer" });

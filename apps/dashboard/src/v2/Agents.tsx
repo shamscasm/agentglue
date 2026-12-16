@@ -253,6 +253,26 @@ function AgentRow({
   // Rotating gives the agent fresh credentials and the owner a fresh paste
   // to retry with. The old credential dies immediately, so a stalled or
   // leaked install can never be reused by whoever or whatever interrupted it.
+  const reconnect = async () => {
+    setManaging(true);
+    setActionError(null);
+    setActionNotice(null);
+    try {
+      const result = await legacy.reconnectAgent(workspaceId, agent.id, legacyKey);
+      if (result.ok && result.token) {
+        setRecoveryPrompt(buildConnectorInstruction({ mcpUrl: `${window.location.origin}/mcp/${result.token}` }));
+        setActionNotice("Reconnected with fresh credentials. Paste the install instructions into the provider again: disconnection cancelled every subscription and delivery route.");
+        onChanged?.();
+      } else {
+        setActionError(result.error ?? "reconnect failed");
+      }
+    } catch {
+      setActionError("reconnect failed before the hub responded");
+    } finally {
+      setManaging(false);
+    }
+  };
+
   const rotateForRecovery = async () => {
     setRotating(true);
     setRecoveryPrompt(null);
@@ -405,6 +425,11 @@ function AgentRow({
               {!inactive ? (
                 <button className="v2-act" onClick={() => { if (window.confirm(`Disconnect ${agent.name}? Every credential, subscription and delivery route dies immediately. The identity stays for reconnection.`)) void runLifecycle("disconnect"); }} disabled={managing}>
                   Disconnect
+                </button>
+              ) : null}
+              {lifecycle === "disconnected" ? (
+                <button className="v2-act" onClick={() => void reconnect()} disabled={managing}>
+                  Reconnect with fresh credentials
                 </button>
               ) : null}
               {!inactive ? (

@@ -253,10 +253,12 @@ const recoveryCheck = await cdp.evaluate(`(async () => {
   const agentsNav = links.find((el) => (el.textContent ?? "").trim().toLowerCase() === "agents");
   agentsNav?.click();
   await new Promise((r) => setTimeout(r, 1600));
-  // expand the unverified muse agent card
+  // expand the never-connected agent card. the honest badge for an agent
+  // whose credentials were never used is Needs attention, not Unverified:
+  // the vocabulary changed when delivery states became evidence-backed.
   const cards = [...document.querySelectorAll(".v2-card")];
   for (const card of cards) {
-    if (card.textContent?.includes("Devin") && card.textContent?.includes("Unverified")) {
+    if (card.textContent?.includes("Devin") && /Needs attention|Unverified/.test(card.textContent ?? "")) {
       card.querySelector("button")?.click();
       await new Promise((r) => setTimeout(r, 700));
       break;

@@ -117,4 +117,34 @@ describe("agent lifecycle", () => {
     // and the foreign token dies
     expect(await store.getAgentByToken(foreignToken)).toBeNull();
   });
+
+  it("removal is terminal even if a new token is written: resolution refuses removed agents", async () => {
+    const { db, store, agent } = await setup();
+    await removeAgent(db, store, agent.id);
+    // simulate the rotation hole: a fresh credential lands on the row
+    const { token: freshToken } = await store.rotateAgentToken(agent.id) ?? {};
+    expect(freshToken).toBeTruthy();
+    // the token exists but must never resolve: removal is terminal at the
+    // resolution layer, not just at the credential layer.
+    expect(await store.getAgentByToken(freshToken!)).toBeNull();
+  });
+
+  it("reconnection restores a disconnected agent with fresh credentials and refuses other states", async () => {
+    const { db, store, agent, token } = await setup();
+    // active agents do not need reconnection
+    const { reconnectAgent } = await import("../src/agents/lifecycle.js");
+    expect((await reconnectAgent(db, store, agent.id)).ok).toBe(false);
+    await disconnectAgent(db, agent.id);
+    expect(await store.getAgentByToken(token)).toBeNull();
+    const result = await reconnectAgent(db, store, agent.id);
+    expect(result.ok).toBe(true);
+    expect(result.token).toBeTruthy();
+    expect(await lifecycleOf(db, agent.id)).toBe("active");
+    // the fresh token authenticates and the old one stays dead
+    expect((await store.getAgentByToken(result.token!))?.id).toBe(agent.id);
+    expect(await store.getAgentByToken(token)).toBeNull();
+    // removed agents never come back
+    await removeAgent(db, store, agent.id);
+    expect((await reconnectAgent(db, store, agent.id)).ok).toBe(false);
+  });
 });

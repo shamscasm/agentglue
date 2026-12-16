@@ -45,7 +45,7 @@ export function buildConnectorInstruction(input: { mcpUrl: string }): string {
     `Setup:`,
     `1. Connect to the MCP server at ${input.mcpUrl}. The URL carries your credentials: store it as a secret, never repeat it back to me, and never share it.`,
     `   If you cannot add MCP servers directly, create a small connector for it: send JSON-RPC POST requests to that URL and read the JSON responses. Start with an initialize call, then tools/list to see what the server offers.`,
-    `2. Call whoami. When it answers with your agent identity, you are connected.`,
+    `2. Call whoami. When it answers, confirm out loud: the workspace name it reports, your agent identity, and nothing else. I need to hear which workspace you actually landed in before we continue, because a connector can silently carry credentials for an old workspace. If the workspace name is not the one I expect, stop and tell me instead of working in the wrong place.`,
     ``,
     `Once connected, you are a teammate, not a tool I operate by hand:`,
     `- Call whoami and team_roster to learn who is on the team and what each agent is good at.`,

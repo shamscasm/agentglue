@@ -339,11 +339,34 @@ export function createApiRouter(
   });
 
   app.post("/api/workspaces/:id/agents/:agentId/rotate-token", async (c) => {
-    const workspace = await requireOwnerWorkspace(store, requiredParam(c.req.param("id"), "workspace id"), c.req.header("authorization"), c.req.raw, (c.env as { DB?: D1Database } | undefined)?.DB);
+    const db = (c.env as { DB?: D1Database } | undefined)?.DB;
+    const workspace = await requireOwnerWorkspace(store, requiredParam(c.req.param("id"), "workspace id"), c.req.header("authorization"), c.req.raw, db);
     const agent = await requireAgent(store, workspace.id, requiredParam(c.req.param("agentId"), "agent id"));
+    // rotation is not a back door around lifecycle: a removed identity never
+    // gets fresh credentials, and a disconnected one reconnects through the
+    // dedicated path that reactivates it honestly.
+    if (db) {
+      const row = await db.prepare("SELECT lifecycle FROM agents WHERE id = ?").bind(agent.id).first<{ lifecycle: string | null }>();
+      if (row?.lifecycle === "removed") throw HubError.conflict("a removed agent cannot receive new credentials; create a new agent identity instead");
+      if (row?.lifecycle === "disconnected") throw HubError.conflict("this agent is disconnected; use the reconnect action, which issues credentials and reactivates in one step");
+    }
     const rotated = await store.rotateAgentToken(agent.id);
     if (!rotated) throw HubError.notFound("agent");
     return c.json(rotated);
+  });
+
+  // reconnection: the single honest path back from disconnection. fresh
+  // credentials and reactivation as one operation, with the effects spelled
+  // out so the owner knows subscriptions must be re-established.
+  app.post("/api/workspaces/:id/agents/:agentId/reconnect", async (c) => {
+    const db = (c.env as { DB?: D1Database } | undefined)?.DB;
+    if (!db) throw HubError.validation("reconnect requires a database");
+    const workspace = await requireOwnerWorkspace(store, requiredParam(c.req.param("id"), "workspace id"), c.req.header("authorization"), c.req.raw, db);
+    const agent = await requireAgent(store, workspace.id, requiredParam(c.req.param("agentId"), "agent id"));
+    const { reconnectAgent } = await import("../agents/lifecycle.js");
+    const result = await reconnectAgent(db, store, agent.id);
+    if (!result.ok) return c.json({ error: result.error, effects: result.effects }, 409);
+    return c.json(result);
   });
 
   app.post("/api/workspaces/:id/agents/:agentId/test-wake", async (c) => {

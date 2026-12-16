@@ -62,6 +62,42 @@ async function requireMembership(db: D1Database, ownerId: string, workspaceId: s
   return row !== null;
 }
 
+// Cross-workspace connection inventory: for each workspace the owner controls,
+// how many agents it has, how many connections are live versus offline, and
+// when anything last made contact. This is the surface that makes a stale
+// connection living in an old workspace visible instead of silent. Every row
+// stays inside workspaces the owner belongs to; nothing crosses tenants.
+async function connectionInventory(db: D1Database, workspaceIds: string[]): Promise<Map<string, { agents: number; active: number; live: number; offline: number; lastContact: string | null }>> {
+  const inventory = new Map<string, { agents: number; active: number; live: number; offline: number; lastContact: string | null }>();
+  if (workspaceIds.length === 0) return inventory;
+  const placeholders = workspaceIds.map(() => "?").join(",");
+  const agentCounts = await db
+    .prepare(`SELECT workspace_id, COUNT(*) as n, SUM(CASE WHEN COALESCE(lifecycle, 'active') = 'active' THEN 1 ELSE 0 END) as active FROM agents WHERE workspace_id IN (${placeholders}) GROUP BY workspace_id`)
+    .bind(...workspaceIds)
+    .all<{ workspace_id: string; n: number; active: number }>();
+  const connCounts = await db
+    .prepare(`SELECT workspace_id, COUNT(*) as n, MAX(COALESCE(last_tool_at, '')) as last_tool FROM connections WHERE workspace_id IN (${placeholders}) AND state != 'revoked' GROUP BY workspace_id`)
+    .bind(...workspaceIds)
+    .all<{ workspace_id: string; n: number; last_tool: string }>();
+  const offlineCounts = await db
+    .prepare(`SELECT workspace_id, COUNT(*) as n FROM connections WHERE workspace_id IN (${placeholders}) AND state != 'revoked' AND (last_tool_at IS NULL OR last_tool_at < ?) GROUP BY workspace_id`)
+    .bind(...workspaceIds, new Date(Date.now() - 24 * 3600_000).toISOString())
+    .all<{ workspace_id: string; n: number }>();
+  for (const id of workspaceIds) {
+    const agents = agentCounts.results?.find((r) => r.workspace_id === id);
+    const conns = connCounts.results?.find((r) => r.workspace_id === id);
+    const offline = offlineCounts.results?.find((r) => r.workspace_id === id);
+    inventory.set(id, {
+      agents: Number(agents?.n ?? 0),
+      active: Number(agents?.active ?? 0),
+      live: Math.max(0, Number(conns?.n ?? 0) - Number(offline?.n ?? 0)),
+      offline: Number(offline?.n ?? 0),
+      lastContact: conns?.last_tool || null,
+    });
+  }
+  return inventory;
+}
+
 export function createAuthRouter(deps: AuthRouteDeps): Hono<{ Bindings: Env }> {
   const app = new Hono<{ Bindings: Env }>();
   const { db, store } = deps;
@@ -148,7 +184,8 @@ export function createAuthRouter(deps: AuthRouteDeps): Hono<{ Bindings: Env }> {
       .bind(owner.ownerId)
       .all<{ workspace_id: string; name: string; mode: string; role: string }>();
     const ownerRow = await db.prepare("SELECT last_workspace_id FROM owners WHERE id = ?").bind(owner.ownerId).first<{ last_workspace_id: string | null }>();
-    const workspaces = (memberships.results ?? []).map((m) => ({ id: m.workspace_id, name: m.name, mode: m.mode, role: m.role }));
+    const inventory = await connectionInventory(db, (memberships.results ?? []).map((m) => m.workspace_id));
+    const workspaces = (memberships.results ?? []).map((m) => ({ id: m.workspace_id, name: m.name, mode: m.mode, role: m.role, inventory: inventory.get(m.workspace_id) ?? null }));
     const last = ownerRow?.last_workspace_id && workspaces.some((w) => w.id === ownerRow.last_workspace_id) ? ownerRow.last_workspace_id : (workspaces[0]?.id ?? null);
     return json(200, {
       user: {
@@ -204,12 +241,50 @@ export function createAuthRouter(deps: AuthRouteDeps): Hono<{ Bindings: Env }> {
       .bind(new Date().toISOString(), owner.ownerId, new Date(Date.now() - 3600_000).toISOString())
       .run();
     const memberships = await db
-      .prepare("SELECT m.workspace_id, w.name, w.mode, w.paused, m.role FROM memberships m JOIN workspaces w ON w.id = m.workspace_id WHERE m.owner_id = ? AND m.status = 'active' ORDER BY m.created_at ASC")
+      .prepare("SELECT m.workspace_id, w.name, w.mode, w.paused, m.role, w.slug FROM memberships m JOIN workspaces w ON w.id = m.workspace_id WHERE m.owner_id = ? AND m.status = 'active' ORDER BY m.created_at ASC")
       .bind(owner.ownerId)
-      .all<{ workspace_id: string; name: string; mode: string; paused: number; role: string }>();
+      .all<{ workspace_id: string; name: string; mode: string; paused: number; role: string; slug: string }>();
+    const inventory = await connectionInventory(db, (memberships.results ?? []).map((m) => m.workspace_id));
     return json(200, {
-      workspaces: (memberships.results ?? []).map((m) => ({ id: m.workspace_id, name: m.name, mode: m.mode, paused: m.paused === 1, role: m.role })),
+      workspaces: (memberships.results ?? []).map((m) => ({
+        id: m.workspace_id,
+        name: m.name,
+        slug: m.slug,
+        mode: m.mode,
+        paused: m.paused === 1,
+        role: m.role,
+        inventory: inventory.get(m.workspace_id) ?? { agents: 0, active: 0, live: 0, offline: 0, lastContact: null },
+      })),
     });
+  });
+
+  // Workspace lifecycle controls for the owner. Rename is trivial; archiving
+  // pauses all routing without deleting anything and is fully reversible.
+  // Deletion is deliberately absent: destroying a team's history is not a
+  // control anyone needs next to the rename field.
+  app.patch("/api/v2/workspaces/:wid", async (c) => {
+    const owner = await requireOwner(db, c.req.raw);
+    if (!owner) return err(401, "unauthorized", "not signed in");
+    const wid = c.req.param("wid");
+    const member = await db
+      .prepare("SELECT role FROM memberships WHERE owner_id = ? AND workspace_id = ? AND status = 'active'")
+      .bind(owner.ownerId, wid)
+      .first<{ role: string }>();
+    if (!member) return err(404, "not_found", "workspace not found");
+    let body: { name?: string; paused?: boolean };
+    try {
+      body = (await c.req.json()) as { name?: string; paused?: boolean };
+    } catch {
+      return err(400, "validation", "body must be JSON");
+    }
+    if (typeof body.name === "string" && body.name.trim()) {
+      await db.prepare("UPDATE workspaces SET name = ? WHERE id = ?").bind(body.name.trim().slice(0, 120), wid).run();
+    }
+    if (typeof body.paused === "boolean") {
+      await db.prepare("UPDATE workspaces SET paused = ? WHERE id = ?").bind(body.paused ? 1 : 0, wid).run();
+    }
+    const updated = await db.prepare("SELECT id, name, mode, paused FROM workspaces WHERE id = ?").bind(wid).first<{ id: string; name: string; mode: string; paused: number }>();
+    return json(200, { workspace: { id: updated!.id, name: updated!.name, mode: updated!.mode, paused: updated!.paused === 1 } });
   });
 
   app.post("/api/v2/workspaces", async (c) => {
