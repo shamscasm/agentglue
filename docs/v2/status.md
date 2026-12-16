@@ -121,3 +121,18 @@ Tracking rows for these appear inside tickets 03 through 09 rather than as separ
 - migrations: 0003 through 0010 applied to production D1, additive only, tracked in d1_migrations (10 rows)
 - verification: golden path PASS against production in 14.5s with self-cleanup; landing renders in sky world; missions API correctly 401s unauthenticated; recipes endpoint serves; sign-in degrades honestly to 503 pending Google OAuth credentials; pre-existing production workspace data intact
 - external dependencies remaining: Google OAuth credentials for cloud sign-in; real provider credentials for staging two-way tests; none block the legacy flow
+
+
+## Later completions (same deploy cycle)
+
+- Preflight readiness: POST /api/v2/workspaces/:wid/preflight answers "can my team do this now?" with real routes, reachability, exact fixes and verifier independence checks. The overview composer shows readiness live as the owner types. Verified live: empty workspace gets the exact fix, two agents produce independent routes (PREFLIGHT E2E PASS).
+- Change one thing: rerun any step mid-mission. The changed step plus everything downstream reruns in a new immutable revision; in-flight tasks for affected steps are cancelled so stale results cannot land; unaffected accepted outputs carry forward byte for byte. Surfaced as rerun-from-here in the mission detail. 13/13 mission tests.
+- Reviews tab shows mission review gates with one-tap approve/reject, and step outputs are viewable through the authorized artifact endpoint.
+- Routines surface: accepted missions offer "make this a routine"; the missions tab lists routines with run-now and pause. Verified live end to end (ROUTINE E2E PASS).
+- Production redeployed (version 9a521c19-0c9d-4efc-8ea1-b66a3dff4a78): golden path passes against production in 14.3s, preflight correctly refuses unauthenticated access (401).
+
+## Still open
+
+- Decision memory rules have a backend and API but no owner-facing management surface yet.
+- Real provider verification (ChatGPT events, Muse hooks, and others) still needs consenting owners and real credentials. Nothing is claimed as verified.
+- The local bridge detects Devin but does not dispatch into real Devin sessions yet.
