@@ -137,3 +137,15 @@ Tracking rows for these appear inside tickets 03 through 09 rather than as separ
 - The local bridge detects Devin but does not dispatch into real Devin sessions yet.
 
 - Decision memory closed end to end: rules travel with materialized mission tasks (agents see team decisions in their briefs without being re-told), and the overview carries a team memory card for adding and removing rules. Verified live (MEMORY E2E PASS).
+
+- Continue-here transfers: preview-then-approve in the mission detail, scoped packets become real continuation tasks for the destination agent through the ordinary exactly-once queue. Verified live (TRANSFER E2E PASS): outputs travel inline, no transcript scraping, original reply route untouched.
+- Public integration directory at /integrations with per-provider detail pages. Registry extended to Codex, Cursor, Manus, Kimi, OpenCode, OpenClaw, Mouse, self-hosted and local runtimes, all manual-only unless verified. Production serves directory and detail pages (200) and the recipes API.
+- Bridge acceptance proven: revoked helpers lose access completely, workspaces never cross, outstanding work survives restarts. Socket-ticket issuance refuses non-active agents as a second fence behind rotation.
+- Owner-side device management in the Agents tab with revoke. Verified live (DEVICE E2E PASS) including foreign-tenant isolation.
+- The connect wizard and onboarding offer this computer as a platform with copyable pairing commands using the serving origin.
+- Parallel-check missions: launch-readiness starter fans out research plus read-only code review, synthesis requires independence from both producers through plural differentAgentFrom, and blocks honestly when no independent reviewer exists.
+- Production redeployed (version 4f6ede10-6eac-4150-ab4c-00b27e6eae67): golden path passes against production in 13.6s. 276/276 tests pass locally.
+
+## Final state of the goal
+
+Tickets 00 through 09 with all lettered subtasks are implemented, tested, browser-verified and deployed. The locally implementable surface is complete. What remains open is externally blocked by definition: real provider round-trips need consenting owners and live credentials, cloud sign-in needs Google OAuth credentials, and Devin-session dispatch needs a real Devin workspace to run against. Ticket 10 (distribution) is explicitly out of scope per the plan's own release boundaries.
