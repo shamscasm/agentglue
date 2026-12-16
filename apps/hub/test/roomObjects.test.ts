@@ -109,4 +109,20 @@ describe("versioned board objects", () => {
       createObject(db, { roomId: room.id, kind: "nonsense" as never, body: "x", authorKind: "agent", authorId: "ag_1" }),
     ).rejects.toThrow(ObjectError);
   });
+
+  it("the room write budget stops floods without touching normal work", async () => {
+    const { db, room } = await setup();
+    const roomId = room.id;
+    // thirty writes in the same minute is real work; the thirty-first is a flood
+    for (let i = 0; i < 30; i += 1) {
+      await createObject(db, { roomId, kind: "fact", body: `fact ${i}`, authorKind: "agent", authorId: "agent-1" });
+    }
+    await expect(
+      createObject(db, { roomId, kind: "fact", body: "one too many", authorKind: "agent", authorId: "agent-1" }),
+    ).rejects.toThrow(/budget/);
+    // other participants are unaffected: the budget is per agent
+    await expect(
+      createObject(db, { roomId, kind: "fact", body: "someone else is fine", authorKind: "agent", authorId: "agent-2" }),
+    ).resolves.toBeTruthy();
+  });
 });

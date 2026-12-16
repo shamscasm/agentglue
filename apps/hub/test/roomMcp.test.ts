@@ -290,7 +290,7 @@ describe("room collaboration through real MCP", () => {
     });
     expect(synthesis.ok).toBe(true);
     const decision = await callToolRpc(betaPath, beta.token, "get_object", { roomId, objectId: synthesis.payload!.decisionObjectId });
-    expect(decision.payload!.data.minorityObjections).toContain("gamma maintains enterprise-first compounds faster");
+    expect((decision.payload!.data as { minorityObjections: string[] }).minorityObjections).toContain("gamma maintains enterprise-first compounds faster");
 
     // a non-lead cannot close or synthesize
     const gammaCouncil = await callToolRpc(gammaPath, gamma.token, "convene_council", { roomId, question: "second question" });

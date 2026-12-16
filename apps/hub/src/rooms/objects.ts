@@ -61,7 +61,7 @@ async function all<T>(db: D1Database, sql: string, params: unknown[]): Promise<T
 
 export class ObjectError extends Error {
   constructor(
-    public code: "not_found" | "conflict" | "validation",
+    public code: "not_found" | "conflict" | "validation" | "rate_limited",
     message: string,
   ) {
     super(message);
@@ -84,6 +84,25 @@ export async function createObject(
   },
 ): Promise<{ objectId: string; revision: number; entryId: string }> {
   if (!OBJECT_KINDS.includes(input.kind)) throw new ObjectError("validation", `unknown object kind: ${input.kind}`);
+  // conversation loop prevention: one participant can never flood a room,
+  // so two agents cannot talk each other into an unbounded exchange. the
+  // window is a fixed minute; the budget generous enough that real work
+  // never notices it.
+  if (input.authorKind === "agent") {
+    const windowStart = new Date().toISOString().slice(0, 16);
+    await db
+      .prepare("INSERT INTO room_write_windows (room_id, agent_id, window_start, writes) VALUES (?, ?, ?, 1) ON CONFLICT (room_id, agent_id, window_start) DO UPDATE SET writes = writes + 1")
+      .bind(input.roomId, input.authorId, windowStart)
+      .run();
+    const count = await db
+      .prepare("SELECT writes FROM room_write_windows WHERE room_id = ? AND agent_id = ? AND window_start = ?")
+      .bind(input.roomId, input.authorId, windowStart)
+      .first<{ writes: number }>();
+    const ROOM_WRITE_BUDGET_PER_MINUTE = 30;
+    if ((count?.writes ?? 0) > ROOM_WRITE_BUDGET_PER_MINUTE) {
+      throw new ObjectError("rate_limited", `room write budget exhausted (${ROOM_WRITE_BUDGET_PER_MINUTE}/minute); slow down and consolidate instead of streaming`);
+    }
+  }
   const now = new Date().toISOString();
   const objectId = newObjectId();
   const entryId = `re_${randomBytes(12).toString("hex")}`;

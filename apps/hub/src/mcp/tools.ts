@@ -205,6 +205,23 @@ const handlers: Record<string, (args: Args, ctx: ToolContext) => Promise<unknown
       // before creating anything: the delegation either happens whole or not at all.
       if (thread.hops >= ctx.workspace.hopLimit) throw HubError.hopLimit(ctx.workspace.hopLimit);
     }
+    // delegation depth is structural loop prevention: a chain of assignments
+    // can never exceed the depth budget no matter how the agents are
+    // instructed, because the hub enforces it at creation time.
+    let depth = 0;
+    const parentTaskId = args.parentTaskId as string | undefined;
+    if (parentTaskId) {
+      const parent = await ctx.store.getTask(parentTaskId);
+      if (parent) depth = ((parent as unknown as { depth?: number }).depth ?? 0) + 1;
+    }
+    const MAX_DELEGATION_DEPTH = 5;
+    if (depth > MAX_DELEGATION_DEPTH) {
+      throw HubError.validation(`delegation depth ${depth} exceeds the budget of ${MAX_DELEGATION_DEPTH}; bring the result back instead of re-delegating`);
+    }
+    // self-delegation is always a loop: the hub refuses it outright.
+    if (assignee?.id === ctx.agent.id) {
+      throw HubError.validation("you cannot delegate to yourself; do the work or ask a teammate");
+    }
     const task = await ctx.store.createTask({
       workspaceId: ctx.workspace.id,
       threadId: thread?.id,
@@ -214,6 +231,9 @@ const handlers: Record<string, (args: Args, ctx: ToolContext) => Promise<unknown
       createdBy: ctx.agent.id,
       assignedTo: assignee?.id,
     });
+    if (ctx.db && depth > 0) {
+      await ctx.db.prepare("UPDATE tasks SET depth = ? WHERE id = ?").bind(depth, task.id).run();
+    }
     if (thread) {
       const target = assignee ? ` to ${assignee.name}` : "";
       const note = `Delegated task${target}: "${task.title}" (task id: ${task.id}). The full brief is on the task.`;
