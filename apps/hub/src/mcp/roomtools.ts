@@ -8,6 +8,7 @@ import { z } from "zod";
 import { HubError } from "@agentglue/shared";
 import type { ToolContext } from "./tools.js";
 import { createRoomStore, type RoomStore } from "../rooms/store.js";
+import { notifyRoomParticipants } from "../rooms/notify.js";
 import {
   createObject, updateObject, linkObjects, retractEdge, materializeBoard, materializeObject,
   OBJECT_KINDS, EDGE_RELS, ObjectError, type ObjectKind, type EdgeRel,
@@ -306,7 +307,8 @@ export const roomHandlers: Record<string, (args: Args, ctx: ToolContext) => Prom
         authorId: ctx.agent.id,
         edges: (args.edges as { rel: EdgeRel; toObject: string }[] | undefined) ?? [],
       });
-      return { objectId: created.objectId, revision: created.revision };
+      const notified = await notifyRoomParticipants(ctx, { roomId: args.roomId as string, excludeAgentId: ctx.agent.id, activity: `${args.kind} posted` }).catch(() => 0);
+      return { objectId: created.objectId, revision: created.revision, participantsNotified: notified };
     } catch (err) {
       objectErrorResult(err);
     }
@@ -328,7 +330,8 @@ export const roomHandlers: Record<string, (args: Args, ctx: ToolContext) => Prom
         authorId: ctx.agent.id,
         status: args.status as string | undefined,
       });
-      return { objectId: args.objectId, revision: updated.revision };
+      const notified = await notifyRoomParticipants(ctx, { roomId: args.roomId as string, excludeAgentId: ctx.agent.id, activity: "object updated" }).catch(() => 0);
+      return { objectId: args.objectId, revision: updated.revision, participantsNotified: notified };
     } catch (err) {
       objectErrorResult(err);
     }
@@ -385,7 +388,8 @@ export const roomHandlers: Record<string, (args: Args, ctx: ToolContext) => Prom
         authorId: ctx.agent.id,
         status: outcome,
       });
-      return { objectId: args.objectId, outcome, revision: updated.revision };
+      const notified = await notifyRoomParticipants(ctx, { roomId: args.roomId as string, excludeAgentId: ctx.agent.id, activity: `proposal ${outcome}` }).catch(() => 0);
+      return { objectId: args.objectId, outcome, revision: updated.revision, participantsNotified: notified };
     } catch (err) {
       objectErrorResult(err);
     }

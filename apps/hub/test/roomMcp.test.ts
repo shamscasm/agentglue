@@ -15,7 +15,7 @@ function post(path: string, body: unknown, token: string): Request {
 }
 
 let rpcId = 0;
-type Harness = { store: ReturnType<typeof createD1Store>; connections: ReturnType<typeof createConnectionStore>; db: D1Database };
+type Harness = { store: ReturnType<typeof createD1Store>; connections: ReturnType<typeof createConnectionStore>; db: D1Database; work?: import("../src/work/store.js").WorkStore };
 let harness: Harness;
 async function callToolRpc(path: string, token: string, tool: string, args: Record<string, unknown>): Promise<{ ok: boolean; payload?: Record<string, unknown>; error?: string }> {
   rpcId += 1;
@@ -25,7 +25,7 @@ async function callToolRpc(path: string, token: string, tool: string, args: Reco
     BASE,
     undefined,
     harness.connections,
-    undefined,
+    harness.work,
     undefined,
     undefined,
     harness.db,
@@ -50,7 +50,9 @@ async function setup() {
   await connections.backfillLegacyConnections(workspace.id);
   const mcpPath = `/mcp/${alpha.token}`;
   const betaPath = `/mcp/${beta.token}`;
-  harness = { store, connections, db };
+  const { createWorkStore } = await import("../src/work/store.js");
+  const work = createWorkStore(db);
+  harness = { store, connections, db, work };
   return { db, store, workspace, alpha, beta, mcpPath, betaPath };
 }
 
@@ -166,6 +168,34 @@ describe("room collaboration through real MCP", () => {
     const write = await callToolRpc(betaPath, beta.token, "create_board_object", { roomId, kind: "note", body: "intrusion" });
     expect(write.ok).toBe(false);
     // cross-workspace isolation: a foreign agent sees nothing at all
+  });
+
+  it("board writes notify fellow participants through the work queue", async () => {
+    const { mcpPath, betaPath, alpha, beta } = await setup();
+    const room = await callToolRpc(mcpPath, alpha.token, "create_room", { name: "notify test", goal: "g" });
+    const roomId = room.payload!.roomId as string;
+    await callToolRpc(betaPath, beta.token, "join_room", { roomId });
+
+    // beta's queue starts empty of room activity
+    const before = await callToolRpc(betaPath, beta.token, "pull_work", {});
+    const roomItemsBefore = ((before.payload!.items as { kind: string }[]) ?? []).filter((i) => i.kind === "room");
+    expect(roomItemsBefore).toHaveLength(0);
+
+    // alpha posts evidence; beta must learn about it without polling the room itself
+    const posted = await callToolRpc(mcpPath, alpha.token, "create_board_object", { roomId, kind: "evidence", body: "competitor pricing leaked: 49 per seat" });
+    expect(posted.ok).toBe(true);
+    expect(posted.payload!.participantsNotified).toBe(1);
+
+    const after = await callToolRpc(betaPath, beta.token, "pull_work", {});
+    const roomItems = ((after.payload!.items as { kind: string; refId: string }[]) ?? []).filter((i) => i.kind === "room");
+    expect(roomItems).toHaveLength(1);
+    expect(roomItems[0]!.refId).toBe(roomId);
+
+    // beta reads only what changed, incrementally
+    const changes = await callToolRpc(betaPath, beta.token, "get_room_changes", { roomId, sinceSeq: 1 });
+    const bodies = (changes.payload!.entries as { body: string }[]).map((e) => e.body);
+    expect(bodies.some((b) => b.includes("competitor pricing"))).toBe(true);
+    expect(changes.payload!.cursor).toBeGreaterThan(0);
   });
 
   it("cross-workspace isolation: rooms are invisible across tenants", async () => {
