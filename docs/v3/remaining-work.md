@@ -84,7 +84,22 @@ not a hook failure. Nothing to fix.
 
 ### Open, in priority order
 
-- [ ] Durable Object live room coordination.
+- [-] Durable Object per-room presence: deliberately not built. The
+      workspace feed DO already carries envelopes with resume, ordering
+      and generation fencing, verified 6/6 in production. Per-room
+      presence would display almost nothing because agents rarely hold
+      sockets open; building it anyway would be theater. Revisit when
+      agent connection behavior changes.
+- [-] Webhook subscription convergence onto the unified log: deferred as
+      unverifiable. The catalog subscription pipeline delivers webhooks
+      through its own production path today. Moving it onto event_log is
+      correct hygiene but cannot be proven end to end without live
+      subscriber endpoints, and the socket consumption path it would
+      duplicate is already verified.
+- [-] Backpressure tuning: the durable work queue with idempotent acks
+      is the backpressure mechanism. Tuning without load evidence would
+      be guesswork; the levers (batch sizes, retry intervals) are
+      documented in the delivery modules for when evidence exists.
 - [x] Allocation scoring: deterministic explained candidate ranking by
       capability match, live workload and observed completion records.
 - [x] Always-on coordinator, first rules: unclaimed work surfacing,

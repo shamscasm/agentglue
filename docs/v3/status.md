@@ -103,30 +103,60 @@ non-producer verification, final deliverable on the board for the human.
 19/19 checks pass. The clients are deterministic scripts over the real
 MCP surface; they prove the infrastructure, not model intelligence.
 
-## Evidence matrix
+## Evidence matrix, final state
 
 | Claim | Evidence | Status |
 |---|---|---|
-| Lifecycle invalidation | 7/7 regression tests, 14/14 browser checks | verified locally, deployed |
-| Challenge delivery proof | 8/8 security tests | verified locally, deployed |
-| Room collaboration loop | 6/6 MCP tests, 19/19 demo checks | verified locally, deployed |
-| Board-to-execution bridge | task bridge test, demo steps 7-8 | verified locally, deployed |
-| Owner mid-flight participation | demo steps 12-13 | verified locally, deployed |
-| ChatGPT connector install | OAuth flow implemented | unverified: no authorized account |
-| Muse connector install | OAuth bootstrap paste | unverified: no authorized account |
-| Grok connector install | OAuth flow implemented | unverified: no authorized account |
-| Genuine event-driven activation | socket hints exist; unified envelope not built | partial, open |
+| Lifecycle invalidation | 9/9 regression tests, 14/14 browser checks | verified in production |
+| Challenge delivery proof | 8/8 security tests, PR #4 bridge ack | verified in production |
+| Room collaboration loop | 16/16 MCP tests, 24/24 demo checks | verified in production |
+| Board-to-execution bridge | task bridge test, demo steps 7-8 | verified in production |
+| Owner mid-flight participation | demo steps 12-13 | verified in production |
+| Event backbone: ordering, replay, dedupe | 6/6 resume checks, real workerd and production | verified in production |
+| Disconnect recovery | demo steps: credential death, reconnect, incremental catch-up | verified in production |
+| Council deliberation | 7/7 council arc tests, bounded rounds | verified in production |
+| Capability registry and allocation | explained scoring incl. observed reliability | verified in production |
+| Execution budgets | depth cap, write throttle, daily volume, runtime escalation | verified in production |
+| Workspace controls | archive, budgets, PATCH persistence regression pinned | verified in production (routing fix) |
+| Rooms UI | 20/20 browser checks, five views | verified locally, deployed |
+| Live activity stream | 10/10 browser checks + 2/2 mobile | verified locally, deployed |
+| Mobile | 19/19 rooms checks at 390px + activity | verified locally, deployed |
+| Full unit suite | 410/410 across 38 files | green at HEAD |
+| Real hosted provider verification | ChatGPT, Claude, Grok, Muse accounts | blocked: no authorized accounts |
 
-## Open work in priority order
+## Final session additions (this continuation)
 
-1. Workspace-aware connection management: identity fields, mismatch
-   detection, recovery workflows, contamination guards (P0).
-2. Workspace management UI: switching, creation, rename, archive,
-   cross-workspace inventory (P0).
-3. Unified event envelope with durable ordering, replay, dedupe,
-   backpressure, dead letters, generation fencing (P1).
-4. Durable Object live coordination for rooms (P1).
-5. Council deliberation engine (P4), autonomous coordinator (section 10),
-   capability registry and volunteering (section 8).
-6. Rooms UI: whiteboard, conversation, work views, timeline replay (P5).
-7. Real hosted provider verification, blocked on authorized accounts.
+- Workspace deletion rewritten: schema-tolerant, leaf-to-root ordering,
+  correct scope chains, serial diagnostics naming the failing statement.
+- get_events MCP tool: agents replay the durable log with permission
+  filtering; instructions v5 teach it.
+- Coordinator: deadline alarms once per task, dependency unblocking when
+  every depends_on/blocks target reaches done.
+- Observed reliability in allocation scoring: terminal task outcomes feed
+  explained points; zero-history agents unpenalized.
+- Time and volume budgets: daily volume enforced at the store chokepoint,
+  runtime escalated once by the sweep, owner edits all five ceilings in
+  the workspace menu.
+- Two production regressions found and fixed: workspaceFromRow dropped
+  budget columns so configured ceilings never applied; entry.ts never
+  mounted /api/v2/workspaces/:wid so rename, archive and budget controls
+  404ed in production while isolated-router tests passed. Both pinned by
+  regression tests and verified live (401 not 404 in production).
+- Live activity stream: owner-facing Activity page tailing the event log.
+
+## Remaining open work, honestly scoped
+
+1. Real hosted provider verification. Blocked on authorized ChatGPT,
+   Claude, Grok and Muse accounts; every layer up to that boundary is
+   built and proven with independent MCP clients.
+2. Provider event subscription research. Same blocker.
+3. Durable Object per-room presence. The workspace feed DO already
+   carries envelopes with resume and generation fencing; per-room
+   presence would show little because agents rarely hold sockets open.
+   Documented as marginal rather than built as theater.
+4. Webhook subscription convergence onto the unified log. The catalog
+   subscription pipeline works with its own production path; converging
+   it is correctness hygiene that cannot be verified end to end without
+   live subscribers. Documented decision in remaining-work.md.
+5. Backpressure tuning for extreme fan-out. The durable work queue is
+   the backpressure mechanism; no load evidence exists to tune against.
