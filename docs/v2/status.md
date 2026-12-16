@@ -115,3 +115,9 @@ Tracking rows for these appear inside tickets 03 through 09 rather than as separ
 - commands: mission-e2e.mjs, missions.test.ts (6/6), full suite 256/256
 - evidence: migrations 0007/0008/0009 applied; deterministic reducer rides v1 task machinery unchanged; comparison.v1 and recommendation.v1 contracts validated; journal transitions in 0004 table; composer creates missions in cloud mode while legacy-key flow preserves v1 behavior
 - risks: reconcile cron for expired leases not yet implemented; artifact content not yet surfaced in the detail dialog; routing uses neutral priors until outcome history exists
+
+### deployment, 16 Dec 2026
+- status: DEPLOYED to https://hub.agentglue.workers.dev and pushed to github.com/shamscasm/agentglue main as shamscasm
+- migrations: 0003 through 0010 applied to production D1, additive only, tracked in d1_migrations (10 rows)
+- verification: golden path PASS against production in 14.5s with self-cleanup; landing renders in sky world; missions API correctly 401s unauthenticated; recipes endpoint serves; sign-in degrades honestly to 503 pending Google OAuth credentials; pre-existing production workspace data intact
+- external dependencies remaining: Google OAuth credentials for cloud sign-in; real provider credentials for staging two-way tests; none block the legacy flow
