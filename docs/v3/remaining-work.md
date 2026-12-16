@@ -93,7 +93,8 @@ not a hook failure. Nothing to fix.
       emergency pause wiring into rooms (pause exists for agents).
 - [ ] Workspace archive and deletion controls (rename and pause exist).
 - [ ] Live activity visualization and project replay UI.
-- [ ] Mobile verification pass.
+- [x] Mobile verification: 19/19 browser checks at 390px viewport, no
+      overflow, whiteboard and all views usable.
 - [ ] Production verification of the full loop with real agents.
 - [ ] Provider event subscription research (ChatGPT events, Muse webhooks,
       Grok) and transport negotiation. Blocked on authorized accounts for
