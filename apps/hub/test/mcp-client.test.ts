@@ -42,7 +42,8 @@ describe("official MCP client compatibility", () => {
       expect(client.getInstructions()).toContain("whoami");
 
       const tools = await client.listTools();
-      expect(tools.tools.map((t) => t.name)).toEqual(TOOL_NAMES);
+      const names = tools.tools.map((t) => t.name);
+      for (const name of TOOL_NAMES) expect(names).toContain(name);
 
       const who = await client.callTool({ name: "whoami", arguments: {} });
       expect(who.isError).toBeFalsy();

@@ -8,6 +8,8 @@ import { createApiRouter } from "./api/router.js";
 import { handleMcpRequest } from "./mcp/index.js";
 import { dispatchOne, flushOutbox, wakeAdapters } from "./wake/index.js";
 import { createD1EventStore } from "./events/store.js";
+import { createConnectionStore } from "./connections/store.js";
+import { createV2Api } from "./api/v2.js";
 import { attemptDelivery, flushEventDeliveries } from "./events/deliver.js";
 import { WorkspaceFeed } from "./feed/index.js";
 
@@ -49,10 +51,10 @@ app.get("/healthz", (c) => c.json({ ok: true, name: c.env.HUB_NAME ?? "agentglue
 
 // MCP endpoint: token in path or bearer header. The handler 405s non-POST itself.
 app.all("/mcp", (c) =>
-  handleMcpRequest(c.req.raw, makeStore(c.env, (p) => c.executionCtx.waitUntil(p)), baseUrl(c.env, c.req.raw), createD1EventStore(c.env.DB)),
+  handleMcpRequest(c.req.raw, makeStore(c.env, (p) => c.executionCtx.waitUntil(p)), baseUrl(c.env, c.req.raw), createD1EventStore(c.env.DB), createConnectionStore(c.env.DB)),
 );
 app.all("/mcp/:token", (c) =>
-  handleMcpRequest(c.req.raw, makeStore(c.env, (p) => c.executionCtx.waitUntil(p)), baseUrl(c.env, c.req.raw), createD1EventStore(c.env.DB)),
+  handleMcpRequest(c.req.raw, makeStore(c.env, (p) => c.executionCtx.waitUntil(p)), baseUrl(c.env, c.req.raw), createD1EventStore(c.env.DB), createConnectionStore(c.env.DB)),
 );
 
 // Live feed websocket: the DO validates the owner key itself.
@@ -86,6 +88,31 @@ async function apiHandler(c: Context<{ Bindings: Env }>) {
   return router.fetch(c.req.raw, c.env, c.executionCtx);
 }
 
+async function v2ApiHandler(c: Context<{ Bindings: Env }>) {
+  const store = makeStore(c.env, (p) => c.executionCtx.waitUntil(p));
+  const v2 = createV2Api({
+    store,
+    connections: createConnectionStore(c.env.DB),
+    requireOwnerWorkspace: async (workspaceId, authorization) => {
+      const { HubError } = await import("@agentglue/shared");
+      const header = authorization ?? "";
+      const match = /^Bearer\s+(.+)$/i.exec(header.trim());
+      const key = match?.[1]?.trim();
+      if (!key) throw HubError.unauthorized();
+      if (!(await store.verifyOwnerKey(workspaceId, key))) throw HubError.unauthorized();
+      const workspace = await store.getWorkspace(workspaceId);
+      if (!workspace) throw HubError.notFound("workspace");
+      return workspace;
+    },
+  });
+  // Strip the /api/v2 prefix: the v2 router is written in terms of
+  // /workspaces/... so the version prefix never leaks into route code.
+  const url = new URL(c.req.url);
+  url.pathname = url.pathname.replace(/^\/api\/v2/, "") || "/";
+  return v2.fetch(new Request(url.toString(), c.req.raw), c.env, c.executionCtx);
+}
+
+app.all("/api/v2/*", v2ApiHandler);
 app.all("/api/*", apiHandler);
 app.get("/w/:slug/teamplay.md", apiHandler);
 

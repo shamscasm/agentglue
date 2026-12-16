@@ -23,6 +23,7 @@ export interface ToolContext {
   workspace: Workspace;
   baseUrl: string;
   eventStore?: import("../events/model.js").EventStore;
+  connections?: import("../connections/store.js").ConnectionStore;
 }
 
 // Tools that change hub state. Everything else (whoami, team_roster,
@@ -305,6 +306,27 @@ export class InvalidArguments extends Error {}
 // reference SDK). HubErrors and unexpected exceptions become isError tool
 // results, never protocol errors.
 export async function callTool(name: string, args: unknown, ctx: ToolContext): Promise<ToolCallResult> {
+  if (isV2Tool(name)) {
+    const v2tool = V2_TOOLS.find((t) => t.name === name)!;
+    const parsedV2 = v2tool.schema.safeParse(args ?? {});
+    if (!parsedV2.success) {
+      const issues = parsedV2.error.issues
+        .slice(0, 5)
+        .map((i) => `${i.path.join(".") || "(root)"}: ${i.message}`)
+        .join("; ");
+      throw new InvalidArguments(`invalid arguments for ${name}: ${issues}`);
+    }
+    const handler = v2Handlers[name];
+    if (!handler) throw new InvalidArguments(`unknown tool: ${name}`);
+    try {
+      const payload = await handler(parsedV2.data as Args, ctx);
+      return { content: [{ type: "text", text: JSON.stringify(payload) }] };
+    } catch (err) {
+      if (err instanceof HubError) return toolErrorResult(`[${err.code}] ${err.message}`);
+      if (err instanceof Error) return toolErrorResult(`[internal] ${err.message}`);
+      return toolErrorResult("[internal] unexpected error");
+    }
+  }
   const tool = TOOLS.find((t) => t.name === name);
   if (!tool) throw new InvalidArguments(`unknown tool: ${name}`);
   const parsed = tool.schema.safeParse(args ?? {});
@@ -330,9 +352,20 @@ export async function callTool(name: string, args: unknown, ctx: ToolContext): P
 
 // The tools/list payload, built once at module load. inputSchema is draft
 // 2020-12 JSON Schema generated from the same zod shapes that validate
-// incoming calls, so what bots see is exactly what is enforced.
-export const TOOLS_LIST: Array<{ name: string; description: string; inputSchema: unknown }> = TOOLS.map((t) => ({
-  name: t.name,
-  description: t.description,
-  inputSchema: z.toJSONSchema(z.object(t.shape)),
-}));
+// incoming calls, so what bots see is exactly what is enforced. v2 tools
+// (connection_status, test_handoff and the work tools) join the same list:
+// they are additive and the 13 contractual v1 tools never change shape.
+import { isV2Tool, v2Handlers, V2_TOOLS } from "./v2tools.js";
+
+export const TOOLS_LIST: Array<{ name: string; description: string; inputSchema: unknown }> = [
+  ...TOOLS.map((t) => ({
+    name: t.name,
+    description: t.description,
+    inputSchema: z.toJSONSchema(z.object(t.shape)),
+  })),
+  ...V2_TOOLS.map((t) => ({
+    name: t.name,
+    description: t.description,
+    inputSchema: z.toJSONSchema(t.schema),
+  })),
+];

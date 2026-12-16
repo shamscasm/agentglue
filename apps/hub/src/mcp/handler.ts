@@ -158,7 +158,7 @@ async function dispatchMessage(msg: Record<string, unknown>, ctx: ToolContext): 
   }
 }
 
-export async function handleMcpRequest(request: Request, store: Store, baseUrl: string, eventStore?: EventStore): Promise<Response> {
+export async function handleMcpRequest(request: Request, store: Store, baseUrl: string, eventStore?: EventStore, connections?: import("../connections/store.js").ConnectionStore): Promise<Response> {
   if (request.method !== "POST") {
     // Stateless servers expose no standalone SSE stream and no session to delete.
     return httpError(405, "method_not_allowed", "POST only; this stateless MCP endpoint has no SSE stream or sessions");
@@ -174,7 +174,6 @@ export async function handleMcpRequest(request: Request, store: Store, baseUrl: 
     const err = HubError.unauthorized("unknown agent token");
     return httpError(err.status, err.code, err.message);
   }
-  await store.touchAgent(agent.id, nowIso());
 
   let payload: unknown;
   try {
@@ -202,12 +201,36 @@ export async function handleMcpRequest(request: Request, store: Store, baseUrl: 
 
   const workspace = await store.getWorkspace(agent.workspaceId);
   if (!workspace) return httpError(500, "internal", "workspace missing for agent");
-  const ctx: ToolContext = { store, agent, workspace, baseUrl, eventStore };
+  const ctx: ToolContext = { store, agent, workspace, baseUrl, eventStore, connections };
 
+  // Contact evidence is accounted per RPC, not per HTTP request, and only
+  // for signals that prove an alive client doing real work: a successful
+  // initialize or a tool call that actually ran. ping, tools/list,
+  // notifications, malformed payloads and rate-limited requests never move
+  // last_seen, so a bare tools/list cannot paint a false live badge.
+  const contact = { initialize: false, tool: false, inbox: false };
   const responses: JsonRpcResponse[] = [];
   for (const msg of messages) {
     const response = await dispatchMessage(msg as Record<string, unknown>, ctx);
-    if (response) responses.push(response);
+    if (response) {
+      responses.push(response);
+      const record = msg as Record<string, unknown>;
+      const failed = "error" in response && response.error !== undefined;
+      if (!failed && record.method === "initialize") contact.initialize = true;
+      if (!failed && record.method === "tools/call") {
+        contact.tool = true;
+        const params = record.params as Record<string, unknown> | undefined;
+        if (params?.name === "read_inbox" || params?.name === "pull_work") contact.inbox = true;
+      }
+    }
+  }
+  if (contact.initialize || contact.tool) {
+    const at = nowIso();
+    await store.touchAgent(agent.id, at);
+    if (connections) {
+      if (contact.inbox) await connections.markInboxCheck(agent.id, at);
+      else await connections.markToolUse(agent.id, at);
+    }
   }
 
   if (responses.length === 0) {

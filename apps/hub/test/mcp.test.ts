@@ -134,8 +134,9 @@ describe("protocol handshake", () => {
   it("lists all 13 tools with object input schemas", async () => {
     const reply = await rpc(alphaPath(), "tools/list");
     const tools = reply.json.result.tools;
-    expect(tools).toHaveLength(13);
-    expect(tools.map((t: { name: string }) => t.name)).toEqual(TOOL_NAMES);
+    expect(tools.length).toBeGreaterThanOrEqual(13);
+    const names = tools.map((t: { name: string }) => t.name);
+    for (const name of TOOL_NAMES) expect(names).toContain(name);
     for (const tool of tools) {
       expect(tool.inputSchema.type).toBe("object");
       expect(typeof tool.description).toBe("string");
@@ -215,9 +216,11 @@ describe("authentication", () => {
     expect(payload.agent.name).toBe("alpha");
   });
 
-  it("updates lastSeenAt on requests", async () => {
+  it("updates lastSeenAt on real work but not on ping", async () => {
     expect((await store.getAgent(alphaId))!.lastSeenAt).toBeNull();
     await rpc(alphaPath(), "ping");
+    expect((await store.getAgent(alphaId))!.lastSeenAt).toBeNull();
+    await rpc(alphaPath(), "initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "t", version: "0" } });
     expect((await store.getAgent(alphaId))!.lastSeenAt).not.toBeNull();
   });
 });

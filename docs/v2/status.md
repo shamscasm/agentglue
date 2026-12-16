@@ -9,7 +9,7 @@ Legend: DONE = implemented and locally verified, WIP = in progress, BLOCKED = ex
 | Ticket | State | Evidence |
 |---|---|---|
 | 00 Baseline | DONE | golden path 0.3s local vs test worker, self-cleanup confirmed; production and unknown remote hosts refused (harness exits 2); wrangler.test.toml isolated config; v1 fixture seeds through real routes |
-| 01 Evidence | PENDING | |
+| 01 Evidence | DONE | 203/203 tests, typecheck clean; smoke pass live on test worker: backfill of 2 legacy identities without recreation, no verified capability inherited, tools/list does not move last_seen, echo probe confirmed exactly once over real MCP (start/sent/echo/confirm, 3 receipts), wrong actor/marker/replay all rejected; harness golden path passes 0.2s |
 | 02 Return path | PENDING | |
 | 03 Delivery | PENDING | |
 | 03A Automatic transport | PENDING | |
@@ -21,6 +21,20 @@ Legend: DONE = implemented and locally verified, WIP = in progress, BLOCKED = ex
 | 07 Local sessions | PENDING | |
 | 08 Missions | PENDING | |
 | 09 Repeat | PENDING | |
+
+## Extended scope (follow-up requirements, merged 15 Dec 2026)
+
+New requirements extend every ticket rather than replacing the plan:
+
+- Provider-agnostic core: adapter registry must cover Gemini, Cursor, OpenClaw, OpenCode, custom and self-hosted agents beside the existing set; adding a provider must not touch the orchestration engine.
+- Collaboration modes: peer, lead, automatic and per-mission coordinator selection; nested delegation preserving original requester and return destination.
+- Delivery states: connected, automatically reachable, scheduled, available on next turn, on request, offline, waiting for pickup, processing, completed. Proof target: two reference agents exchanging work with polling disabled and dashboard closed.
+- Universal connection UX: two or three interactions for returning-user flows, single copyable instruction, capability detection, advanced details hidden, reusable wizard driven by the provider registry.
+- Design system extended across every surface (landing, auth, onboarding, dashboard, missions, reviews, settings, docs, empty/loading/error states, mobile).
+- Landing page redesign with interactive collaboration demo, integration directory with per-provider detail pages.
+- Additional acceptance tests: workspace without ChatGPT, without a lead, non-OpenAI pair exchange, per-mission coordinator switching, requester receives final result, unavailable agent does not block unrelated work, adapter addition isolation, tenant isolation, cross-device recovery, cohesive design, mobile journey, graceful degradation.
+
+Tracking rows for these appear inside tickets 03 through 09 rather than as separate tickets, since the plan already covers the substrate.
 
 ## External checks pending (cannot run locally)
 
@@ -40,3 +54,10 @@ Legend: DONE = implemented and locally verified, WIP = in progress, BLOCKED = ex
 - evidence: PASS 0.3s, workspace self-deleted; `node examples/harness/run.mjs https://hub.agentglue.workers.dev` refused with exit 2 before any writes
 - files: apps/hub/wrangler.test.toml, apps/hub/package.json scripts, examples/harness/run.mjs allowlist, examples/harness/fixtures/v1-populated.mjs, docs/v2/{decisions,status}.md, apps/dashboard/public/photos/agentglue-sky.png (extracted from approved HTML)
 - risks: none open
+
+### ticket 01, 15 Dec 2026
+- commands: `npx vitest run` (203/203), smoke script /tmp/v2-smoke.mjs against local test worker port 8788
+- evidence: connections endpoint backfills legacy identities deterministically (cn_legacy_ ids, state active, verifiedMode null, rerun idempotent); last_seen untouched by ping/tools/list, moves on initialize/tools/call; probe lifecycle start -> sent -> echo -> confirm with 3 receipts, replay and wrong-actor and wrong-marker all rejected; plaintext marker consumed at echo
+- files: migrations 0003_accounts.sql + 0004_connect.sql, packages/protocol, apps/hub/src/connections/{store,status,probes}.ts, apps/hub/src/mcp/v2tools.ts, apps/hub/src/api/v2.ts, test/connections.test.ts, test/testD1.ts extraction
+- incident: edited 0004 after local apply required local D1 reset; production untouched, migrations are additive
+- risks: probe markers sit in plaintext column briefly (diagnostic-only tokens); credential-grade encryption lands in ticket 04 secrets work
