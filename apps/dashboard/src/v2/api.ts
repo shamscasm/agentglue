@@ -17,11 +17,17 @@ export type ConnectionStatus = {
   id: string;
   agentId: string;
   agentName: string;
-  platform: string;
-  wakeKind: string;
+  surface: string;
   state: string;
-  evidence: { label: string; detail: string; freshness: string | null } | null;
-  automatic: boolean;
+  requestedMode: string;
+  verifiedMode: string | null;
+  evidence: {
+    label: string;
+    detail: string;
+    freshness: string | null;
+    verification: "verified" | "unverified";
+    reachability: "automatic" | "manual" | "unknown";
+  } | null;
 };
 
 export type ApiProblem = { error: { code: string; message: string } };
@@ -139,7 +145,7 @@ export const v2 = {
 export const legacy = {
   workspace: (wid: string, key?: string | null) => request<{ id: string; name: string; mode: string; status: string }>(`/api/workspaces/${wid}`, {}, key),
   agents: (wid: string, key?: string | null) =>
-    request<{ id: string; name: string; platform: string; status: string }[]>(`/api/workspaces/${wid}/agents`, {}, key),
+    request<{ id: string; name: string; platform: string; status: string; lastSeenAt: string | null }[]>(`/api/workspaces/${wid}/agents`, {}, key),
   threads: (wid: string, key?: string | null) =>
     request<{ id: string; subject: string; createdAt: string }[]>(`/api/workspaces/${wid}/threads`, {}, key),
   tasks: (wid: string, key?: string | null) =>
@@ -155,7 +161,7 @@ export const legacy = {
   answerQuestion: (wid: string, id: string, answer: string, key?: string | null) =>
     request(`/api/workspaces/${wid}/questions/${id}/answer`, { method: "POST", body: JSON.stringify({ answer }) }, key),
   createAgent: (wid: string, input: { name: string; platform: string; wake: { kind: string } }, key?: string | null) =>
-    request<{ agent: { id: string; token: string } }>(`/api/workspaces/${wid}/agents`, { method: "POST", body: JSON.stringify(input) }, key),
+    request<{ agent: { id: string; name: string }; token: string; mcpUrl: string }>(`/api/workspaces/${wid}/agents`, { method: "POST", body: JSON.stringify(input) }, key),
   postObjective: (wid: string, input: { subject: string; body: string; toAgentId?: string }, key?: string | null) =>
     request<{ thread: { id: string } }>(`/api/workspaces/${wid}/messages`, { method: "POST", body: JSON.stringify(input) }, key),
 };

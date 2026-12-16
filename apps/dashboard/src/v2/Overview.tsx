@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { legacy, v2 } from "./api.js";
-import { platformIcon, wakeLabel, type Page, type WorkspaceData } from "./Shell.js";
+import { platformIcon, type Page, type WorkspaceData } from "./Shell.js";
 
 // Overview carries the hero, the objective composer and the team tiles. The
 // composer autosaves a server-side draft and posts objectives as real owner
@@ -168,7 +168,7 @@ function Home({
           {tiles.map((agent) => {
             const icon = platformIcon(agent.platform);
             const conn = connectionByAgent.get(agent.id);
-            const stateLabel = conn?.evidence?.label ?? (conn ? wakeLabel(conn.wakeKind) : "On request");
+            const stateLabel = conn?.evidence?.label ?? "Waiting for first contact";
             return (
               <div key={agent.id} className="v2-person v2-glass">
                 <span className="v2-ico">{icon ? <img src={icon} alt="" /> : agent.name[0]}</span>

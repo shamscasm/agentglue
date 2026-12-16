@@ -315,6 +315,12 @@
 .v2-badge.blue { color: #354a94; background: #e6eaff; }
 .v2-badge.green { color: #15644e; background: #dff6ed; }
 .v2-badge.grey { color: #5a6478; background: #e9edf5; }
+.v2-badge.amber {
+  background: rgba(170, 110, 20, 0.12);
+  color: #8a5a10;
+  border: 1px solid rgba(170, 110, 20, 0.25);
+}
+
 
 .v2-primary {
   color: white;
@@ -494,3 +500,42 @@
 }
 .v2-shell input::placeholder { color: #53607a; }
 .v2-ico { color: #343569; font-weight: 700; }
+
+/* connection wizard guide phases */
+.v2-steps {
+  margin: 12px 0 0;
+  padding-left: 20px;
+  color: var(--ink-2, #31405f);
+  font-size: 14px;
+  line-height: 1.55;
+}
+.v2-steps li {
+  margin-bottom: 8px;
+}
+.v2-note {
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--ink-3, #5a6a8c);
+  background: rgba(70, 100, 160, 0.07);
+  border: 1px solid rgba(70, 100, 160, 0.14);
+  border-radius: 10px;
+  padding: 10px 12px;
+}
+.v2-promptbox {
+  margin: 12px 0;
+  max-height: 220px;
+  overflow: auto;
+  background: rgba(16, 30, 60, 0.05);
+  border: 1px solid rgba(70, 100, 160, 0.16);
+  border-radius: 10px;
+  padding: 12px 14px;
+}
+.v2-promptbox pre {
+  margin: 0;
+  font-family: inherit;
+  font-size: 13px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-word;
+  color: var(--ink-2, #31405f);
+}

@@ -1,4 +1,5 @@
-import { HubError, nowIso, RATE_LIMIT_PER_MINUTE, SERVER_INSTRUCTIONS, type Store } from "@agentglue/shared";
+import { HubError, nowIso, RATE_LIMIT_PER_MINUTE, type Store } from "@agentglue/shared";
+import { TEAMMATE_INSTRUCTIONS } from "@agentglue/protocol";
 import {
   httpError,
   INTERNAL_ERROR,
@@ -83,7 +84,7 @@ function initializeResult(params: unknown): unknown {
     protocolVersion: negotiateProtocolVersion(requested),
     capabilities: { tools: {}, events: {} },
     serverInfo: SERVER_INFO,
-    instructions: SERVER_INSTRUCTIONS,
+    instructions: TEAMMATE_INSTRUCTIONS,
   };
 }
 
@@ -158,6 +159,16 @@ async function dispatchMessage(msg: Record<string, unknown>, ctx: ToolContext): 
   }
 }
 
+// RFC 9728 discovery: a 401 tells the client where the protected resource
+// metadata lives, and the scope hint keeps authorization requests minimal.
+function withWwwAuthenticate(response: Response, request: Request): Response {
+  const origin = new URL(request.url).origin;
+  const metadata = `${origin}/.well-known/oauth-protected-resource/mcp`;
+  const headers = new Headers(response.headers);
+  headers.set("WWW-Authenticate", `Bearer realm="agentglue", resource_metadata="${metadata}", scope="agent"`);
+  return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
+}
+
 export async function handleMcpRequest(request: Request, store: Store, baseUrl: string, eventStore?: EventStore, connections?: import("../connections/store.js").ConnectionStore, work?: import("../work/store.js").WorkStore, routeWork?: ToolContext["routeWork"], missions?: ToolContext["missions"], db?: D1Database): Promise<Response> {
   if (request.method !== "POST") {
     // Stateless servers expose no standalone SSE stream and no session to delete.
@@ -167,12 +178,12 @@ export async function handleMcpRequest(request: Request, store: Store, baseUrl: 
   const token = extractToken(request);
   if (!token) {
     const err = HubError.unauthorized("missing agent token; use /mcp/<token> or Authorization: Bearer agt_...");
-    return httpError(err.status, err.code, err.message);
+    return withWwwAuthenticate(httpError(err.status, err.code, err.message), request);
   }
   const agent = await store.getAgentByToken(token);
   if (!agent) {
     const err = HubError.unauthorized("unknown agent token");
-    return httpError(err.status, err.code, err.message);
+    return withWwwAuthenticate(httpError(err.status, err.code, err.message), request);
   }
 
   let payload: unknown;

@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { legacy, v2 } from "./api.js";
-import { platformIcon, wakeLabel, type WorkspaceData } from "./Shell.js";
+import { platformIcon, type WorkspaceData } from "./Shell.js";
 import { timeAgo } from "./Overview.js";
 
 // Agents lists every connected assistant with its honest reachability state.
@@ -110,7 +110,7 @@ function AgentRow({
   const [testResult, setTestResult] = useState<string | null>(null);
   const conn = data.connections.find((c) => c.agentId === agent.id);
   const icon = platformIcon(agent.platform);
-  const stateLabel = conn?.evidence?.label ?? (conn ? wakeLabel(conn.wakeKind) : "On request");
+  const stateLabel = conn?.evidence?.label ?? "Waiting for first contact";
 
   const testWake = async () => {
     setTesting(true);
@@ -142,7 +142,13 @@ function AgentRow({
             </small>
           </span>
         </span>
-        <span className={`v2-badge ${agent.status === "active" ? "green" : "grey"}`}>{agent.status === "active" ? "Connected" : agent.status}</span>
+        {agent.status !== "active" ? (
+          <span className="v2-badge grey">{agent.status}</span>
+        ) : conn?.evidence?.verification === "verified" ? (
+          <span className="v2-badge green">Verified</span>
+        ) : (
+          <span className="v2-badge amber">Unverified</span>
+        )}
       </button>
       {open ? (
         <div style={{ marginTop: 14 }}>
@@ -157,7 +163,13 @@ function AgentRow({
           ) : null}
           <div className="v2-row">
             <b style={{ fontWeight: 560 }}>Delivery</b>
-            <small>{conn?.automatic ? "The hub can reach this agent without waiting for it to ask." : "This agent checks in when it can. Work waits safely in its inbox until then."}</small>
+            <small>
+              {conn?.evidence?.reachability === "automatic"
+                ? "The hub can reach this agent without waiting for it to ask."
+                : conn?.evidence?.reachability === "manual"
+                  ? "This agent picks up work when it checks in. Work waits safely in its inbox until then."
+                  : "No delivery evidence yet. Work waits safely in the inbox either way."}
+            </small>
           </div>
           <div className="v2-row-flex" style={{ marginTop: 12 }}>
             <button className="v2-act" onClick={() => void testWake()} disabled={testing}>

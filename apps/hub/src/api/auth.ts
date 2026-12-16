@@ -264,7 +264,17 @@ export function createAuthRouter(deps: AuthRouteDeps): Hono<{ Bindings: Env }> {
       return err(400, "validation", "body must be JSON");
     }
     const client = await registerClient(db, { clientName: body.client_name, redirectUris: body.redirect_uris });
-    return json(201, client);
+    // RFC 7591 shape: the client reads its id, the echo of what was accepted
+    // and the grant types it may use. public clients authenticate with none.
+    return json(201, {
+      client_id: client.client_id,
+      client_name: client.client_name,
+      redirect_uris: client.redirect_uris,
+      client_id_issued_at: Math.floor(Date.now() / 1000),
+      grant_types: ["authorization_code"],
+      response_types: ["code"],
+      token_endpoint_auth_method: "none",
+    });
   });
 
   // The authorization endpoint validates the request then renders a minimal
@@ -288,16 +298,55 @@ export function createAuthRouter(deps: AuthRouteDeps): Hono<{ Bindings: Env }> {
       .all<{ workspace_id: string; name: string }>();
     const workspaces = (memberships.results ?? []).map((m) => `<option value="${m.workspace_id}">${escapeHtml(m.name)}</option>`).join("");
     const hidden = (name: string, value: string) => `<input type="hidden" name="${name}" value="${escapeHtml(value)}">`;
+    // the client name becomes the platform hint and the default agent name,
+    // so a connector installed from ChatGPT reads as ChatGPT on the roster
+    // rather than as a generic custom agent
+    const clientRow = await db.prepare("SELECT client_name FROM oauth_clients WHERE id = ?").bind(parsed.clientId).first<{ client_name: string }>();
+    const clientName = clientRow?.client_name ?? "";
+    const platformHint = /chatgpt|openai/i.test(clientName) ? "chatgpt" : /claude/i.test(clientName) ? "claude" : /grok|xai/i.test(clientName) ? "grok" : /muse|meta/i.test(clientName) ? "muse" : "custom";
+    const defaultName = clientName ? `${clientName}` : "";
     const html = `<!doctype html><html><head><meta charset="utf-8"><title>Approve agent access</title><meta name="viewport" content="width=device-width,initial-scale=1">
-<style>body{font-family:system-ui,sans-serif;max-width:480px;margin:64px auto;padding:0 20px;color:#131E36}label{display:block;margin:14px 0 6px;font-weight:600}input,select{width:100%;padding:10px;border:1px solid #c9d4e8;border-radius:8px;font-size:15px}button{margin-top:20px;padding:12px 20px;border:0;border-radius:8px;background:#103A80;color:#fff;font-size:15px;cursor:pointer}.note{color:#495672;font-size:14px;margin-top:8px}</style></head><body>
+<style>body{font-family:system-ui,sans-serif;max-width:480px;margin:64px auto;padding:0 20px;color:#131E36}label{display:block;margin:14px 0 6px;font-weight:600}input,select{width:100%;padding:10px;border:1px solid #c9d4e8;border-radius:8px;font-size:15px}button{margin-top:20px;padding:12px 20px;border:0;border-radius:8px;background:#103A80;color:#fff;font-size:15px;cursor:pointer}.note{color:#495672;font-size:14px;margin-top:8px}#existing-wrap{display:none}</style></head><body>
 <h1>Connect an agent</h1>
-<p class="note">An application is asking to join one of your AgentGlue teams as an agent. It will see only the team you choose and can be disconnected any time.</p>
+<p class="note">${clientName ? escapeHtml(clientName) : "An application"} is asking to join one of your AgentGlue teams as an agent. It will see only the team you choose and can be disconnected any time.</p>
 <form method="POST" action="/oauth/authorize/approve">
-${hidden("client_id", parsed.clientId)}${hidden("redirect_uri", parsed.redirectUri)}${hidden("state", parsed.state)}${hidden("scope", parsed.scope)}${parsed.codeChallenge ? hidden("code_challenge", parsed.codeChallenge) : ""}
+${hidden("client_id", parsed.clientId)}${hidden("redirect_uri", parsed.redirectUri)}${hidden("state", parsed.state)}${hidden("scope", parsed.scope)}${parsed.codeChallenge ? hidden("code_challenge", parsed.codeChallenge) : ""}${hidden("platform_hint", platformHint)}
 <label for="workspace">Team</label><select id="workspace" name="workspace_id">${workspaces}</select>
-<label for="agent_name">Agent name</label><input id="agent_name" name="agent_name" required minlength="1" maxlength="60" placeholder="e.g. Doggie">
+<div id="existing-wrap"><label for="existing_agent">Reconnect an existing agent</label><select id="existing_agent" name="existing_agent_id"><option value="">Create a new agent</option></select></div>
+<div id="name-wrap"><label for="agent_name">Agent name</label><input id="agent_name" name="agent_name" required minlength="1" maxlength="60" value="${escapeHtml(defaultName)}" placeholder="e.g. Doggie"></div>
 <button type="submit">Approve access</button>
-</form></body></html>`;
+</form>
+<script>
+var ws = document.getElementById("workspace");
+var wrap = document.getElementById("existing-wrap");
+var sel = document.getElementById("existing_agent");
+var nameWrap = document.getElementById("name-wrap");
+var nameInput = document.getElementById("agent_name");
+async function loadAgents() {
+  sel.innerHTML = '<option value="">Create a new agent</option>';
+  wrap.style.display = "none";
+  try {
+    var res = await fetch("/api/workspaces/" + encodeURIComponent(ws.value) + "/agents", { credentials: "same-origin" });
+    if (!res.ok) return;
+    var agents = await res.json();
+    if (!agents.length) return;
+    for (var i = 0; i < agents.length; i++) {
+      var opt = document.createElement("option");
+      opt.value = agents[i].id;
+      opt.textContent = agents[i].name + " (" + agents[i].platform + ")";
+      sel.appendChild(opt);
+    }
+    wrap.style.display = "block";
+  } catch (e) { /* the create-new path always works without the list */ }
+}
+sel.addEventListener("change", function() {
+  var reconnecting = sel.value !== "";
+  nameWrap.style.display = reconnecting ? "none" : "block";
+  nameInput.required = !reconnecting;
+});
+ws.addEventListener("change", loadAgents);
+loadAgents();
+</script></body></html>`;
     return new Response(html, { status: 200, headers: { "content-type": "text/html; charset=utf-8" } });
   });
 
@@ -310,19 +359,31 @@ ${hidden("client_id", parsed.clientId)}${hidden("redirect_uri", parsed.redirectU
     const state = String(form.get("state") ?? "");
     const workspaceId = String(form.get("workspace_id") ?? "");
     const agentName = String(form.get("agent_name") ?? "").trim();
+    const existingAgentId = String(form.get("existing_agent_id") ?? "").trim();
+    const platformHint = String(form.get("platform_hint") ?? "custom").slice(0, 40) || "custom";
     const codeChallenge = form.get("code_challenge") ? String(form.get("code_challenge")) : undefined;
-    if (!clientId || !redirectUri || !workspaceId || !agentName) return err(400, "validation", "missing approval fields");
+    if (!clientId || !redirectUri || !workspaceId || (!agentName && !existingAgentId)) return err(400, "validation", "missing approval fields");
     if (!(await validateClientRedirect(db, clientId, redirectUri))) return err(400, "validation", "redirect_uri mismatch");
     // the chosen workspace must be one the owner actually belongs to
     const membership = await db.prepare("SELECT 1 as ok FROM memberships WHERE owner_id = ? AND workspace_id = ? AND status = 'active'").bind(owner.ownerId, workspaceId).first();
     if (!membership) return err(403, "forbidden", "not your workspace");
-    // create the agent identity now; the client mints its token at exchange
-    const agent = await store.createAgent(workspaceId, { name: agentName, platform: "custom" });
+    // reconnection binds the grant to an agent that already belongs to this
+    // workspace; the token rotation at exchange is what gives it fresh
+    // credentials. otherwise the approval creates a new identity.
+    let agentId: string;
+    if (existingAgentId) {
+      const existing = await db.prepare("SELECT id FROM agents WHERE id = ? AND workspace_id = ?").bind(existingAgentId, workspaceId).first();
+      if (!existing) return err(400, "validation", "that agent does not belong to this team");
+      agentId = existingAgentId;
+    } else {
+      const agent = await store.createAgent(workspaceId, { name: agentName, platform: platformHint });
+      agentId = agent.agent.id;
+    }
     const code = await issueCode(db, {
       clientId,
       ownerId: owner.ownerId,
       workspaceId,
-      agentId: agent.agent.id,
+      agentId,
       scopes: ["agent"],
       redirectUri,
       codeChallenge,

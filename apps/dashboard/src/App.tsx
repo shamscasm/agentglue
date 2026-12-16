@@ -94,6 +94,16 @@ export default function App() {
         setBoot({ kind: "shell", session: null, legacy: stored, workspaceId: stored.workspaceId });
         return;
       }
+      // an oauth consent redirect interrupted by sign-in: the server sent us
+      // here with signin=required and the return_to pointing back at the
+      // authorize url. starting sign-in immediately is the whole point of
+      // the round trip; losing it would strand connector installations.
+      const params = new URLSearchParams(window.location.search);
+      if (params.get("signin") === "required" && params.get("return_to")) {
+        const { startGoogleSignIn } = await import("./v2/signin.js");
+        startGoogleSignIn(params.get("return_to") ?? undefined);
+        return;
+      }
       setBoot({ kind: "landing" });
     })();
   }, []);

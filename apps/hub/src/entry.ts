@@ -54,6 +54,45 @@ const app = new Hono<{ Bindings: Env }>();
 
 app.get("/healthz", (c) => c.json({ ok: true, name: c.env.HUB_NAME ?? "agentglue" }));
 
+// OAuth discovery for MCP clients. RFC 9728 protected resource metadata says
+// which authorization server guards the resource; RFC 8414 authorization
+// server metadata says how to register, authorize and exchange. Both are
+// static documents derived from the request origin so every environment
+// serves its own truth. The well-known is served at both the bare suffix and
+// the mcp-suffixed variant because clients implement either construction.
+const oauthMetadata = (c: Context<{ Bindings: Env }>) => {
+  const origin = new URL(c.req.url).origin;
+  return {
+    resource: `${origin}/mcp`,
+    authorization_servers: [origin],
+    scopes_supported: ["agent"],
+    bearer_methods_supported: ["header"],
+    resource_documentation: "https://github.com/shamscasm/agentglue",
+  };
+};
+const asMetadata = (c: Context<{ Bindings: Env }>) => {
+  const origin = new URL(c.req.url).origin;
+  return {
+    issuer: origin,
+    authorization_endpoint: `${origin}/oauth/authorize`,
+    token_endpoint: `${origin}/oauth/token`,
+    registration_endpoint: `${origin}/oauth/register`,
+    scopes_supported: ["agent"],
+    response_types_supported: ["code"],
+    grant_types_supported: ["authorization_code"],
+    token_endpoint_auth_methods_supported: ["none"],
+    code_challenge_methods_supported: ["S256"],
+  };
+};
+const metadataHeaders = { "content-type": "application/json", "cache-control": "public, max-age=300", "access-control-allow-origin": "*" };
+app.get("/.well-known/oauth-protected-resource", (c) => c.json(oauthMetadata(c), 200, metadataHeaders));
+app.get("/.well-known/oauth-protected-resource/mcp", (c) => c.json(oauthMetadata(c), 200, metadataHeaders));
+app.get("/.well-known/oauth-authorization-server", (c) => c.json(asMetadata(c), 200, metadataHeaders));
+// some clients implement CORS preflight on discovery documents
+app.options("/.well-known/oauth-protected-resource", (c) => new Response(null, { status: 204, headers: { "access-control-allow-origin": "*", "access-control-allow-methods": "GET, OPTIONS" } }));
+app.options("/.well-known/oauth-protected-resource/mcp", (c) => new Response(null, { status: 204, headers: { "access-control-allow-origin": "*", "access-control-allow-methods": "GET, OPTIONS" } }));
+app.options("/.well-known/oauth-authorization-server", (c) => new Response(null, { status: 204, headers: { "access-control-allow-origin": "*", "access-control-allow-methods": "GET, OPTIONS" } }));
+
 // MCP endpoint: token in path or bearer header. The handler 405s non-POST itself.
 app.all("/mcp", (c) =>
   (() => {

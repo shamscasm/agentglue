@@ -6,6 +6,43 @@ import type { ConnectionProjection, DeliveryMode } from "@agentglue/protocol";
 import type { Store } from "@agentglue/shared";
 import type { ConnectionStore, ConnectionRow } from "./store.js";
 
+// The honest evidence block, computed only from recorded observations. The
+// dashboard must never invent a reachability state the records cannot
+// support:
+//   verified: a real authenticated round trip happened. Tool use is the
+//     strongest signal; the pairing verifier counts too.
+//   automatic: a route proved unattended delivery (a verified wake mode).
+//     Nothing else qualifies, however plausible it sounds.
+//   manual: the agent reads its inbox or uses tools when its human asks.
+//   unknown: no evidence either way yet.
+function evidenceFor(row: ConnectionRow): { label: string; detail: string; freshness: string | null; verification: "verified" | "unverified"; reachability: "automatic" | "manual" | "unknown" } {
+  const verified = Boolean(row.verified_at ?? row.last_tool_at);
+  const freshness = row.last_tool_at ?? row.last_inbox_at ?? null;
+  const reachability = row.verified_mode && row.verified_mode !== "on_request" ? "automatic" : row.last_inbox_at || row.last_tool_at ? "manual" : "unknown";
+  if (row.state === "revoked") {
+    return { label: "Disconnected", detail: "This connection was revoked and no longer receives work.", freshness, verification: verified ? "verified" : "unverified", reachability: "unknown" };
+  }
+  if (!verified) {
+    return {
+      label: "Waiting for first contact",
+      detail: "Credentials exist but the agent has not used them yet. Nothing is verified until the first authenticated round trip.",
+      freshness,
+      verification: "unverified",
+      reachability: "unknown",
+    };
+  }
+  if (reachability === "automatic") {
+    return { label: "Verified, automatically reachable", detail: "Authenticated tool use observed, and a delivery route proved the hub can reach this agent without waiting for it to ask.", freshness, verification: "verified", reachability };
+  }
+  return {
+    label: "Verified, reachable when active",
+    detail: "Authenticated tool use observed. This agent picks up work when it checks in; the hub cannot interrupt it between sessions.",
+    freshness,
+    verification: "verified",
+    reachability: "manual",
+  };
+}
+
 function project(row: ConnectionRow, agentName: string): ConnectionProjection {
   return {
     id: row.id,
@@ -22,6 +59,7 @@ function project(row: ConnectionRow, agentName: string): ConnectionProjection {
     verifiedAt: row.verified_at,
     generation: row.generation,
     repair: row.state === "repair" ? "Connection needs attention" : null,
+    evidence: evidenceFor(row),
   };
 }
 

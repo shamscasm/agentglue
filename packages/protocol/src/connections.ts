@@ -25,6 +25,15 @@ export const connectionProjection = z.object({
   verifiedAt: z.string().nullable(),
   generation: z.number().int(),
   repair: z.string().nullable(),
+  evidence: z
+    .object({
+      label: z.string(),
+      detail: z.string(),
+      freshness: z.string().nullable(),
+      verification: z.enum(["verified", "unverified"]),
+      reachability: z.enum(["automatic", "manual", "unknown"]),
+    })
+    .optional(),
 });
 export type ConnectionProjection = z.infer<typeof connectionProjection>;
 
