@@ -4,7 +4,6 @@
 // Adding a runtime never touches the bridge core: implement the interface
 // and append to the list.
 
-import { accessSync } from "node:fs";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { homedir } from "node:os";
@@ -54,33 +53,69 @@ const shellRuntime = {
   },
 };
 
-// devin local runtime: present only when the devin cli is actually installed.
-// detection is honest evidence; when absent the bridge reports the runtime
-// missing rather than fabricating capability.
+// devin runtime: dispatches work into a real Devin session through the v3
+// API. detection is explicit configuration, never assumption: the api key
+// and org id must be set in the bridge config by the operator, which is the
+// same credential scope the hub wake adapter uses. the session receives a
+// self-contained prompt: the brief plus the exact completion call, so it can
+// finish the work and report back through the hub with no further bridge
+// involvement. completion is asynchronous by design: execute returns
+// dispatched rather than a result, and the session's own complete_task call
+// closes the loop.
 const devinRuntime = {
   id: "devin-local",
   label: "Devin on this device",
   kind: "provider",
   detect() {
-    try {
-      accessSync(join(homedir(), ".devin"));
-      return true;
-    } catch {
-      try {
-        accessSync("/Applications/Devin.app");
-        return true;
-      } catch {
-        return false;
-      }
-    }
+    const cfg = devinRuntime.config;
+    return Boolean(cfg?.apiKey && cfg?.orgId);
   },
+  config: null,
   capabilities() {
-    return this.detect() ? ["code.implement", "code.review"] : [];
+    return this.detect() ? ["code.implement", "code.review", "research", "general"] : [];
   },
-  async execute() {
-    // honest boundary: dispatching work into a devin session requires the
-    // devin cli contract, which is verified per host version before use.
-    return { ok: false, reason: "devin local dispatch is not yet verified on this host; use cloud pairing instead" };
+  // execute needs the bridge context (hub url, token, agent identity) to
+  // build the completion instructions. injected fetch keeps tests offline.
+  async execute(task, context = {}) {
+    const cfg = this.config;
+    if (!cfg?.apiKey || !cfg?.orgId) {
+      return { ok: false, reason: "devin runtime is not configured: set devin.apiKey and devin.orgId in the bridge config" };
+    }
+    if (!context.hubUrl || !context.token || !task.taskId) {
+      return { ok: false, reason: "devin dispatch needs the hub url, the agent token and a task id to build completion instructions" };
+    }
+    const doFetch = context.fetchImpl ?? fetch;
+    const briefText = typeof task.input?.brief === "string" ? task.input.brief : typeof task.brief === "string" ? task.brief : "";
+    const completionEndpoint = `${context.hubUrl}/mcp/${context.token}`;
+    const prompt = [
+      `[agentglue] You are ${context.agentName ?? "an agent"}, acting through the agentglue team hub.`,
+      `Task: ${task.title}`,
+      briefText ? `Brief: ${briefText.slice(0, 900)}` : null,
+      "",
+      "Do the work now, in this session. When finished, report the result with one HTTPS request:",
+      `POST ${completionEndpoint}`,
+      'content-type: application/json',
+      `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"complete_task","arguments":{"taskId":"${task.taskId}","result":"<your result>"}}}`,
+      "If you cannot do the work, use the same shape with update_task, status blocked, and a note naming the blocker.",
+      "Do not stop before completing or blocking the task.",
+    ].filter((line) => line !== null).join("\n").slice(0, 1900);
+    const org = encodeURIComponent(cfg.orgId);
+    let res;
+    try {
+      res = await doFetch(`https://api.devin.ai/v3/organizations/${org}/sessions`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${cfg.apiKey}`, "content-type": "application/json" },
+        body: JSON.stringify({ prompt }),
+      });
+    } catch (err) {
+      return { ok: false, reason: `devin api unreachable: ${err.message}` };
+    }
+    if (!res.ok) {
+      return { ok: false, reason: `devin api refused the session: ${res.status}` };
+    }
+    // dispatched: the session completes the task through the hub itself.
+    // the bridge neither completes nor blocks the task from here.
+    return { ok: true, dispatched: true, result: null };
   },
 };
 
@@ -94,12 +129,18 @@ const testMode = process.env.AGENTGLUE_TEST_MODE === "1";
 
 export const runtimes = testMode ? [echoRuntime, shellRuntime, devinRuntime] : [shellRuntime, devinRuntime];
 
-export function pickRuntime(task) {
+export function pickRuntime(task, config) {
+  if (config?.devin) devinRuntime.config = config.devin;
   const needs = task.input?.runtime;
   if (needs) return runtimes.find((rt) => rt.id === needs && rt.detect()) ?? null;
-  const real = runtimes.find((rt) => rt.kind !== "test" && rt.detect() && rt.capabilities().length > 0);
+  // prefer a real assistant runtime over plain shell: an assistant can start
+  // a genuine turn, the shell can only run allowlisted binaries.
+  const preferred = [devinRuntime, shellRuntime, ...runtimes.filter((rt) => rt !== devinRuntime && rt !== shellRuntime && rt.kind !== "test")];
+  const real = preferred.find((rt) => rt.detect() && rt.capabilities().length > 0);
   if (real) return real;
   // outside test mode there is no fallback pretender: the caller reports the
   // missing receiver instead of accepting work it cannot do.
   return testMode ? echoRuntime : null;
 }
+
+export { devinRuntime };

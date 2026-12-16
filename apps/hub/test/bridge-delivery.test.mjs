@@ -188,3 +188,53 @@ describe("bridge receiver core", () => {
     expect(calls).toContain("ack_work");
   });
 });
+
+describe("devin receiver runtime", () => {
+  it("is unavailable without explicit configuration and reports what is missing", async () => {
+    const { devinRuntime } = await import("../../bridge/src/runtimes.mjs");
+    const saved = devinRuntime.config;
+    devinRuntime.config = null;
+    expect(devinRuntime.detect()).toBe(false);
+    const outcome = await devinRuntime.execute({ title: "x", input: {} }, { hubUrl: base, token: "agt_x" });
+    expect(outcome.ok).toBe(false);
+    expect(outcome.reason).toContain("not configured");
+    devinRuntime.config = saved;
+  });
+
+  it("dispatches a self-contained prompt and returns dispatched, not a fabricated result", async () => {
+    const { devinRuntime } = await import("../../bridge/src/runtimes.mjs");
+    devinRuntime.config = { apiKey: "cog_test", orgId: "org_1" };
+    expect(devinRuntime.detect()).toBe(true);
+    let captured = null;
+    const fetchImpl = async (url, init) => {
+      captured = { url, body: JSON.parse(init.body), authorization: init.headers.authorization };
+      return { ok: true, status: 200 };
+    };
+    const outcome = await devinRuntime.execute(
+      { title: "reverse a string", input: {}, brief: "reverse the string abc123", taskId: "task_42" },
+      { hubUrl: base, token: "agt_secret", agentName: "beta", fetchImpl },
+    );
+    expect(outcome.dispatched).toBe(true);
+    expect(outcome.result).toBeNull();
+    expect(captured.url).toBe("https://api.devin.ai/v3/organizations/org_1/sessions");
+    expect(captured.authorization).toBe("Bearer cog_test");
+    // the prompt is self-contained: brief, task id and the completion call
+    expect(captured.body.prompt).toContain("reverse the string abc123");
+    expect(captured.body.prompt).toContain("task_42");
+    expect(captured.body.prompt).toContain("complete_task");
+    expect(captured.body.prompt).toContain(base);
+    devinRuntime.config = null;
+  });
+
+  it("an api refusal is an honest failure, never a silent swallow", async () => {
+    const { devinRuntime } = await import("../../bridge/src/runtimes.mjs");
+    devinRuntime.config = { apiKey: "cog_test", orgId: "org_1" };
+    const outcome = await devinRuntime.execute(
+      { title: "x", input: {}, taskId: "task_1" },
+      { hubUrl: base, token: "agt_x", fetchImpl: async () => ({ ok: false, status: 403 }) },
+    );
+    expect(outcome.ok).toBe(false);
+    expect(outcome.reason).toContain("403");
+    devinRuntime.config = null;
+  });
+});

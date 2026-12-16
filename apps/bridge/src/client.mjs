@@ -225,16 +225,23 @@ export class BridgeClient {
     if (!claim) return;
     log("claimed", taskId);
     const task = claim.task ?? { id: taskId, title: action.title ?? "untitled" };
-    const runtime = pickRuntime({ title: task.title, input: parseInput(task.brief) });
+    const runtime = pickRuntime({ title: task.title, input: parseInput(task.brief) }, this.config);
     if (!runtime) {
       // honest refusal: accepting work with no way to do it strands the
       // delegator. report what is missing instead of pretending.
       await this.callTool("update_task", { taskId, status: "blocked", note: "no runtime on this device can do this work; the bridge reports the gap instead of accepting it" }).catch(() => {});
       return;
     }
-    const outcome = await runtime.execute({ title: task.title, input: parseInput(task.brief) });
-    log("outcome", outcome.ok ? "ok" : "failed", "runtime", runtime.id);
-    if (outcome.ok) {
+    const outcome = await runtime.execute(
+      { title: task.title, input: parseInput(task.brief), brief: task.brief, taskId },
+      { hubUrl: this.config.hubUrl, token: this.config.token, agentName: this.config.agentId },
+    );
+    log("outcome", outcome.dispatched ? "dispatched" : outcome.ok ? "ok" : "failed", "runtime", runtime.id);
+    if (outcome.dispatched) {
+      // dispatch-and-trust: the session reports completion through the hub
+      // itself. the bridge neither completes nor blocks, and the runtime
+      // escalation sweep is the backstop if the session never reports.
+    } else if (outcome.ok) {
       await this.callTool("complete_task", { taskId, result: outcome.result }).catch((err) => log("complete error", err.message));
     } else {
       await this.callTool("update_task", { taskId, status: "blocked", note: `bridge runtime ${runtime.id}: ${outcome.reason}` }).catch(() => {});

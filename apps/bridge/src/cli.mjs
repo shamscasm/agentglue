@@ -109,10 +109,17 @@ switch (command) {
       console.log("not paired");
       break;
     }
+    // runtime detection is configuration-aware: the devin receiver is only
+    // available when the operator explicitly put credentials in the config.
+    if (config.devin) {
+      const { devinRuntime } = await import("./runtimes.mjs");
+      devinRuntime.config = config.devin;
+    }
     const identity = deviceIdentity();
     console.log(`hub: ${config.hubUrl}`);
     console.log(`agent: ${config.agentId}, paired ${config.pairedAt}`);
     console.log(`runtimes: ${identity.runtimes.map((rt) => `${rt.id}:${rt.available ? "available" : "missing"}`).join(" ")}`);
+    console.log(`devin receiver: ${config.devin?.apiKey && config.devin?.orgId ? "configured" : "not configured (set devin.apiKey and devin.orgId in bridge.json to enable)"}`);
     break;
   }
 
