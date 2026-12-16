@@ -288,7 +288,7 @@ export interface RoomDetail {
   revision: number;
   createdAt: string;
   objects: BoardObject[];
-  participants: { kind: string; id: string; role: string }[];
+  participants: { kind: string; id: string; role: string; name?: string }[];
 }
 
 export interface RoomChangeEntry {

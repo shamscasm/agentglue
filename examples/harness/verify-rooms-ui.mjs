@@ -168,6 +168,28 @@ check("council question visible", councilText.includes("which city first"));
 check("council proposal visible", councilText.includes("Toronto first"));
 check("synthesis with minority objections", councilText.includes("Vancouver in week three") && councilText.includes("Minority objections"));
 
+// timeline view: scrubbing replays the project's evolution
+await evaluate(`[...document.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Timeline")?.click()`);
+await sleep(1000);
+await shot("09-timeline");
+const timelineText = await evaluate(`[...document.querySelectorAll(".v2-paper")].map((p) => p.textContent).join(" ")`);
+check("timeline shows the event stream", timelineText.includes("scan competitor pricing"));
+check("timeline has the scrubber", await evaluate(`Boolean(document.querySelector("input[type=range]"))`));
+// scrub to an early position: late events vanish from the stream
+const earlySeq = await evaluate(`(() => {
+  const slider = document.querySelector("input[type=range]");
+  if (!slider) return null;
+  const min = Number(slider.min);
+  const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value").set;
+  setter.call(slider, String(min));
+  slider.dispatchEvent(new Event("input", { bubbles: true }));
+  return min;
+})()`);
+await sleep(600);
+const earlyText = await evaluate(`[...document.querySelectorAll(".v2-paper")].map((p) => p.textContent).join(" ")`);
+check("scrubbing back hides later events", earlySeq !== null && !earlyText.includes("Toronto agencies first"));
+await shot("10-timeline-scrubbed");
+
 const passed = results.filter((r) => r.ok).length;
 console.log(`\n${passed}/${results.length} rooms UI checks passed`);
 process.exit(passed === results.length ? 0 : 1);

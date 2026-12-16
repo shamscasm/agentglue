@@ -389,10 +389,86 @@ function WorkView({ objects }: { objects: BoardObject[] }) {
   );
 }
 
+interface ReplayEntry {
+  seq: number;
+  kind: string;
+  objectId: string | null;
+  body: string;
+  authorKind: string;
+  status: string;
+  at: string;
+}
+
+function Timeline({ entries, names }: { entries: ReplayEntry[]; names: Map<string, string> }) {
+  const maxSeq = entries.length > 0 ? Math.max(...entries.map((e) => e.seq)) : 0;
+  const [cursor, setCursor] = useState(maxSeq);
+  useEffect(() => setCursor(maxSeq), [maxSeq]);
+  const visible = useMemo(() => entries.filter((e) => e.seq <= cursor), [entries, cursor]);
+  const atCursor = useMemo(() => entries.filter((e) => e.seq === cursor), [entries, cursor]);
+  const counts = useMemo(() => {
+    // cumulative board composition at the cursor: the latest write per object
+    // decides whether it exists yet and what kind it is.
+    const latest = new Map<string, ReplayEntry>();
+    for (const entry of visible) {
+      if (entry.objectId) latest.set(entry.objectId, entry);
+    }
+    const byKind = new Map<string, number>();
+    for (const entry of latest.values()) {
+      if (entry.status !== "superseded") byKind.set(entry.kind, (byKind.get(entry.kind) ?? 0) + 1);
+    }
+    return byKind;
+  }, [visible]);
+
+  if (entries.length === 0) return <p style={{ opacity: 0.7 }}>Nothing has happened yet.</p>;
+  return (
+    <div>
+      <div className="v2-row-flex" style={{ gap: 12, alignItems: "center", marginBottom: 12 }}>
+        <input
+          type="range"
+          min={entries[0]?.seq ?? 0}
+          max={maxSeq}
+          value={cursor}
+          onChange={(e) => setCursor(Number(e.target.value))}
+          style={{ flex: 1 }}
+          aria-label="Replay position"
+        />
+        <span style={{ fontSize: 12, opacity: 0.75, whiteSpace: "nowrap" }}>event {cursor} of {maxSeq}</span>
+      </div>
+      <div className="v2-row-flex" style={{ gap: 6, flexWrap: "wrap", marginBottom: 12 }}>
+        {[...counts.entries()].map(([kind, count]) => (
+          <span key={kind} className="v2-badge grey" style={{ borderLeft: `3px solid ${kindColor(kind)}` }}>{kind} × {count}</span>
+        ))}
+      </div>
+      {atCursor.length > 0 ? (
+        <div style={{ borderLeft: "3px solid #2563eb", paddingLeft: 12, marginBottom: 14 }}>
+          {atCursor.map((entry) => (
+            <div key={entry.seq}>
+              <b style={{ fontSize: 13, textTransform: "capitalize" }}>{entry.kind}</b>
+              <span style={{ fontSize: 12, opacity: 0.7 }}> by {entry.authorKind === "owner" ? "you" : names.get(entry.authorKind) ?? entry.authorKind} · {timeAgo(entry.at)}</span>
+              <p style={{ margin: "3px 0", fontSize: 13.5 }}>{entry.body.length > 200 ? `${entry.body.slice(0, 200)}…` : entry.body}</p>
+            </div>
+          ))}
+        </div>
+      ) : null}
+      <div style={{ maxHeight: 300, overflowY: "auto" }}>
+        {[...visible].reverse().slice(0, 40).map((entry) => (
+          <div key={entry.seq} style={{ display: "flex", gap: 10, padding: "5px 0", borderBottom: "1px solid #1c284410", opacity: entry.seq === cursor ? 1 : 0.75 }}>
+            <span style={{ fontSize: 11, opacity: 0.55, minWidth: 34, textAlign: "right" }}>{entry.seq}</span>
+            <span style={{ fontSize: 11, minWidth: 74, color: kindColor(entry.kind), fontWeight: 600, textTransform: "capitalize" }}>{entry.kind}</span>
+            <span style={{ fontSize: 12, flex: 1 }}>{entry.body.length > 90 ? `${entry.body.slice(0, 90)}…` : entry.body}</span>
+            <span style={{ fontSize: 11, opacity: 0.55, whiteSpace: "nowrap" }}>{timeAgo(entry.at)}</span>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 function RoomView({ workspaceId, roomId, legacyKey, onBack }: { workspaceId: string; roomId: string; legacyKey: string | null; onBack: () => void }) {
   const [room, setRoom] = useState<RoomDetail | null>(null);
   const [selected, setSelected] = useState<BoardObject | null>(null);
-  const [tab, setTab] = useState<"whiteboard" | "conversation" | "work" | "council">("whiteboard");
+  const [tab, setTab] = useState<"whiteboard" | "conversation" | "work" | "council" | "timeline">("whiteboard");
+  const [entries, setEntries] = useState<ReplayEntry[]>([]);
   const [composeKind, setComposeKind] = useState("fact");
   const [composeBody, setComposeBody] = useState("");
   const [posting, setPosting] = useState(false);
@@ -403,6 +479,10 @@ function RoomView({ workspaceId, roomId, legacyKey, onBack }: { workspaceId: str
     try {
       const detail = await legacy.room(workspaceId, roomId, legacyKey);
       setRoom(detail);
+      // replay reads the full event stream once per refresh cycle; entries
+      // are immutable, so re-reading is additive rather than wasteful.
+      const changes = await legacy.roomChanges(workspaceId, roomId, 0, legacyKey);
+      setEntries(changes.entries);
     } catch {
       setError("the room could not be loaded");
     }
@@ -468,7 +548,7 @@ function RoomView({ workspaceId, roomId, legacyKey, onBack }: { workspaceId: str
       </div>
 
       <div className="v2-row-flex" style={{ gap: 6, marginBottom: 12, flexWrap: "wrap" }}>
-        {([["whiteboard", "Whiteboard"], ["conversation", "Conversation"], ["work", "Work"], ["council", "Council"]] as const).map(([key, label]) => (
+        {([["whiteboard", "Whiteboard"], ["conversation", "Conversation"], ["work", "Work"], ["council", "Council"], ["timeline", "Timeline"]] as const).map(([key, label]) => (
           <button
             key={key}
             className={tab === key ? "v2-primary" : "v2-act"}
@@ -498,6 +578,14 @@ function RoomView({ workspaceId, roomId, legacyKey, onBack }: { workspaceId: str
       <div className="v2-paper" style={{ marginBottom: 14 }}>
         <h3 style={{ marginTop: 0 }}>Council</h3>
         <CouncilView objects={room.objects} />
+      </div>
+      ) : null}
+
+      {tab === "timeline" ? (
+      <div className="v2-paper" style={{ marginBottom: 14 }}>
+        <h3 style={{ marginTop: 0 }}>Timeline</h3>
+        <p style={{ marginTop: -4, opacity: 0.75, fontSize: 13 }}>Scrub through how the project evolved. Entries are immutable: this is what actually happened, in order.</p>
+        <Timeline entries={entries} names={new Map(room.participants.map((p) => [p.id, p.name ?? p.id]))} />
       </div>
       ) : null}
 
