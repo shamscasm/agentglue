@@ -148,3 +148,19 @@ users the truth instead.
 - The same for Claude and Grok.
 - Whether a published plugin makes tools available to dots.
 - Muse building its bridge from the prepared paste in a real conversation.
+
+### Connector install critical path (2026-12-16, second pass)
+
+`examples/harness/verify-consent-roundtrip.mjs` (8/8 in a real browser):
+unsigned consent redirects through sign-in, the owner lands back at the
+consent page with oauth state and PKCE intact, approval issues the code and
+the code exchanges for a bearer token. This pass caught two bugs that would
+have broken every real install for signed-out owners: workerd rejecting
+relative redirect targets, and the OIDC callback ignoring return_to. Both
+fixed and verified live in production, where the unsigned consent URL now
+correctly 302s through sign-in.
+
+`examples/harness/verify-connect-wizard.mjs` (23/23): all wizard flows,
+recovery actions on unverified agents, and the roster refresh timing. The
+mobile shell renders without horizontal overflow; agent state labels read
+honestly at small widths.
