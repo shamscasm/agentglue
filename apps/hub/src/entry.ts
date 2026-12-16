@@ -60,7 +60,7 @@ app.all("/mcp", (c) =>
     const store = makeStore(c.env, (p) => c.executionCtx.waitUntil(p));
     return handleMcpRequest(c.req.raw, store, baseUrl(c.env, c.req.raw), createD1EventStore(c.env.DB), createConnectionStore(c.env.DB), createWorkStore(c.env.DB), async (input) => {
       await routeWorkItem(c.env, createWorkStore(c.env.DB), input);
-    }, createMissionStore(c.env.DB, store));
+    }, createMissionStore(c.env.DB, store), c.env.DB);
   })(),
 );
 app.all("/mcp/:token", (c) =>
@@ -68,7 +68,7 @@ app.all("/mcp/:token", (c) =>
     const store = makeStore(c.env, (p) => c.executionCtx.waitUntil(p));
     return handleMcpRequest(c.req.raw, store, baseUrl(c.env, c.req.raw), createD1EventStore(c.env.DB), createConnectionStore(c.env.DB), createWorkStore(c.env.DB), async (input) => {
       await routeWorkItem(c.env, createWorkStore(c.env.DB), input);
-    }, createMissionStore(c.env.DB, store));
+    }, createMissionStore(c.env.DB, store), c.env.DB);
   })(),
 );
 
@@ -157,6 +157,8 @@ async function v2ApiHandler(c: Context<{ Bindings: Env }>) {
       await c.env.DB.prepare("INSERT INTO bridge_devices (id, workspace_id, agent_id, identity_json, created_at) VALUES (?, ?, ?, ?, ?)")
         .bind(deviceId, intent.workspace_id, created.agent.id, JSON.stringify(device), new Date().toISOString())
         .run();
+      const { emitAgentConnected } = await import("./auth/instrument.js");
+      await emitAgentConnected(c.env.DB, intent.workspace_id, "bridge");
       return { ok: true, token: created.token, agentId: created.agent.id, deviceId };
     },
     bridgeRevoke: async ({ token, deviceId }) => {
@@ -192,6 +194,17 @@ async function authHandler(c: Context<{ Bindings: Env }>) {
   return router.fetch(c.req.raw, c.env, c.executionCtx);
 }
 
+// Platform administration: every path under /api/admin/* is gated inside the
+// router itself. Non-admins get the plain 404 any unknown route produces.
+async function adminHandler(c: Context<{ Bindings: Env }>) {
+  const { createAdminRouter } = await import("./admin/routes.js");
+  const router = createAdminRouter({ db: c.env.DB });
+  const url = new URL(c.req.url);
+  url.pathname = url.pathname.replace(/^\/api\/admin/, "") || "/";
+  return router.fetch(new Request(url.toString(), c.req.raw), c.env, c.executionCtx);
+}
+
+app.all("/api/admin/*", adminHandler);
 app.all("/auth/*", authHandler);
 app.all("/oauth/*", authHandler);
 app.all("/api/v2/session", authHandler);

@@ -160,6 +160,8 @@ export function createV2Api(deps: V2ApiDeps) {
       actor: "owner",
     });
     if (!created.ok) throw HubError.validation(created.errors.map((e) => `${e.field}: ${e.message}`).join("; "));
+    const { emitMissionEvent } = await import("../auth/instrument.js");
+    await emitMissionEvent(deps.db!, workspace.id, "mission_created");
     return c.json({ mission: { id: created.missionId, status: "proposed" }, planPreview: spec }, 201);
   });
 
@@ -360,6 +362,29 @@ export function createV2Api(deps: V2ApiDeps) {
   });
 
   
+  // landing beacon: anonymous, no cookies, no IPs. the visitor id is a
+  // random localStorage token the browser mints; the hub never sees who the
+  // person is unless they later sign up, and even then the events stay
+  // unlinked by design. funnel attribution uses aggregate counts only.
+  app.post("/analytics/landing", async (c) => {
+    const body = (await readJson(c.req.raw).catch(() => ({}))) as { visitorId?: string; ref?: string; utm?: Record<string, string> };
+    const visitorId = typeof body.visitorId === "string" && body.visitorId.length <= 64 ? body.visitorId : null;
+    if (!visitorId) return c.json({ ok: true });
+    const utm: Record<string, string> = {};
+    for (const key of ["utm_source", "utm_medium", "utm_campaign", "utm_term", "utm_content"]) {
+      const value = body.utm?.[key];
+      if (typeof value === "string" && value.length <= 200) utm[key] = value;
+    }
+    if (!deps.db) return c.json({ ok: true });
+    const { emitAnalytics } = await import("../auth/analytics.js");
+    await emitAnalytics(deps.db, {
+      event: "landing_visit",
+      visitorId,
+      meta: { ref: typeof body.ref === "string" ? body.ref.slice(0, 500) : null, utm: Object.keys(utm).length ? utm : null },
+    });
+    return c.json({ ok: true });
+  });
+
   // public recipe registry: what each platform integration honestly supports
   app.get("/recipes", async (c) => {
     const { RECIPES } = await import("@agentglue/protocol");

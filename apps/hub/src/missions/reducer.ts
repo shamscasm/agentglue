@@ -326,6 +326,8 @@ export function createMissionStore(db: D1Database, store: Store): MissionStore {
       if ((remaining?.n ?? 0) === 0) {
         await db.prepare("UPDATE missions SET status = 'accepted', updated_at = ? WHERE id = ?").bind(now(), mission.id).run();
         await journal(db, input.workspaceId, mission.id, "mission.accepted", input.actor);
+        const { emitMissionEvent } = await import("../auth/instrument.js");
+        await emitMissionEvent(db, input.workspaceId, "mission_completed");
       } else if ((reviewGate?.n ?? 0) > 0) {
         await db.prepare("UPDATE missions SET status = 'awaiting_review', updated_at = ? WHERE id = ?").bind(now(), mission.id).run();
       }
@@ -352,6 +354,8 @@ export function createMissionStore(db: D1Database, store: Store): MissionStore {
         await journal(db, input.workspaceId, step.id, "step.owner_approved", input.actor);
         await db.prepare("UPDATE missions SET status = 'accepted', updated_at = ? WHERE id = ?").bind(now(), mission.id).run();
         await journal(db, input.workspaceId, mission.id, "mission.accepted", input.actor);
+        const { emitMissionEvent } = await import("../auth/instrument.js");
+        await emitMissionEvent(db, input.workspaceId, "mission_completed");
       } else {
         await db.prepare("UPDATE steps SET status = 'failed', reason = ?, updated_at = ? WHERE id = ?").bind(input.note ?? "rejected by owner", now(), step.id).run();
         await db.prepare("UPDATE missions SET status = 'failed', updated_at = ? WHERE id = ?").bind(now(), mission.id).run();

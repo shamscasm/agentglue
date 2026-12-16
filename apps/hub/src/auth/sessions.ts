@@ -47,6 +47,9 @@ export async function verifyOwnerSession(db: D1Database, token: string): Promise
     .bind(hash, now, now)
     .first<OwnerSessionRow>();
   if (!row) return null;
+  // suspended owners lose access immediately, even with a live session
+  const owner = await db.prepare("SELECT status FROM owners WHERE id = ?").bind(row.owner_id).first<{ status: string }>();
+  if (!owner || owner.status !== "active") return null;
   const slideTo = new Date(Date.now() + SESSION_TTL_MS).toISOString();
   await db.prepare("UPDATE owner_sessions SET expires_at = ?, last_used_at = ? WHERE hash = ?").bind(slideTo, now, hash).run();
   return { ownerId: row.owner_id, sessionHash: hash };

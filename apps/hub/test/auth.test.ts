@@ -91,7 +91,7 @@ describe("sign-in provisioning", () => {
   it("concurrent first callbacks converge on one workspace", async () => {
     const { db, store } = setup();
     const { resolveOwner, ensureDefaultWorkspace } = await import("../src/auth/provision.js");
-    const ownerId = await resolveOwner(db, { issuer: "https://test-idp.local", subject: "race" });
+    const { ownerId } = await resolveOwner(db, { issuer: "https://test-idp.local", subject: "race" });
     const createWorkspace = (input: { name: string; mode: "peer" }) => store.createWorkspace(input).then((w) => ({ id: w.workspace.id }));
     const results = await Promise.all(Array.from({ length: 8 }, () => ensureDefaultWorkspace(db, ownerId, createWorkspace)));
     const ids = new Set(results.map((r) => r?.workspaceId));

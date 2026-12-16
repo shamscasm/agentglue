@@ -26,6 +26,10 @@ export function testIdpEnabled(env: OidcEnv, hostname: string): boolean {
 interface VerifiedIdentity {
   issuer: string;
   subject: string;
+  email?: string;
+  emailVerified?: boolean;
+  fullName?: string;
+  picture?: string;
 }
 
 // --- start -----------------------------------------------------------------
@@ -37,9 +41,18 @@ export async function startOidc(db: D1Database, env: OidcEnv, request: Request):
   const nonce = randomBytes(18).toString("base64url");
   const now = new Date();
   const expires = new Date(now.getTime() + 10 * 60 * 1000);
+  // attribution: the frontend passes along the UTM parameters it captured
+  // on landing. only the five standard fields survive, length-capped.
+  const utm: Record<string, string> = {};
+  for (const key of ["utm_source", "utm_medium", "utm_campaign", "utm_term", "utm_content"]) {
+    const value = url.searchParams.get(key);
+    if (value && value.length <= 200) utm[key] = value;
+  }
+  const referrer = (url.searchParams.get("ref") ?? "").slice(0, 500) || null;
+  const utmJson = Object.keys(utm).length ? JSON.stringify(utm) : null;
   await db
-    .prepare("INSERT INTO oidc_states (state_hash, nonce, return_to, expires_at, consumed_at, created_at) VALUES (?, ?, ?, ?, NULL, ?)")
-    .bind(hash(state), nonce, returnTo, expires.toISOString(), now.toISOString())
+    .prepare("INSERT INTO oidc_states (state_hash, nonce, return_to, expires_at, consumed_at, created_at, referrer, utm_json) VALUES (?, ?, ?, ?, NULL, ?, ?, ?)")
+    .bind(hash(state), nonce, returnTo, expires.toISOString(), now.toISOString(), referrer, utmJson)
     .run();
 
   const redirectUri = `${url.origin}/auth/google/callback`;
@@ -57,7 +70,7 @@ export async function startOidc(db: D1Database, env: OidcEnv, request: Request):
     client_id: env.GOOGLE_CLIENT_ID,
     redirect_uri: redirectUri,
     response_type: "code",
-    scope: "openid",
+    scope: "openid email profile",
     state,
     nonce,
     access_type: "online",
@@ -78,7 +91,7 @@ export async function finishOidc(
   db: D1Database,
   env: OidcEnv,
   request: Request,
-): Promise<{ identity: VerifiedIdentity; returnTo: string } | { error: string }> {
+): Promise<{ identity: VerifiedIdentity; returnTo: string; attribution?: { referrer: string | null; utmJson: string | null } } | { error: string }> {
   const url = new URL(request.url);
   const state = url.searchParams.get("state") ?? "";
   const code = url.searchParams.get("code") ?? "";
@@ -91,19 +104,31 @@ export async function finishOidc(
     .bind(now, hash(state), now)
     .run();
   if (consumed.meta.changes !== 1) return { error: "sign-in state is expired or already used; start again" };
-  const row = await db.prepare("SELECT nonce, return_to FROM oidc_states WHERE state_hash = ?").bind(hash(state)).first<{ nonce: string; return_to: string }>();
+  const row = await db.prepare("SELECT nonce, return_to, referrer, utm_json FROM oidc_states WHERE state_hash = ?").bind(hash(state)).first<{ nonce: string; return_to: string; referrer: string | null; utm_json: string | null }>();
   if (!row) return { error: "sign-in state unknown" };
+  const attribution = { referrer: row.referrer, utmJson: row.utm_json };
 
   if (testIdpEnabled(env, url.hostname)) {
     // test provider codes are self-contained: test:<subject>:<nonce>
     const parts = code.split(":");
     if (parts.length !== 3 || parts[0] !== "test" || parts[2] !== row.nonce) return { error: "test provider code mismatch" };
-    return { identity: { issuer: "https://test-idp.local", subject: parts[1]! }, returnTo: row.return_to };
+    const subject = parts[1]!;
+    return {
+      identity: {
+        issuer: "https://test-idp.local",
+        subject,
+        email: `${subject}@test.local`,
+        emailVerified: true,
+        fullName: subject.replace(/[-_]/g, " ").replace(/\b\w/g, (ch) => ch.toUpperCase()),
+      },
+      returnTo: row.return_to,
+      attribution,
+    };
   }
 
   const identity = await exchangeGoogleCode(env, code, `${url.origin}/auth/google/callback`, row.nonce);
   if (!identity) return { error: "identity verification failed" };
-  return { identity, returnTo: row.return_to };
+  return { identity, returnTo: row.return_to, attribution };
 }
 
 // Exchange the authorization code with Google and verify the resulting
@@ -145,7 +170,7 @@ async function verifyGoogleIdToken(idToken: string, clientId: string, expectedNo
   const parts = idToken.split(".");
   if (parts.length !== 3) return null;
   const header = decodeJwtSegment<{ alg?: string; kid?: string }>(parts[0]!);
-  const payload = decodeJwtSegment<{ iss?: string; sub?: string; aud?: string; exp?: number; nonce?: string }>(parts[1]!);
+  const payload = decodeJwtSegment<{ iss?: string; sub?: string; aud?: string; exp?: number; nonce?: string; email?: string; email_verified?: boolean; name?: string; picture?: string }>(parts[1]!);
   if (!header || !payload || header.alg !== "RS256" || !header.kid) return null;
   if (payload.iss !== "https://accounts.google.com" && payload.iss !== "accounts.google.com") return null;
   if (payload.aud !== clientId) return null;
@@ -168,7 +193,14 @@ async function verifyGoogleIdToken(idToken: string, clientId: string, expectedNo
   } catch {
     return null;
   }
-  return { issuer: payload.iss!, subject: payload.sub };
+  return {
+    issuer: payload.iss!,
+    subject: payload.sub,
+    email: payload.email,
+    emailVerified: payload.email_verified === true,
+    fullName: payload.name,
+    picture: payload.picture,
+  };
 }
 
 // --- test identity provider --------------------------------------------------

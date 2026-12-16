@@ -73,7 +73,8 @@ export function createAuthRouter(deps: AuthRouteDeps): Hono<{ Bindings: Env }> {
       const origin = new URL(c.req.url).origin;
       return new Response(null, { status: 302, headers: { location: `${origin}/?signin=failed` } });
     }
-    const ownerId = await resolveOwner(db, result.identity);
+    const resolved = await resolveOwner(db, result.identity, result.attribution);
+    const ownerId = resolved.ownerId;
     const provisioned = await ensureDefaultWorkspace(db, ownerId, async (input) => {
       const created = await store.createWorkspace(input);
       await disableLegacyKey(db, created.workspace.id);
@@ -83,6 +84,16 @@ export function createAuthRouter(deps: AuthRouteDeps): Hono<{ Bindings: Env }> {
       return new Response(null, { status: 302, headers: { location: `${new URL(c.req.url).origin}/?signin=provisioning-timeout` } });
     }
     await db.prepare("UPDATE owners SET last_workspace_id = ? WHERE id = ?").bind(provisioned.workspaceId, ownerId).run();
+    const { emitAnalytics } = await import("../auth/analytics.js");
+    if (resolved.created) {
+      await emitAnalytics(db, { event: "signup", ownerId, workspaceId: provisioned.workspaceId });
+    } else {
+      // returning sign-in: the login event doubles as the retention signal
+      await emitAnalytics(db, { event: "login", ownerId, workspaceId: provisioned.workspaceId });
+    }
+    if (provisioned.createdWorkspace) {
+      await emitAnalytics(db, { event: "workspace_created", ownerId, workspaceId: provisioned.workspaceId });
+    }
     const session = await createOwnerSession(db, ownerId);
     const secure = new URL(c.req.url).protocol === "https:";
     return new Response(null, {
@@ -99,6 +110,22 @@ export function createAuthRouter(deps: AuthRouteDeps): Hono<{ Bindings: Env }> {
   app.get("/api/v2/session", async (c) => {
     const owner = await requireOwner(db, c.req.raw);
     if (!owner) return err(401, "unauthorized", "not signed in");
+    const accountRow = await db.prepare("SELECT status, email, full_name, picture, email_verified, provider, created_at FROM owners WHERE id = ?").bind(owner.ownerId).first<{
+      status: string;
+      email: string | null;
+      full_name: string | null;
+      picture: string | null;
+      email_verified: number;
+      provider: string | null;
+      created_at: string;
+    }>();
+    if (accountRow?.status === "suspended") return err(403, "suspended", "this account is suspended");
+    // last-active is a coarse daily signal: updated at most once per hour so
+    // busy sessions do not write on every bootstrap
+    await db
+      .prepare("UPDATE owners SET last_active_at = ? WHERE id = ? AND (last_active_at IS NULL OR last_active_at < ?)")
+      .bind(new Date().toISOString(), owner.ownerId, new Date(Date.now() - 3600_000).toISOString())
+      .run();
     const memberships = await db
       .prepare("SELECT m.workspace_id, w.name, w.mode, m.role FROM memberships m JOIN workspaces w ON w.id = m.workspace_id WHERE m.owner_id = ? AND m.status = 'active' ORDER BY m.created_at ASC")
       .bind(owner.ownerId)
@@ -107,7 +134,13 @@ export function createAuthRouter(deps: AuthRouteDeps): Hono<{ Bindings: Env }> {
     const workspaces = (memberships.results ?? []).map((m) => ({ id: m.workspace_id, name: m.name, mode: m.mode, role: m.role }));
     const last = ownerRow?.last_workspace_id && workspaces.some((w) => w.id === ownerRow.last_workspace_id) ? ownerRow.last_workspace_id : (workspaces[0]?.id ?? null);
     return json(200, {
-      user: { id: owner.ownerId },
+      user: {
+        id: owner.ownerId,
+        email: accountRow?.email ?? null,
+        fullName: accountRow?.full_name ?? null,
+        picture: accountRow?.picture ?? null,
+        provider: accountRow?.provider ?? null,
+      },
       workspaces,
       resumeTo: last ? `/w/${last}` : null,
     });
@@ -137,6 +170,22 @@ export function createAuthRouter(deps: AuthRouteDeps): Hono<{ Bindings: Env }> {
   app.get("/api/v2/workspaces", async (c) => {
     const owner = await requireOwner(db, c.req.raw);
     if (!owner) return err(401, "unauthorized", "not signed in");
+    const accountRow = await db.prepare("SELECT status, email, full_name, picture, email_verified, provider, created_at FROM owners WHERE id = ?").bind(owner.ownerId).first<{
+      status: string;
+      email: string | null;
+      full_name: string | null;
+      picture: string | null;
+      email_verified: number;
+      provider: string | null;
+      created_at: string;
+    }>();
+    if (accountRow?.status === "suspended") return err(403, "suspended", "this account is suspended");
+    // last-active is a coarse daily signal: updated at most once per hour so
+    // busy sessions do not write on every bootstrap
+    await db
+      .prepare("UPDATE owners SET last_active_at = ? WHERE id = ? AND (last_active_at IS NULL OR last_active_at < ?)")
+      .bind(new Date().toISOString(), owner.ownerId, new Date(Date.now() - 3600_000).toISOString())
+      .run();
     const memberships = await db
       .prepare("SELECT m.workspace_id, w.name, w.mode, w.paused, m.role FROM memberships m JOIN workspaces w ON w.id = m.workspace_id WHERE m.owner_id = ? AND m.status = 'active' ORDER BY m.created_at ASC")
       .bind(owner.ownerId)

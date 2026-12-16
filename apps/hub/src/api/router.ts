@@ -314,6 +314,11 @@ export function createApiRouter(
     const workspace = await requireOwnerWorkspace(store, requiredParam(c.req.param("id"), "workspace id"), c.req.header("authorization"), c.req.raw, (c.env as { DB?: D1Database } | undefined)?.DB);
     const input = parseWith(createAgentSchema, await readJson(c.req.raw));
     const { agent, token } = await store.createAgent(workspace.id, input);
+    const db = (c.env as { DB?: D1Database } | undefined)?.DB;
+    if (db) {
+      const { emitAgentConnected } = await import("../auth/instrument.js");
+      await emitAgentConnected(db, workspace.id, input.platform);
+    }
     const base = hubBaseUrl(c.env, c.req.url);
     return c.json({ agent: publicAgent(agent), token, mcpUrl: `${base}/mcp/${token}` }, 201);
   });

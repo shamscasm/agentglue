@@ -13,4 +13,7 @@ export interface Env {
   // Public base URL of this hub, e.g. https://agentglue.<account>.workers.dev
   // Used to build per-agent MCP URLs. Falls back to the request origin.
   HUB_BASE_URL?: string;
+  // Comma-separated verified email allowlist for platform administrators.
+  // Empty means nobody is an admin, and there is no other way to become one.
+  ADMIN_EMAILS?: string;
 }

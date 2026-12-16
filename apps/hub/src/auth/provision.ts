@@ -17,14 +17,59 @@ export interface ProvisionResult {
 // Resolve the owner by verified issuer and subject, creating the row on
 // first sight. INSERT OR IGNORE plus a follow-up select means concurrent
 // first logins converge on the same identity row.
-export async function resolveOwner(db: D1Database, input: { issuer: string; subject: string }): Promise<string> {
+export interface OwnerProfile {
+  issuer: string;
+  subject: string;
+  email?: string;
+  emailVerified?: boolean;
+  fullName?: string;
+  picture?: string;
+}
+
+// Resolve the owner by verified issuer and subject, creating the row on
+// first sight. Profile claims come from the verified identity token and are
+// refreshed on every login, so a name or picture change at the provider
+// propagates. Attribution is written only at creation: later logins never
+// overwrite where the owner originally came from.
+export async function resolveOwner(
+  db: D1Database,
+  input: OwnerProfile,
+  attribution?: { referrer: string | null; utmJson: string | null },
+): Promise<{ ownerId: string; created: boolean }> {
+  const now = new Date().toISOString();
   const existing = await db.prepare("SELECT id FROM owners WHERE issuer = ? AND subject = ?").bind(input.issuer, input.subject).first<{ id: string }>();
-  if (existing) return existing.id;
+  if (existing) {
+    await db
+      .prepare("UPDATE owners SET email = COALESCE(?, email), full_name = COALESCE(?, full_name), picture = COALESCE(?, picture), email_verified = MAX(email_verified, ?), last_login_at = ?, last_active_at = ? WHERE id = ?")
+      .bind(input.email ?? null, input.fullName ?? null, input.picture ?? null, input.emailVerified ? 1 : 0, now, now, existing.id)
+      .run();
+    return { ownerId: existing.id, created: false };
+  }
   const id = newId("ow");
-  await db.prepare("INSERT OR IGNORE INTO owners (id, issuer, subject, created_at, last_workspace_id) VALUES (?, ?, ?, ?, NULL)").bind(id, input.issuer, input.subject, new Date().toISOString()).run();
+  const provider = input.issuer.includes("google") ? "google" : input.issuer.includes("test-idp") ? "test" : input.issuer;
+  await db
+    .prepare(
+      "INSERT OR IGNORE INTO owners (id, issuer, subject, created_at, last_workspace_id, email, full_name, picture, email_verified, provider, last_login_at, last_active_at, status, referrer, utm_json) VALUES (?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?)",
+    )
+    .bind(
+      id,
+      input.issuer,
+      input.subject,
+      now,
+      input.email ?? null,
+      input.fullName ?? null,
+      input.picture ?? null,
+      input.emailVerified ? 1 : 0,
+      provider,
+      now,
+      now,
+      attribution?.referrer ?? null,
+      attribution?.utmJson ?? null,
+    )
+    .run();
   const row = await db.prepare("SELECT id FROM owners WHERE issuer = ? AND subject = ?").bind(input.issuer, input.subject).first<{ id: string }>();
   if (!row) throw new Error("owner provisioning failed");
-  return row.id;
+  return { ownerId: row.id, created: true };
 }
 
 // Ensure the owner has a default workspace. The single-winner gate is an

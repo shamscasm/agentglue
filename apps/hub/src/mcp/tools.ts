@@ -27,9 +27,14 @@ export interface ToolContext {
   work?: import("../work/store.js").WorkStore;
   routeWork?: (input: { workspaceId: string; itemId: string; connectionId: string | null; expiresAt: string | null }) => Promise<void>;
   missions?: import("../missions/reducer.js").MissionStore;
+  db?: D1Database;
 }
 
 // Tools that change hub state. Everything else (whoami, team_roster,
+function c_db(ctx: { db?: D1Database }): D1Database | undefined {
+  return ctx.db;
+}
+
 // read_inbox, list_tasks, read_activity) stays available while paused so bots
 // can still observe the workspace and see that it is paused.
 const MUTATING_TOOLS = new Set([
@@ -274,6 +279,13 @@ const handlers: Record<string, (args: Args, ctx: ToolContext) => Promise<unknown
         delegatorId: updated.createdBy,
         result: args.result as string,
       });
+      // funnel: a completed task created by a different agent is a successful
+      // agent-to-agent communication. owner- and mission-created work does
+      // not count; the dedupe in the emitter keeps exactly the first.
+      if (updated.createdBy.startsWith("ag_") && updated.createdBy !== ctx.agent.id && (c_db(ctx))) {
+        const { emitFirstA2A } = await import("../auth/instrument.js");
+        await emitFirstA2A(c_db(ctx)!, ctx.workspace.id, updated.createdBy, ctx.agent.id);
+      }
       // close the assignment item: completed work must never reappear in pull.
       // Looked up by dedupe key, since scanning outstanding items silently
       // misses whenever the worker's queue outgrows the scan window.
