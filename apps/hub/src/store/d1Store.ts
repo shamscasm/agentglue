@@ -858,6 +858,26 @@ export function createD1Store(db: D1Database, hooks?: StoreHooks): Store & impor
           .bind(event.id, event.taskId, event.agentId, event.type, event.note, event.createdAt),
       ]);
       await emit({ type: "task", workspaceId: task.workspaceId, data: task });
+      // durable event: task assignments are coordination signals, so they
+      // belong in the same ordered log as room activity. best-effort like
+      // the room producers: the reconciling sweep covers crashes.
+      try {
+        const { appendEvent } = await import("../events/log.js");
+        await appendEvent(db, {
+          workspaceId: task.workspaceId,
+          roomId: null,
+          eventType: input.assignedTo ? "task.assigned" : "task.created",
+          actorKind: input.createdBy === "owner" ? "owner" : "agent",
+          actorId: input.createdBy,
+          objectId: task.id,
+          payload: { title: task.title, assignedTo: task.assignedTo, threadId: task.threadId },
+          idempotencyKey: `task-created:${task.id}`,
+          permissionScope: "workspace",
+          recipientIds: input.assignedTo ? [input.assignedTo] : null,
+        });
+      } catch {
+        // emission failure never blocks the task write itself
+      }
       return task;
     },
 
@@ -963,6 +983,24 @@ export function createD1Store(db: D1Database, hooks?: StoreHooks): Store & impor
       if (!row) return null;
       const task = taskFromRow(row);
       await emit({ type: "task", workspaceId: task.workspaceId, data: task });
+      if (patch.status === "done") {
+        try {
+          const { appendEvent } = await import("../events/log.js");
+          await appendEvent(db, {
+            workspaceId: task.workspaceId,
+            roomId: null,
+            eventType: "task.completed",
+            actorKind: agentId ? "agent" : "owner",
+            actorId: agentId ?? "owner",
+            objectId: task.id,
+            payload: { title: task.title, result: (task.result ?? "").slice(0, 500) },
+            idempotencyKey: `task-completed:${task.id}`,
+            permissionScope: "workspace",
+          });
+        } catch {
+          // the completion itself is already durable; emission is additive
+        }
+      }
       return task;
     },
 

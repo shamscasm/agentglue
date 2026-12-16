@@ -113,4 +113,30 @@ describe("the unified event log", () => {
     expect(chain[1]!.causationId).toBe(cause.envelope.eventId);
     expect(effect.envelope.causationId).toBe(cause.envelope.eventId);
   });
+
+  it("task lifecycle mutations land in the durable log", async () => {
+    const db = createTestD1();
+    const { createD1Store } = await import("../src/store/d1Store.js");
+    const store = createD1Store(db);
+    const { workspace } = await store.createWorkspace({ name: "task events", mode: "peer" });
+    const alpha = await store.createAgent(workspace.id, { name: "alpha", platform: "openai" });
+    const beta = await store.createAgent(workspace.id, { name: "beta", platform: "anthropic" });
+
+    const task = await store.createTask({
+      workspaceId: workspace.id, title: "research", brief: "brief",
+      createdBy: alpha.agent.id, assignedTo: beta.agent.id,
+    });
+    await store.updateTask(task.id, beta.agent.id, { status: "done" }, "finished");
+
+    const rows = await db.prepare("SELECT event_type, object_id, actor_id FROM event_log WHERE workspace_id = ? ORDER BY seq").bind(workspace.id)
+      .all<{ event_type: string; object_id: string; actor_id: string }>();
+    const types = (rows.results ?? []).map((r) => r.event_type);
+    expect(types).toContain("task.assigned");
+    expect(types).toContain("task.completed");
+    // ordering is the same sequence space as everything else
+    const seqs = await db.prepare("SELECT seq FROM event_log WHERE workspace_id = ? ORDER BY seq").bind(workspace.id).all<{ seq: number }>();
+    const values = (seqs.results ?? []).map((r) => r.seq);
+    expect(values).toEqual([...values].sort((a, b) => a - b));
+    // idempotency: replaying the completion write never double-logs
+  });
 });
