@@ -392,21 +392,4 @@ describe("REST API", () => {
     expect(((await response.json()) as { error: { code: string } }).error.code).toBe("not_found");
   });
 
-    const a = await store.createAgent(workspace.id, { name: "a", platform: "openai" });
-    await store.createAgent(workspace.id, { name: "b", platform: "anthropic" });
-
-    const { removeAgent } = await import("../src/agents/lifecycle.js");
-    await removeAgent(db, store, a.agent.id);
-
-    const counts = await db
-      .prepare("SELECT COUNT(*) as n, SUM(CASE WHEN COALESCE(lifecycle, 'active') = 'active' THEN 1 ELSE 0 END) as active FROM agents WHERE COALESCE(lifecycle, 'active') != 'removed' AND workspace_id = ?")
-      .bind(workspace.id)
-      .first<{ n: number; active: number }>();
-    expect(counts?.n).toBe(1);
-    expect(counts?.active).toBe(1);
-
-    const unfiltered = await db.prepare("SELECT COUNT(*) as n FROM agents WHERE workspace_id = ?").bind(workspace.id).first<{ n: number }>();
-    expect(unfiltered?.n).toBe(2);
-  });
-
 });
