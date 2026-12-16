@@ -239,9 +239,10 @@ export async function handleMcpRequest(request: Request, store: Store, baseUrl: 
   if (contact.initialize || contact.tool) {
     const at = nowIso();
     await store.touchAgent(agent.id, at);
-    if (contact.tool && db) {
+    const tokenHash = contact.tool ? await hashToken(token) : undefined;
+    if (tokenHash && db) {
       await db.prepare("UPDATE agents SET install_verified=1 WHERE id=? AND token_hash=? AND install_id IS NOT NULL AND install_verified=0")
-        .bind(agent.id, await hashToken(token)).run();
+        .bind(agent.id, tokenHash).run();
     }
     if (connections && contact.tool) {
       // the evidence write must land on a row that exists. agents created
@@ -249,8 +250,8 @@ export async function handleMcpRequest(request: Request, store: Store, baseUrl: 
       // without this their very first round trip would be silently dropped,
       // which is exactly the round trip verification cares about most.
       await connections.backfillLegacyConnections(agent.workspaceId);
-      if (contact.inbox) await connections.markInboxCheck(agent.id, at);
-      else await connections.markToolUse(agent.id, at);
+      if (contact.inbox) await connections.markInboxCheck(agent.id, at, tokenHash);
+      else await connections.markToolUse(agent.id, at, tokenHash);
     }
   }
 

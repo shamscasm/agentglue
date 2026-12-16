@@ -88,6 +88,28 @@ describe("contact evidence", () => {
     }
   });
 
+  it("a tool error or a late result from a rotated credential cannot verify the new connection", async () => {
+    const { db, store, workspace, alpha } = await setup();
+    const connections = createConnectionStore(db);
+    await connections.backfillLegacyConnections(workspace.id);
+    const result = await handleMcpRequest(post(`/mcp/${alpha.token}`, {
+      jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "claim_task", arguments: { taskId: "missing" } },
+    }), store, BASE, undefined, connections);
+    expect(await result.json()).toMatchObject({ result: { isError: true } });
+    expect((await connections.listByAgent(alpha.agent.id))[0]!.last_tool_at).toBeNull();
+    const { hashToken } = await import("@agentglue/shared");
+    const old = await hashToken(alpha.token);
+    const next = await store.rotateAgentToken(alpha.agent.id);
+    const at = new Date().toISOString();
+    await connections.markInboxCheck(alpha.agent.id, at, old);
+    await connections.markToolUse(alpha.agent.id, at, old);
+    const row = (await connections.listByAgent(alpha.agent.id))[0]!;
+    expect(row.last_tool_at).toBeNull();
+    expect(row.last_inbox_at).toBeNull();
+    await connections.markToolUse(alpha.agent.id, at, await hashToken(next!.token));
+    expect((await connections.listByAgent(alpha.agent.id))[0]!.last_tool_at).toBe(at);
+  });
+
   it("inbox checks mark the connection, other tools do not", async () => {
     const { db, store, workspace, alpha } = await setup();
     const connections = createConnectionStore(db);

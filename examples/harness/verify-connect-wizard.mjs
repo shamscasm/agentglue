@@ -133,7 +133,8 @@ await shot("02-chatgpt-guide");
 const guideText = await cdp.evaluate(`document.querySelector("dialog[open]")?.textContent ?? ""`);
 check("guide shows copyable connector url", guideText.includes("/mcp"), "");
 check("guide never claims a prompt installs anything", !/paste this|paste the prompt|copy this instruction/i.test(guideText));
-check("guide is honest about the developer-mode limitation", /developer mode|business/i.test(guideText));
+check("ChatGPT setup uses Plugins and gives a real verification step", /Plugins/.test(guideText) && /whoami/.test(guideText));
+check("guide links directly to ChatGPT Plugins", await cdp.evaluate(`!!document.querySelector('dialog[open] a[href="https://chatgpt.com/plugins"]')`));
 check("guide watches instead of promising", /watching|waiting/i.test(guideText));
 const copyUrlShown = await cdp.evaluate(`(() => {
   const code = document.querySelector("dialog[open] code");

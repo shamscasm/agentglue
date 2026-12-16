@@ -449,49 +449,73 @@ function ConversationGuide({
 }) {
   const [copied, setCopied] = useState(false);
   const [elapsed, setElapsed] = useState(0);
-  const doneRef = useRef(false);
-
+  const [retry, setRetry] = useState(0);
+  const [problem, setProblem] = useState(false);
+  const [copyFailed, setCopyFailed] = useState(false);
   useEffect(() => {
     const started = Date.now();
-    const timer = window.setInterval(() => setElapsed(Math.floor((Date.now() - started) / 1000)), 1000);
+    let stopped = false;
+    let busy = false;
+    setProblem(false);
+    setElapsed(0);
+    const timer = window.setInterval(() => {
+      const seconds = Math.floor((Date.now() - started) / 1000);
+      setElapsed(seconds);
+      if (seconds >= 180) stop();
+    }, 1000);
     const poll = window.setInterval(async () => {
+      if (busy || stopped) return;
+      busy = true;
       try {
         const { connections } = await v2.connections(workspaceId, legacyKey);
-        const verified = connections.some(a => a.agentId === phase.agentId && a.state === "active" && a.evidence?.verification === "verified");
-        if (verified && !doneRef.current) {
-          doneRef.current = true;
+        if (stopped) return;
+        setProblem(false);
+        if (connections.some(a => a.agentId === phase.agentId && a.state === "active" && a.evidence?.verification === "verified")) {
+          stop();
           onVerified();
         }
       } catch {
-        // keep watching
+        if (!stopped) setProblem(true);
+      } finally {
+        busy = false;
       }
     }, 3000);
-    return () => {
+    function stop() {
+      stopped = true;
       window.clearInterval(timer);
       window.clearInterval(poll);
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+    }
+    return stop;
+  }, [workspaceId, legacyKey, phase.agentId, retry]);
 
   return (
     <>
       <h2>Connect {phase.platform.name}</h2>
       <p>{phase.platform.intro}</p>
+      <p className="v2-note">This message contains a private access key. Only paste it into your trusted assistant. Keep it out of screenshots and shared chats.</p>
       <div className="v2-promptbox">
         <pre>{phase.prompt}</pre>
       </div>
       <button
         className="v2-primary"
-        onClick={() => {
-          void navigator.clipboard.writeText(phase.prompt);
-          setCopied(true);
+        onClick={async () => {
+          try {
+            await navigator.clipboard.writeText(phase.prompt);
+            setCopied(true);
+            setCopyFailed(false);
+          } catch {
+            setCopied(false);
+            setCopyFailed(true);
+          }
         }}
       >
         {copied ? "Copied, paste it in the chat" : "Copy the message"}
       </button>
       <div className="v2-row" style={{ marginTop: 14 }}>
-        Waiting for {phase.agentName} to check in. The first real call verifies the connection; nothing is marked connected before
-        that.
+        {copyFailed && <p>Copy was blocked. Select the message above and copy it manually.</p>}
+        {elapsed >= 180 ? <button className="v2-act" onClick={() => setRetry(n => n + 1)}>Resume check</button>
+          : problem ? "Could not check this team. Retrying…"
+          : `Waiting for ${phase.agentName} to make a successful tool call.`}
       </div>
       {elapsed > 60 ? (
         <div className="v2-note" style={{ marginTop: 10 }}>
