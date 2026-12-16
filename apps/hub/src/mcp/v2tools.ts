@@ -6,6 +6,7 @@ import { z } from "zod";
 import { HubError } from "@agentglue/shared";
 import type { ToolContext } from "./tools.js";
 import { advanceProbe, projectProbe } from "../connections/probes.js";
+import { TEAMMATE_INSTRUCTIONS_VERSION } from "@agentglue/protocol";
 import type { ConnectionStore } from "../connections/store.js";
 
 type Args = Record<string, unknown>;
@@ -114,7 +115,7 @@ export const v2Handlers: Record<string, (args: Args, ctx: V2ToolContext) => Prom
         surface: finished.surface,
         agent: { id: ctx.agent.id, name: ctx.agent.name },
         workspace: { id: ctx.workspace.id, name: ctx.workspace.name },
-        note: "connection verified, your team can see you as Connected. Run the connection check, then work as a teammate: check pull_work whenever you are active, claim what fits you, and act on waiting work without being asked again.",
+        note: "pairing verified. Work as a teammate: check pull_work whenever you are active, claim what fits you, and act on waiting work without being asked again.",
       };
     }
     throw HubError.validation("pass either code (step one) or challengeId plus echo (step two)");
@@ -122,9 +123,33 @@ export const v2Handlers: Record<string, (args: Args, ctx: V2ToolContext) => Prom
 
   async connection_status(_args, ctx) {
     const connection = await resolveConnectionForAgent(ctx);
+    // The state ladder, computed only from recorded evidence. Each rung means
+    // exactly what it says and nothing more:
+    //   authenticated: credentials exist and work. This very call proves it,
+    //     because the hub authenticated the bearer token before dispatching.
+    //   paired: the pairing handshake completed. Agents provisioned through
+    //     oauth or the owner dashboard never pair; their verified rung comes
+    //     from observed round trips instead, which is stronger evidence.
+    //   verified: a real authenticated round trip has been recorded. This
+    //     call is itself one, so any agent able to ask is verified.
+    //   manuallyReachable: inbox reads observed, meaning the agent picks up
+    //     work when its human or runtime asks it to.
+    //   automaticallyReachable: a delivery route proved unattended pickup.
+    //     Nothing else qualifies, however convenient the claim would be.
+    const paired = Boolean(connection?.verified_at);
+    const manuallyReachable = Boolean(connection?.last_inbox_at);
+    const automaticallyReachable = Boolean(connection?.verified_mode && connection.verified_mode !== "on_request");
     return {
       agent: { id: ctx.agent.id, name: ctx.agent.name, platform: ctx.agent.platform },
       workspace: { id: ctx.workspace.id, name: ctx.workspace.name, mode: ctx.workspace.mode },
+      states: {
+        authenticated: true,
+        paired,
+        verified: true,
+        manuallyReachable,
+        automaticallyReachable,
+      },
+      instructionsVersion: TEAMMATE_INSTRUCTIONS_VERSION,
       connection: connection
         ? {
             id: connection.id,
@@ -138,9 +163,9 @@ export const v2Handlers: Record<string, (args: Args, ctx: V2ToolContext) => Prom
         : null,
       receiveModes: ["on_request"],
       evidence: {
-        note: "receive modes are labeled from evidence, not configuration; a polling or manual path is honest, not broken",
+        note: "states are labeled from recorded evidence, not configuration; a manual path is honest, not broken",
       },
-      repair: null,
+      repair: automaticallyReachable || manuallyReachable ? null : "No delivery evidence yet beyond this call. Check pull_work when active; the team sees the same evidence you do.",
     };
   },
 
