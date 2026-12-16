@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { v2, type CloudSession } from "./v2/api.js";
 import { Shell } from "./v2/Shell.js";
 import { Landing2 } from "./components/Landing2.js";
+import { Integrations } from "./components/Integrations.js";
 import { SignIn } from "./components/SignIn.js";
 import { CreateWorkspace } from "./components/CreateWorkspace.js";
 import "./shell.css";
@@ -52,8 +53,16 @@ function workspaceHintFromPath(): string | null {
   return match ? decodeURIComponent(match[1] ?? "") : null;
 }
 
+function integrationPath(): { directory: boolean; detailId: string | null } {
+  const detail = window.location.pathname.match(/^\/integrations\/([^/]+)\/?$/);
+  if (detail) return { directory: true, detailId: decodeURIComponent(detail[1] ?? "") };
+  if (window.location.pathname === "/integrations" || window.location.pathname === "/integrations/") return { directory: true, detailId: null };
+  return { directory: false, detailId: null };
+}
+
 export default function App() {
   const [boot, setBoot] = useState<Boot>({ kind: "loading" });
+  const directory = integrationPath();
 
   useEffect(() => {
     void (async () => {
@@ -95,6 +104,11 @@ export default function App() {
     },
     [],
   );
+
+  // the integration directory is public for everyone, signed in or not
+  if (directory.directory) {
+    return <Integrations detailId={directory.detailId} />;
+  }
 
   switch (boot.kind) {
     case "loading":

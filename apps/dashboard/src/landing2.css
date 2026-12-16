@@ -314,3 +314,102 @@
   font-size: 0.85rem;
   font-weight: 560;
 }
+
+/* integration directory */
+.ig-main {
+  padding: 120px 20px 80px;
+  max-width: 1060px;
+  margin: 0 auto;
+}
+.ig-title {
+  font-size: clamp(2rem, 4vw, 2.9rem);
+  letter-spacing: -0.02em;
+  margin: 0 0 10px;
+}
+.ig-search {
+  margin-top: 20px;
+  width: min(460px, 100%);
+  padding: 12px 16px;
+  border-radius: 14px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: var(--glass);
+  backdrop-filter: blur(var(--glass-blur));
+  font-size: 15px;
+  color: inherit;
+  outline: none;
+}
+.ig-search:focus {
+  border-color: rgba(255, 255, 255, 0.4);
+  box-shadow: 0 0 0 3px rgba(120, 150, 255, 0.25);
+}
+.ig-search::placeholder {
+  color: rgba(235, 240, 255, 0.45);
+}
+.ig-card {
+  text-decoration: none;
+  color: inherit;
+  display: block;
+  transition: transform 160ms ease, box-shadow 160ms ease;
+}
+.ig-card:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 12px 32px rgba(20, 40, 90, 0.18);
+}
+.ig-back {
+  font-size: 14px;
+  text-decoration: none;
+  display: inline-block;
+  margin-bottom: 18px;
+}
+.ig-detail {
+  background: var(--glass);
+  backdrop-filter: blur(var(--glass-blur));
+  box-shadow: var(--glass-hi);
+  border-radius: 22px;
+  padding: 30px 32px;
+  max-width: 680px;
+}
+.ig-detail-head {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin-bottom: 18px;
+}
+.ig-detail-head img,
+.ig-detail-head .lp-monogram {
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+}
+.ig-detail-head h1 {
+  margin: 0 0 6px;
+  font-size: 1.6rem;
+  letter-spacing: -0.01em;
+}
+.ig-detail h3 {
+  margin: 22px 0 6px;
+  font-size: 0.95rem;
+}
+.ig-detail p,
+.ig-detail li {
+  font-size: 14.5px;
+  line-height: 1.55;
+  margin: 0;
+}
+.ig-detail ul {
+  margin: 0;
+  padding-left: 20px;
+}
+.ig-detail-actions {
+  margin-top: 26px;
+  display: flex;
+  gap: 10px;
+}
+.ig-detail-actions .lp-btn {
+  text-decoration: none;
+}
+.ig-tested {
+  margin-top: 18px;
+  font-size: 12.5px;
+  opacity: 0.72;
+}

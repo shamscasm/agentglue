@@ -8,6 +8,7 @@ compatibility_flags = ["nodejs_compat"]
 [assets]
 directory = "../dashboard/dist"
 binding = "ASSETS"
+not_found_handling = "single-page-application"
 
 # D1 database. Create with: npx wrangler d1 create agentglue
 # then paste the database_id here. Both ids can be the same for small deployments.

@@ -156,7 +156,7 @@ export function Landing2({ onCreateWorkspace, onSignIn }: { onCreateWorkspace: (
         </p>
         <div className="lp-integrations">
           {PLATFORMS.map((platform) => (
-            <div key={platform.id} className="lp-integration">
+            <div key={platform.id} className="lp-integration" role="link" style={{ cursor: "pointer" }} onClick={() => { window.location.href = `/integrations/${platform.id === "custom" ? "custom-agent" : platform.id}`; }}>
               <div className="lp-integration-head">
                 {platform.icon ? (
                   <img src={`/platforms/${platform.icon}.png`} alt="" onError={(e) => ((e.target as HTMLImageElement).style.display = "none")} />
@@ -172,6 +172,9 @@ export function Landing2({ onCreateWorkspace, onSignIn }: { onCreateWorkspace: (
             </div>
           ))}
         </div>
+        <p style={{ marginTop: 18, fontSize: 14 }}>
+          <a href="/integrations">Browse the full integration directory</a>, including Cursor, Codex, Kimi, OpenCode and self-hosted agents.
+        </p>
       </section>
 
       <section className="lp-block lp-section" id="security">
