@@ -90,7 +90,7 @@ describe("overview statistics", () => {
     const adminCookie = await signIn(auth, env, "admin");
     await signIn(auth, env, "second-user");
     const res = await call(admin, env, "/overview", adminCookie);
-    const body = (await res.json()) as { stats: { users: { total: number; today: number }; workspaces: number }; funnel: { step: string; count: number }[] };
+    const body = (await res.json()) as { stats: { users: { total: number; today: number }; workspaces: number }; funnel: { steps: { step: string; count: number }[] } };
     expect(body.stats.users.total).toBe(2);
     expect(body.stats.users.today).toBe(2);
     expect(body.stats.workspaces).toBe(2); // one default workspace each

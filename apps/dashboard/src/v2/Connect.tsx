@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { legacy, v2 } from "./api.js";
 import { platformIcon } from "./Shell.js";
+import { buildPairingInstruction } from "@agentglue/protocol";
 
 // The connection wizard. For nontechnical users the whole flow is: pick the
 // app, copy one instruction, paste it into that assistant. The assistant uses
@@ -73,7 +74,7 @@ export function ConnectFlow({
     if (cloud) {
       try {
         const created = await v2.createPairIntent(workspaceId, platformId);
-        const prompt = buildPrompt(created.code, platformId);
+        const prompt = buildPairingInstruction(created.code);
         setPhase({ kind: "instruct", platform: platformId, intentId: created.intentId, code: created.code, prompt });
         stopPolling();
         pollRef.current = window.setInterval(async () => {
@@ -152,18 +153,6 @@ export function ConnectFlow({
       )}
     </dialog>
   );
-}
-
-function buildPrompt(code: string, platform: string): string {
-  return [
-    `Please connect this conversation to my AgentGlue team.`,
-    ``,
-    `1. Confirm pairing with code ${code}.`,
-    `2. Run a connection check when you are done.`,
-    `3. Stop after the check and wait for work.`,
-    ``,
-    `If you do not know how, ask me for the setup link.`,
-  ].join("\n");
 }
 
 function bridgeInstructions(code: string): string {

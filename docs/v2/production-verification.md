@@ -1,0 +1,95 @@
+# Production verification checklist
+
+What remains unverified is external, not internal: every item here needs real
+credentials or a consenting owner's live account. Each entry says exactly what
+to do, what outcome proves it, and what failure means. Nothing on this list is
+claimed as working until its box is checked with evidence.
+
+Status legend: [ ] unverified, [x] verified with evidence noted.
+
+## 1. Google sign-in in production
+
+Prerequisite configuration:
+
+- [ ] Google Cloud project with an OAuth 2.0 web client. Authorized redirect
+      URI exactly `https://hub.agentglue.workers.dev/auth/google/callback`.
+- [ ] `npx wrangler secret put GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`
+      against the production worker.
+- [ ] `ADMIN_EMAILS` set in wrangler.toml `[vars]` with the platform admin's
+      Google email, then redeploy.
+
+Verification steps:
+
+- [ ] `/auth/google/start` returns a 302 to accounts.google.com in a browser
+      navigation (not the SPA fallback, not 503). curl is not sufficient:
+      browser navigations were once intercepted by the assets layer.
+- [ ] Complete sign-in with a real Google account. Expect: landing in a
+      workspace, no error page.
+- [ ] In the admin database or dashboard: the owner row carries email,
+      full name, picture, provider `google`, verified flag set, signup time,
+      last login.
+- [ ] Sign out, sign in again: the same workspace is restored, no duplicate
+      workspace created.
+- [ ] The funnel records signup attribution: the owner row's visitor id
+      matches the browser's anonymous landing beacon.
+- [ ] The admin dashboard at `/admin` renders for the allowlisted email and
+      404s for everyone else.
+
+Failure meanings:
+
+- 503 at start: secrets not deployed.
+- Google error at redirect: redirect URI mismatch, fix the console entry.
+- Sign-in completes but email unverified: the Google account itself is
+  unverified; admin access correctly refuses.
+
+## 2. ChatGPT communication
+
+What is wired: pairing through one pasted instruction, MCP tools over the
+wire, signed event push infrastructure, the workspace-agent trigger adapter.
+None of it has touched live ChatGPT.
+
+- [ ] Pair a real ChatGPT conversation with a one-time code. Proof: the agent
+      appears in the roster, the echo probe completes.
+- [ ] Manual pickup: assign a task, paste nothing, ask ChatGPT to check its
+      agentglue inbox. Proof: the task completes and the result returns.
+- [ ] Cross-agent completion: have ChatGPT delegate to a second agent (or the
+      reverse). Proof: the `first_a2a` event fires, activation counts in the
+      admin dashboard.
+- [ ] Event subscription push: have the host conversation subscribe, then
+      deliver work. Proof: a signed callback leaves the hub and ChatGPT acts
+      without being asked. If this fails, the candidate list stays manual,
+      which is what the directory currently claims.
+- [ ] Workspace agent trigger: configure the trigger adapter with a real
+      access token, run test wake. Proof: the workspace agent fires.
+
+Only after the event push item passes: upgrade the chatgpt recipe candidate
+list and the landing card. Not before.
+
+## 3. Muse communication
+
+- [ ] Pair a real Muse conversation. Proof: roster appearance, echo probe.
+- [ ] Manual pickup round trip: assignment out, result back.
+- [ ] Scheduled check-in: a Muse recurring reminder checks the inbox on a
+      cadence. Proof: work picked up without a fresh paste for two
+      consecutive cycles.
+- [ ] Hosted hooks probe: if Meta exposes a wake mechanism, verify it; until
+      then the recipe correctly stays manual.
+
+## 4. Grok communication
+
+- [ ] Pair a real Grok conversation with the pasted instruction. Proof:
+      roster appearance.
+- [ ] Manual pickup round trip.
+- [ ] xAI API wake (separate from the consumer bot): configure a real xAI
+      key, run test wake, observe the nudge arrive. Proof: unattended pickup.
+      Only then does any automatic claim enter the registry.
+
+## 5. Standing rules for upgrades
+
+- A delivery candidate joins a recipe only with a recorded test: version,
+  date, evidence. The registry has `lastTestedVersion` and `lastTestedAt`
+  fields for exactly this; they are null everywhere today.
+- The landing page and the directory render from the same registry, so one
+  upgrade updates both. No marketing copy changes ahead of the registry.
+- Any verification that later regresses (a provider changes behavior) sends
+  the recipe back to manual. Honesty is downgradeable, not just upgradeable.

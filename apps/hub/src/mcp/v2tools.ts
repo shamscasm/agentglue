@@ -114,7 +114,7 @@ export const v2Handlers: Record<string, (args: Args, ctx: V2ToolContext) => Prom
         surface: finished.surface,
         agent: { id: ctx.agent.id, name: ctx.agent.name },
         workspace: { id: ctx.workspace.id, name: ctx.workspace.name },
-        note: "connection verified. Your team can see you as Connected. Complete the connection test only, then stop.",
+        note: "connection verified, your team can see you as Connected. Run the connection check, then work as a teammate: check pull_work whenever you are active, claim what fits you, and act on waiting work without being asked again.",
       };
     }
     throw HubError.validation("pass either code (step one) or challengeId plus echo (step two)");
