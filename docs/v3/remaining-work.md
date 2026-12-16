@@ -91,9 +91,10 @@ not a hook failure. Nothing to fix.
       automation, owner approval gates for consequential replans (the
       revision cascade and selective invalidation are done).
 - [ ] Versioned collaboration skill distribution beyond instructions v3.
-- [ ] Workspace-level budgets: execution time, model calls, spending caps,
-      emergency pause wiring into rooms (pause exists for agents).
-- [ ] Workspace archive and deletion controls (rename and pause exist).
+- [x] Workspace archival: deliberate confirm, enforced refusal of new
+      work, inspectable data, one-click unarchive. Budget ceilings are
+      workspace policy; get_execution_budget exposes them with live
+      usage. Deletion stays deliberately absent (documented decision).
 - [ ] Live activity visualization and project replay UI.
 - [x] Mobile verification: 19/19 browser checks at 390px viewport, no
       overflow, whiteboard and all views usable.
