@@ -171,6 +171,18 @@ export function createMissionStore(db: D1Database, store: Store): MissionStore {
         inputBrief = `${spec.title}\n\nRespond with a JSON object satisfying the ${spec.contract} contract.`;
       }
 
+      // decision memory: active owner-approved rules travel with the work so
+      // every agent honors past decisions without being re-told. rules are
+      // additive guidance, never execution logic.
+      const memoryRows = await db
+        .prepare("SELECT rule FROM memory_rules WHERE workspace_id = ? AND deleted_at IS NULL AND (expires_at IS NULL OR expires_at > ?) ORDER BY created_at DESC LIMIT 8")
+        .bind(workspaceId, now())
+        .all<{ rule: string }>();
+      const rules = (memoryRows.results ?? []).map((r) => r.rule);
+      if (rules.length) {
+        inputBrief += `\n\nTeam decisions to honor:\n${rules.map((r) => `- ${r}`).join("\n")}`;
+      }
+
       const task = await store.createTask({
         workspaceId,
         title: spec.title.slice(0, 200),

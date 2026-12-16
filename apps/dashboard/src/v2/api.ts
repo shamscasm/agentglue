@@ -110,6 +110,10 @@ export const v2 = {
   saveRoutine: (wid: string, mid: string) => request<{ templateId: string }>(`/api/v2/workspaces/${wid}/missions/${mid}/template`, { method: "POST", body: "{}" }),
   runRoutine: (wid: string, tid: string) => request<{ missionId: string }>(`/api/v2/workspaces/${wid}/routines/${tid}/run`, { method: "POST", body: "{}" }),
   pauseRoutine: (wid: string, tid: string, paused: boolean) => request(`/api/v2/workspaces/${wid}/routines/${tid}/pause`, { method: "POST", body: JSON.stringify({ paused }) }),
+  memoryRules: (wid: string) =>
+    request<{ rules: { id: string; rule: string; scope: string; expiresAt: string | null; createdAt: string }[] }>(`/api/v2/workspaces/${wid}/memory`),
+  addMemoryRule: (wid: string, rule: string) => request<{ id: string }>(`/api/v2/workspaces/${wid}/memory`, { method: "POST", body: JSON.stringify({ rule }) }),
+  deleteMemoryRule: (wid: string, rid: string) => request(`/api/v2/workspaces/${wid}/memory/${rid}`, { method: "DELETE" }),
   onboarding: (wid: string) =>
     request<{ onboarding: { flow_version: string; dismissed_at: string | null; completed_at: string | null } | null }>(
       `/api/v2/workspaces/${wid}/onboarding`,

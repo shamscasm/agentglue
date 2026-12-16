@@ -133,6 +133,7 @@ Tracking rows for these appear inside tickets 03 through 09 rather than as separ
 
 ## Still open
 
-- Decision memory rules have a backend and API but no owner-facing management surface yet.
 - Real provider verification (ChatGPT events, Muse hooks, and others) still needs consenting owners and real credentials. Nothing is claimed as verified.
 - The local bridge detects Devin but does not dispatch into real Devin sessions yet.
+
+- Decision memory closed end to end: rules travel with materialized mission tasks (agents see team decisions in their briefs without being re-told), and the overview carries a team memory card for adding and removing rules. Verified live (MEMORY E2E PASS).

@@ -110,3 +110,21 @@ describe("transfer packets", () => {
     expect(JSON.stringify(packet)).not.toContain("transcript");
   });
 });
+
+it("active memory rules travel with materialized mission tasks", async () => {
+  const db = createTestD1();
+  const store = createD1Store(db);
+  const missions = createMissionStore(db, store);
+  const { workspace } = await store.createWorkspace({ name: "memory test", mode: "peer" });
+  const alpha = await store.createAgent(workspace.id, { name: "alpha", platform: "chatgpt", wake: { kind: "poll" }, role: "member" });
+  await db
+    .prepare("INSERT INTO memory_rules (id, workspace_id, rule, scope, readers, source_artifact_id, created_by, expires_at, created_at) VALUES (?, ?, ?, ?, ?, NULL, ?, NULL, ?)")
+    .bind("mr_1", workspace.id, "prefer tools with a free tier", "workspace", "agents", "owner", new Date().toISOString())
+    .run();
+  const spec = starterPlan("ask-return", { goal: "pick a tool", assigneeAgentId: alpha.agent.id });
+  const created = await missions.createMission({ workspaceId: workspace.id, goal: spec.goal, spec, starter: "ask-return", actor: "owner" });
+  if (!created.ok) throw new Error("setup");
+  await missions.startMission({ workspaceId: workspace.id, missionId: created.missionId, actor: "owner" });
+  const tasks = await store.listTasks(workspace.id, {});
+  expect(tasks[0]?.brief).toContain("prefer tools with a free tier");
+});

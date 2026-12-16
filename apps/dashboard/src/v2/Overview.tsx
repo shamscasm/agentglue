@@ -183,6 +183,7 @@ function Home({
           })}
         </div>
       ) : null}
+      {hasAgents && workspaceId ? <MemoryCard workspaceId={workspaceId} /> : null}
       {onboardingSlot ?? (
         <div className="v2-paper">
           {hasAgents ? (
@@ -588,4 +589,62 @@ export function timeAgo(iso: string): string {
   if (seconds < 3600) return `${Math.floor(seconds / 60)} min ago`;
   if (seconds < 86400) return `${Math.floor(seconds / 3600)} hr ago`;
   return new Date(iso).toLocaleDateString();
+}
+
+
+function MemoryCard({ workspaceId }: { workspaceId: string }) {
+  const [rules, setRules] = useState<{ id: string; rule: string }[]>([]);
+  const [draft, setDraft] = useState("");
+  const [busy, setBusy] = useState(false);
+  const load = async () => {
+    try {
+      const res = await v2.memoryRules(workspaceId);
+      setRules(res.rules);
+    } catch {
+      setRules([]);
+    }
+  };
+  useEffect(() => {
+    void load();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [workspaceId]);
+  const act = async (fn: () => Promise<unknown>) => {
+    setBusy(true);
+    try {
+      await fn();
+      await load();
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="v2-paper" style={{ marginBottom: 14 }}>
+      <h3>Team memory</h3>
+      <p style={{ marginTop: -6 }}>Decisions your agents should honor on every run. They travel with the work.</p>
+      {rules.map((rule) => (
+        <div key={rule.id} className="v2-row" style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+          <span style={{ fontSize: 14 }}>{rule.rule}</span>
+          <button className="v2-act" style={{ padding: "3px 8px", fontSize: "0.8rem" }} disabled={busy} onClick={() => void act(() => v2.deleteMemoryRule(workspaceId, rule.id))}>
+            Remove
+          </button>
+        </div>
+      ))}
+      <form
+        className="v2-ask"
+        style={{ marginTop: rules.length ? 10 : 0 }}
+        onSubmit={(e) => {
+          e.preventDefault();
+          const rule = draft.trim();
+          if (!rule) return;
+          setDraft("");
+          void act(() => v2.addMemoryRule(workspaceId, rule));
+        }}
+      >
+        <input value={draft} onChange={(e) => setDraft(e.target.value)} placeholder="Add a decision, like: always cite sources" aria-label="New memory rule" />
+        <button type="submit" disabled={busy || !draft.trim()}>
+          Add
+        </button>
+      </form>
+    </div>
+  );
 }
