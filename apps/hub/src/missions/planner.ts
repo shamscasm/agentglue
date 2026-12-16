@@ -10,7 +10,7 @@ export interface PlanStepSpec {
   dependsOn: string[];
   output: string;
   policy: "read_public" | "draft_only" | "owner_review" | "execute";
-  differentAgentFrom?: string;
+  differentAgentFrom?: string | string[];
   assigneeAgentId?: string | null;
   contract?: string;
 }
@@ -30,7 +30,7 @@ export interface PlanSpec {
 
 export const DEFAULT_LIMITS = { maxSteps: 6, maxAttemptsPerStep: 2, maxPaidStarts: 0, maxParallel: 2 } as const;
 
-export type StarterKind = "ask-return" | "research-review" | "build-check";
+export type StarterKind = "ask-return" | "research-review" | "build-check" | "launch-readiness";
 
 export function starterPlan(kind: StarterKind, input: { goal: string; assigneeAgentId?: string | null; reviewerAgentId?: string | null }): PlanSpec {
   if (kind === "ask-return") {
@@ -84,6 +84,54 @@ export function starterPlan(kind: StarterKind, input: { goal: string; assigneeAg
           title: "Owner review",
           requires: [],
           dependsOn: ["check"],
+          output: "decision.v1",
+          policy: "owner_review",
+        },
+      ],
+    };
+  }
+  if (kind === "launch-readiness") {
+    // the parallel check: research and a read-only code review run at the
+    // same time, a reviewer independent of both synthesizes disagreements
+    // into one release note draft, and the owner decides. nothing publishes.
+    return {
+      schemaVersion: 1,
+      goal: input.goal,
+      deliverable: "One release note draft with disagreements flagged",
+      limits: { ...DEFAULT_LIMITS },
+      steps: [
+        {
+          key: "research",
+          title: `Research: ${input.goal}`,
+          requires: ["web.research"],
+          dependsOn: [],
+          output: "comparison.v1",
+          policy: "read_public",
+          assigneeAgentId: input.assigneeAgentId ?? null,
+        },
+        {
+          key: "code-review",
+          title: `Read-only code review: ${input.goal}`,
+          requires: ["review.code"],
+          dependsOn: [],
+          output: "review.v1",
+          policy: "draft_only",
+          assigneeAgentId: input.reviewerAgentId ?? null,
+        },
+        {
+          key: "synthesize",
+          title: `Flag disagreements and draft the release note: ${input.goal}`,
+          requires: [],
+          dependsOn: ["research", "code-review"],
+          output: "recommendation.v1",
+          policy: "draft_only",
+          differentAgentFrom: ["research", "code-review"],
+        },
+        {
+          key: "accept",
+          title: "Owner review",
+          requires: [],
+          dependsOn: ["synthesize"],
           output: "decision.v1",
           policy: "owner_review",
         },
@@ -150,8 +198,10 @@ export function validatePlan(spec: PlanSpec): PlanValidation {
     for (const dep of step.dependsOn) {
       if (!keys.has(dep)) errors.push({ field: `steps.${step.key}`, message: `depends on missing step ${dep}` });
     }
-    if (step.differentAgentFrom && !keys.has(step.differentAgentFrom)) {
-      errors.push({ field: `steps.${step.key}`, message: `differentAgentFrom references missing step ${step.differentAgentFrom}` });
+    for (const ref of [step.differentAgentFrom ?? []].flat()) {
+      if (!keys.has(ref)) {
+        errors.push({ field: `steps.${step.key}`, message: `differentAgentFrom references missing step ${ref}` });
+      }
     }
   }
 

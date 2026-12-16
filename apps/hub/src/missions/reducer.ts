@@ -141,8 +141,8 @@ export function createMissionStore(db: D1Database, store: Store): MissionStore {
 
       // route: exclude the agent that produced a differentAgentFrom step
       const excluded = new Set<string>();
-      if (spec.differentAgentFrom) {
-        const source = byKey.get(spec.differentAgentFrom);
+      for (const ref of [spec.differentAgentFrom ?? []].flat()) {
+        const source = byKey.get(ref);
         if (source?.agent_id) excluded.add(source.agent_id);
       }
       const choice = chooseAssignee(candidates, spec, excluded);

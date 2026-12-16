@@ -136,7 +136,7 @@ export function createV2Api(deps: V2ApiDeps) {
   const createMissionSchema = z
     .object({
       goal: z.string().min(1).max(2000),
-      starter: z.enum(["ask-return", "research-review", "build-check"]).optional(),
+      starter: z.enum(["ask-return", "research-review", "build-check", "launch-readiness"]).optional(),
       assigneeAgentId: z.string().optional(),
       reviewerAgentId: z.string().optional(),
     })
@@ -452,7 +452,7 @@ export function createV2Api(deps: V2ApiDeps) {
   });
 
   
-  const preflightSchema = z.object({ goal: z.string().min(1).max(2000), starter: z.enum(["ask-return", "research-review", "build-check"]).optional() }).strict();
+  const preflightSchema = z.object({ goal: z.string().min(1).max(2000), starter: z.enum(["ask-return", "research-review", "build-check", "launch-readiness"]).optional() }).strict();
   app.post("/workspaces/:wid/preflight", async (c) => {
     const workspace = await ownerWorkspace(c);
     if (!deps.db) throw new HubError("internal", "preflight is not enabled on this hub", 503);

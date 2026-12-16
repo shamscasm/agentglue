@@ -341,3 +341,66 @@ describe("change one thing", () => {
     expect(after?.status).toBe("cancelled");
   });
 });
+
+describe("parallel check", () => {
+  it("launch-readiness fans out and the synthesizer differs from both producers", async () => {
+    const { db, store, workspace, alpha, beta } = await setupWorkspace();
+    const { createMissionStore } = await import("../src/missions/reducer.js");
+    const missions = createMissionStore(db, store);
+    // three agents so synthesis has someone eligible
+    const gamma = await store.createAgent(workspace.id, { name: "gamma", platform: "muse", wake: { kind: "poll" }, role: "member" });
+    const spec = starterPlan("launch-readiness", { goal: "is the release ready", assigneeAgentId: alpha.id, reviewerAgentId: beta.id });
+    const created = await missions.createMission({ workspaceId: workspace.id, goal: spec.goal, spec, starter: "launch-readiness", actor: "owner" });
+    if (!created.ok) throw new Error(`setup: ${JSON.stringify(created)}`);
+    await missions.startMission({ workspaceId: workspace.id, missionId: created.missionId, actor: "owner" });
+
+    // both parallel branches materialize at once
+    const tasks = await store.listTasks(workspace.id, {});
+    const open = tasks.filter((t) => t.status !== "done" && t.status !== "cancelled");
+    expect(open.length).toBe(2);
+    const assignees = new Set(open.map((t) => t.assignedTo));
+    expect(assignees.has(alpha.id)).toBe(true);
+    expect(assignees.has(beta.id)).toBe(true);
+
+    // complete both branches
+    for (const task of open) {
+      const agentId = task.assignedTo!;
+      await store.claimTask(task.id, agentId);
+      const payload = task.title.startsWith("Research") ? JSON.stringify(comparisonPayload()) : JSON.stringify({ findings: [], verdict: "clean" });
+      await store.updateTask(task.id, agentId, { status: "done", result: payload });
+      await missions.onTaskCompleted({ workspaceId: workspace.id, taskId: task.id, resultBody: payload, actor: agentId });
+    }
+
+    // synthesis materializes for neither producer: gamma is the only eligible agent
+    const after = await store.listTasks(workspace.id, {});
+    const synthesis = after.find((t) => t.title.includes("release note") && t.status !== "done" && t.status !== "cancelled");
+    expect(synthesis).toBeTruthy();
+    expect(synthesis!.assignedTo).toBe(gamma.agent.id);
+    expect(synthesis!.assignedTo).not.toBe(alpha.id);
+    expect(synthesis!.assignedTo).not.toBe(beta.id);
+  });
+
+  it("synthesis with no eligible independent reviewer blocks honestly", async () => {
+    const { db, store, workspace, alpha, beta } = await setupWorkspace();
+    const { createMissionStore } = await import("../src/missions/reducer.js");
+    const missions = createMissionStore(db, store);
+    const spec = starterPlan("launch-readiness", { goal: "readiness", assigneeAgentId: alpha.id, reviewerAgentId: beta.id });
+    const created = await missions.createMission({ workspaceId: workspace.id, goal: spec.goal, spec, starter: "launch-readiness", actor: "owner" });
+    if (!created.ok) throw new Error("setup");
+    await missions.startMission({ workspaceId: workspace.id, missionId: created.missionId, actor: "owner" });
+    const tasks = await store.listTasks(workspace.id, {});
+    const open = tasks.filter((t) => t.status !== "done" && t.status !== "cancelled");
+    for (const task of open) {
+      const agentId = task.assignedTo!;
+      await store.claimTask(task.id, agentId);
+      const payload = task.title.startsWith("Research") ? JSON.stringify(comparisonPayload()) : JSON.stringify({ findings: [], verdict: "clean" });
+      await store.updateTask(task.id, agentId, { status: "done", result: payload });
+      await missions.onTaskCompleted({ workspaceId: workspace.id, taskId: task.id, resultBody: payload, actor: agentId });
+    }
+    // only alpha and beta exist and both produced inputs: synthesis cannot
+    // route, so it blocks with a reason instead of pretending
+    const detail = await missions.getMission(workspace.id, created.missionId);
+    const synth = detail!.steps.find((s) => s.step_key === "synthesize")!;
+    expect(["blocked", "waiting"]).toContain(synth.status);
+  });
+});

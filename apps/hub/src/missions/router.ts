@@ -36,7 +36,7 @@ export function platformSupports(platform: string, capability: string): boolean 
 
 export function chooseAssignee(
   candidates: Candidate[],
-  step: { requires: string[]; differentAgentFrom?: string; assigneeAgentId?: string | null },
+  step: { requires: string[]; differentAgentFrom?: string | string[]; assigneeAgentId?: string | null },
   excludedAgentIds: Set<string>,
 ): RouteChoice {
   // an explicit eligible target always wins
