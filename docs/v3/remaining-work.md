@@ -40,8 +40,9 @@ not a hook failure. Nothing to fix.
       dead letters, room producers at every object write path, envelope-
       carrying socket frames, generation fencing already present, and
       resume-from-acknowledged-sequence verified 6/6 in real workerd.
-      Remaining: broader producers (tasks, messages, lifecycle), consumer
-      wiring in delivery workers, backpressure tuning, MCP exposure.
+      Task assignment and completion producers are wired. Remaining:
+      lifecycle events, delivery-worker consumption beyond sockets,
+      backpressure tuning, MCP exposure of replay.
 
 ### Done since last update
 
