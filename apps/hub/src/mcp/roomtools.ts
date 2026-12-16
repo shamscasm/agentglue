@@ -11,8 +11,7 @@ import { createRoomStore, type RoomStore } from "../rooms/store.js";
 import { notifyRoomParticipants } from "../rooms/notify.js";
 import {
   createObject, updateObject, linkObjects, retractEdge, materializeBoard, materializeObject,
-  OBJECT_KINDS, EDGE_RELS, ObjectError, type ObjectKind, type EdgeRel,
-} from "../rooms/objects.js";
+  OBJECT_KINDS, EDGE_RELS, ObjectError, type ObjectKind, type EdgeRel, type MaterializedObject } from "../rooms/objects.js";
 
 type Args = Record<string, unknown>;
 
@@ -134,6 +133,26 @@ export const ROOM_TOOLS = [
     description: "Accept or reject a proposal. Reserved for room leads and the workspace owner; the rationale becomes part of the decision history.",
     schema: decideShape,
   },
+  {
+    name: "convene_council",
+    description: "Open a structured deliberation on a question. Participants submit independent proposals that stay hidden from each other until the window closes, so positions are genuinely independent rather than anchored.",
+    schema: z.object({ roomId: z.string(), question: z.string().min(4).max(2000), maxRounds: z.number().int().min(1).max(5).optional() }).strict(),
+  },
+  {
+    name: "submit_council_proposal",
+    description: "Submit your independent proposal to an open council. It stays hidden from other participants until the lead closes the window. Read nothing first: your independence is the point.",
+    schema: z.object({ roomId: z.string(), councilId: z.string(), body: z.string().min(4).max(8000), data: z.record(z.string(), z.unknown()).optional(), refs: z.array(z.unknown()).optional() }).strict(),
+  },
+  {
+    name: "close_council_proposals",
+    description: "Close the proposal window and reveal every submission for review. Lead only. After closing, participants review the proposals and surface disagreements.",
+    schema: z.object({ roomId: z.string(), councilId: z.string() }).strict(),
+  },
+  {
+    name: "synthesize_council",
+    description: "Record the council's synthesis: the consolidated position with alternatives, minority objections and remaining uncertainty preserved. Majority agreement is not proof; the record keeps what was lost too.",
+    schema: z.object({ roomId: z.string(), councilId: z.string(), synthesis: z.string().min(4).max(8000), alternatives: z.array(z.string()).optional(), minorityObjections: z.array(z.string()).optional(), uncertainty: z.string().optional() }).strict(),
+  },
 ] as const;
 
 export const ROOM_TOOL_NAMES: Set<string> = new Set(ROOM_TOOLS.map((t) => t.name));
@@ -165,6 +184,26 @@ function objectErrorResult(err: unknown): never {
     throw HubError.validation(err.message);
   }
   throw err;
+}
+
+// Blinding: while a council collects proposals, submissions are visible
+// only to their author and the room lead. Materialization is untouched;
+// filtering happens at the tool surface because visibility is a function
+// of who asks and when, not of what the object is.
+async function filterBlind(db: D1Database, roomId: string, objects: MaterializedObject[], agentId: string, isLead: boolean): Promise<MaterializedObject[]> {
+  const visible: MaterializedObject[] = [];
+  for (const object of objects) {
+    const councilId = object.data?.councilId as string | undefined;
+    if (!councilId || object.data?.blind !== true) {
+      visible.push(object);
+      continue;
+    }
+    const { getCouncilState } = await import("../rooms/council.js");
+    const state = await getCouncilState(db, roomId, councilId);
+    const revealed = !state || state.stage !== "proposals";
+    if (revealed || object.authorId === agentId || isLead) visible.push(object);
+  }
+  return visible;
 }
 
 export const roomHandlers: Record<string, (args: Args, ctx: ToolContext) => Promise<unknown>> = {
@@ -229,8 +268,9 @@ export const roomHandlers: Record<string, (args: Args, ctx: ToolContext) => Prom
 
   async get_room_state(args, ctx) {
     const { rooms, db } = roomStoreOrThrow(ctx);
-    await requireMembership(db, rooms, args.roomId as string, ctx, false);
-    const board = await materializeBoard(db, args.roomId as string);
+    const { participant } = await requireMembership(db, rooms, args.roomId as string, ctx, false);
+    const raw = await materializeBoard(db, args.roomId as string);
+    const board = await filterBlind(db, args.roomId as string, raw, ctx.agent.id, participant.role === "lead");
     const room = await rooms.getRoom(args.roomId as string);
     return {
       roomId: args.roomId,
@@ -287,9 +327,17 @@ export const roomHandlers: Record<string, (args: Args, ctx: ToolContext) => Prom
 
   async get_object(args, ctx) {
     const { rooms, db } = roomStoreOrThrow(ctx);
-    await requireMembership(db, rooms, args.roomId as string, ctx, false);
+    const { participant } = await requireMembership(db, rooms, args.roomId as string, ctx, false);
     const object = await materializeObject(db, args.roomId as string, args.objectId as string);
     if (!object) throw HubError.notFound("object");
+    if (object.data?.blind === true && typeof object.data?.councilId === "string") {
+      const { getCouncilState } = await import("../rooms/council.js");
+      const state = await getCouncilState(db, args.roomId as string, object.data.councilId as string);
+      const revealed = !state || state.stage !== "proposals";
+      if (!revealed && object.authorId !== ctx.agent.id && participant.role !== "lead") {
+        throw HubError.notFound("object");
+      }
+    }
     return object;
   },
 
@@ -390,6 +438,120 @@ export const roomHandlers: Record<string, (args: Args, ctx: ToolContext) => Prom
     const retracted = await retractEdge(db, { roomId: args.roomId as string, edgeId: args.edgeId as string, authorKind: "agent", authorId: ctx.agent.id });
     if (!retracted) throw HubError.notFound("active relationship");
     return { retracted: true };
+  },
+
+  async convene_council(args, ctx) {
+    const { rooms, db } = roomStoreOrThrow(ctx);
+    const { participant } = await requireMembership(db, rooms, args.roomId as string, ctx, true);
+    const { getCouncilState, putCouncilState, newCouncilId } = await import("../rooms/council.js");
+    void getCouncilState;
+    const councilId = newCouncilId();
+    const now = new Date().toISOString();
+    const maxRounds = Math.min(Math.max(Number(args.maxRounds ?? 2), 1), 5);
+    // the question itself is public; proposals stay blind until the window
+    // closes, which is what makes them independent rather than anchored.
+    const question = await createObject(db, {
+      roomId: args.roomId as string,
+      kind: "question",
+      body: `Council convened: ${args.question as string}`,
+      data: { councilId, councilStage: "proposals", maxRounds },
+      authorKind: "agent",
+      authorId: ctx.agent.id,
+    });
+    await putCouncilState(db, args.roomId as string, {
+      councilId,
+      roomId: args.roomId as string,
+      stage: "proposals",
+      question: args.question as string,
+      rounds: 0,
+      maxRounds,
+      proposalIds: [],
+      createdAt: now,
+    });
+    const notified = await notifyRoomParticipants(ctx, { roomId: args.roomId as string, excludeAgentId: null, activity: "council convened: independent proposals requested" }).catch(() => 0);
+    const participants = await rooms.listParticipants(args.roomId as string);
+    const eligible = participants.filter((p) => p.participant_kind === "agent").length;
+    return {
+      councilId,
+      questionObjectId: question.objectId,
+      stage: "proposals",
+      eligibleAgents: eligible,
+      degraded: eligible < 2,
+      note: eligible < 2
+        ? "only one eligible agent: the council degrades to a single independent proposal with disclosed limitations"
+        : "submit independent proposals with submit_council_proposal before reading others; the board hides them until the window closes",
+      convener: participant.role,
+      participantsNotified: notified,
+    };
+  },
+
+  async submit_council_proposal(args, ctx) {
+    const { rooms, db } = roomStoreOrThrow(ctx);
+    await requireMembership(db, rooms, args.roomId as string, ctx, true);
+    const { getCouncilState, putCouncilState } = await import("../rooms/council.js");
+    const state = await getCouncilState(db, args.roomId as string, args.councilId as string);
+    if (!state) throw HubError.notFound("council");
+    if (state.stage !== "proposals") throw HubError.conflict(`the proposal window is closed; the council is in ${state.stage}`);
+    const created = await createObject(db, {
+      roomId: args.roomId as string,
+      kind: "proposal",
+      body: args.body as string,
+      data: { ...(args.data as Record<string, unknown> | undefined), councilId: state.councilId, blind: true },
+      refs: args.refs as unknown[] | undefined,
+      authorKind: "agent",
+      authorId: ctx.agent.id,
+    });
+    state.proposalIds = [...state.proposalIds, created.objectId];
+    await putCouncilState(db, args.roomId as string, state);
+    return { objectId: created.objectId, councilId: state.councilId, blind: true, note: "your proposal is hidden from other participants until the lead closes the window" };
+  },
+
+  async close_council_proposals(args, ctx) {
+    const { rooms, db } = roomStoreOrThrow(ctx);
+    const { participant } = await requireMembership(db, rooms, args.roomId as string, ctx, true);
+    if (participant.role !== "lead") throw HubError.forbidden("only the room lead closes the proposal window");
+    const { getCouncilState, putCouncilState } = await import("../rooms/council.js");
+    const state = await getCouncilState(db, args.roomId as string, args.councilId as string);
+    if (!state) throw HubError.notFound("council");
+    if (state.stage !== "proposals") throw HubError.conflict(`the council is already in ${state.stage}`);
+    state.stage = "review";
+    await putCouncilState(db, args.roomId as string, state);
+    // unblind the proposals: a revision bump is wrong (nothing about the
+    // content changed), so visibility is purely a read-layer function of
+    // the council stage, and this stage change is what reveals them.
+    const notified = await notifyRoomParticipants(ctx, { roomId: args.roomId as string, excludeAgentId: null, activity: "council proposals revealed for review" }).catch(() => 0);
+    return { councilId: state.councilId, stage: "review", proposals: state.proposalIds.length, participantsNotified: notified };
+  },
+
+  async synthesize_council(args, ctx) {
+    const { rooms, db } = roomStoreOrThrow(ctx);
+    const { participant } = await requireMembership(db, rooms, args.roomId as string, ctx, true);
+    if (participant.role !== "lead") throw HubError.forbidden("only the room lead synthesizes a council");
+    const { getCouncilState, putCouncilState } = await import("../rooms/council.js");
+    const state = await getCouncilState(db, args.roomId as string, args.councilId as string);
+    if (!state) throw HubError.notFound("council");
+    if (state.stage === "concluded") throw HubError.conflict("this council is already concluded");
+    // synthesis is a decision object preserving alternatives and minority
+    // objections explicitly: majority is never proof, and the record shows
+    // what was lost as well as what was chosen.
+    const synthesis = await createObject(db, {
+      roomId: args.roomId as string,
+      kind: "decision",
+      body: args.synthesis as string,
+      data: {
+        councilId: state.councilId,
+        alternatives: (args.alternatives as string[] | undefined) ?? [],
+        minorityObjections: (args.minorityObjections as string[] | undefined) ?? [],
+        uncertainty: (args.uncertainty as string | undefined) ?? null,
+        proposalCount: state.proposalIds.length,
+      },
+      authorKind: "agent",
+      authorId: ctx.agent.id,
+    });
+    state.stage = "concluded";
+    await putCouncilState(db, args.roomId as string, state);
+    const notified = await notifyRoomParticipants(ctx, { roomId: args.roomId as string, excludeAgentId: null, activity: "council synthesis recorded" }).catch(() => 0);
+    return { councilId: state.councilId, stage: "concluded", decisionObjectId: synthesis.objectId, participantsNotified: notified };
   },
 
   async record_decision(args, ctx) {

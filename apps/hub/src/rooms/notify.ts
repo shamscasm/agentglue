@@ -12,7 +12,7 @@ import { newWorkId } from "../work/store.js";
 
 export async function notifyRoomParticipants(
   ctx: ToolContext,
-  input: { roomId: string; excludeAgentId: string; activity: string },
+  input: { roomId: string; excludeAgentId: string | null; activity: string },
 ): Promise<number> {
   if (!ctx.db || !ctx.work) return 0;
   const rooms = createRoomStore(ctx.db);

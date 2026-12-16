@@ -55,11 +55,13 @@ async function setup() {
   const { workspace } = await store.createWorkspace({ name: "room mcp test", mode: "peer" });
   const alpha = await store.createAgent(workspace.id, { name: "alpha", platform: "openai" });
   const beta = await store.createAgent(workspace.id, { name: "beta", platform: "anthropic" });
+  const gamma = await store.createAgent(workspace.id, { name: "gamma", platform: "google" });
   await connections.backfillLegacyConnections(workspace.id);
   const mcpPath = `/mcp/${alpha.token}`;
   const betaPath = `/mcp/${beta.token}`;
+  const gammaPath = `/mcp/${gamma.token}`;
   harness = { store, connections, db, work };
-  return { db, store, workspace, alpha, beta, mcpPath, betaPath };
+  return { db, store, workspace, alpha, beta, gamma, mcpPath, betaPath, gammaPath };
 }
 
 describe("room collaboration through real MCP", () => {
@@ -234,6 +236,67 @@ describe("room collaboration through real MCP", () => {
     });
     expect(refused.ok).toBe(false);
     expect(refused.error).toContain("disconnected");
+  });
+
+  it("council: blind proposals stay hidden until closing, synthesis preserves dissent", async () => {
+    const { mcpPath, betaPath, gammaPath, alpha, beta, gamma } = await setup();
+    const room = await callToolRpc(mcpPath, alpha.token, "create_room", { name: "council test", goal: "g" });
+    const roomId = room.payload!.roomId as string;
+    await callToolRpc(betaPath, beta.token, "join_room", { roomId });
+    await callToolRpc(gammaPath, gamma.token, "join_room", { roomId });
+
+    // alpha convenes: the question is public, submissions are blind
+    const council = await callToolRpc(mcpPath, alpha.token, "convene_council", { roomId, question: "which market first?" });
+    expect(council.ok).toBe(true);
+    const councilId = council.payload!.councilId as string;
+    expect(council.payload!.stage).toBe("proposals");
+
+    // beta and gamma submit independently
+    const bp = await callToolRpc(betaPath, beta.token, "submit_council_proposal", { roomId, councilId, body: "beta says agencies first because procurement is fastest" });
+    expect(bp.ok).toBe(true);
+    const gp = await callToolRpc(gammaPath, gamma.token, "submit_council_proposal", { roomId, councilId, body: "gamma says enterprise first because one logo compounds" });
+    expect(gp.ok).toBe(true);
+
+    // while the window is open, beta cannot see gamma's proposal
+    const betaView = await callToolRpc(betaPath, beta.token, "get_room_state", { roomId });
+    const betaVisible = (betaView.payload!.objects as { objectId: string }[]).map((o) => o.objectId);
+    expect(betaVisible).not.toContain(gp.payload!.objectId);
+    expect(betaVisible).toContain(bp.payload!.objectId); // authors see their own
+
+    // the lead sees everything (they administer, not participate blind)
+    const leadView = await callToolRpc(mcpPath, alpha.token, "get_room_state", { roomId });
+    expect((leadView.payload!.objects as { objectId: string }[]).map((o) => o.objectId)).toContain(gp.payload!.objectId);
+
+    // direct reads are equally blinded
+    const directRead = await callToolRpc(betaPath, beta.token, "get_object", { roomId, objectId: gp.payload!.objectId });
+    expect(directRead.ok).toBe(false);
+
+    // late submissions after closing are refused honestly
+    await callToolRpc(mcpPath, alpha.token, "close_council_proposals", { roomId, councilId });
+    const late = await callToolRpc(betaPath, beta.token, "submit_council_proposal", { roomId, councilId, body: "too late" });
+    expect(late.ok).toBe(false);
+
+    // after closing, proposals are visible to everyone
+    const afterView = await callToolRpc(betaPath, beta.token, "get_room_state", { roomId });
+    expect((afterView.payload!.objects as { objectId: string }[]).map((o) => o.objectId)).toContain(gp.payload!.objectId);
+
+    // synthesis preserves alternatives and minority objections
+    const synthesis = await callToolRpc(mcpPath, alpha.token, "synthesize_council", {
+      roomId, councilId,
+      synthesis: "agencies first, with one enterprise pilot as a hedge",
+      alternatives: ["pure enterprise motion if the first pilot lands in two weeks"],
+      minorityObjections: ["gamma maintains enterprise-first compounds faster"],
+      uncertainty: "procurement timing data is thin outside the demo dataset",
+    });
+    expect(synthesis.ok).toBe(true);
+    const decision = await callToolRpc(betaPath, beta.token, "get_object", { roomId, objectId: synthesis.payload!.decisionObjectId });
+    expect(decision.payload!.data.minorityObjections).toContain("gamma maintains enterprise-first compounds faster");
+
+    // a non-lead cannot close or synthesize
+    const gammaCouncil = await callToolRpc(gammaPath, gamma.token, "convene_council", { roomId, question: "second question" });
+    const forbidden = await callToolRpc(gammaPath, gamma.token, "close_council_proposals", { roomId, councilId: gammaCouncil.payload!.councilId });
+    expect(forbidden.ok).toBe(false);
+    expect(forbidden.error).toContain("lead");
   });
 
   it("cross-workspace isolation: rooms are invisible across tenants", async () => {
