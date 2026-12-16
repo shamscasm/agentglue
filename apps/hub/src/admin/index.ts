@@ -37,27 +37,58 @@ function isoDay(daysAgo: number): string {
   return new Date(Date.now() - daysAgo * 86400_000).toISOString();
 }
 
+// Calendar-anchored reporting periods, UTC. "Today" starts at midnight,
+// the week starts Monday, the month starts on the first. Anchoring to the
+// calendar is what makes "today" comparable across invocations; trailing
+// windows silently shift under your feet.
+function calendarPeriods(now: Date): { today: string; week: string; month: string } {
+  const utcMidnight = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+  const monday = new Date(utcMidnight);
+  monday.setUTCDate(monday.getUTCDate() - ((monday.getUTCDay() + 6) % 7));
+  const first = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
+  return { today: utcMidnight.toISOString(), week: monday.toISOString(), month: first.toISOString() };
+}
+
+export interface StatsRange {
+  from?: string;
+  to?: string;
+}
+
+function validRange(range?: StatsRange): { from: string; to: string; days: number } {
+  const to = range?.to && !Number.isNaN(Date.parse(range.to)) ? new Date(range.to) : new Date();
+  const defaultFrom = new Date(to.getTime() - 29 * 86400_000);
+  const from = range?.from && !Number.isNaN(Date.parse(range.from)) ? new Date(range.from) : defaultFrom;
+  const clamped = from.getTime() < to.getTime() ? from : defaultFrom;
+  // cap the chart at 366 days so a hostile range cannot force a huge response
+  const days = Math.min(Math.max(Math.round((to.getTime() - clamped.getTime()) / 86400_000) + 1, 1), 366);
+  return { from: clamped.toISOString(), to: to.toISOString(), days };
+}
+
 // Overview statistics. Everything derives from live tables; where a metric
 // cannot be honestly computed yet it returns zero rather than a fabrication.
-export async function overviewStats(db: D1Database): Promise<Record<string, unknown>> {
+// The range parameter scopes the growth chart and the range signup count;
+// the calendar periods stay anchored regardless.
+export async function overviewStats(db: D1Database, range?: StatsRange): Promise<Record<string, unknown>> {
   const q = async (sql: string, ...args: string[]) => {
     const row = await db.prepare(sql).bind(...args).first<{ n: number }>();
     return row?.n ?? 0;
   };
   const day = isoDay(1);
-  const week = isoDay(7);
-  const month = isoDay(30);
+  const weekWindow = isoDay(7);
+  const periods = calendarPeriods(new Date());
+  const window = validRange(range);
 
   const totalUsers = await q("SELECT COUNT(*) as n FROM owners");
-  const signupsToday = await q("SELECT COUNT(*) as n FROM owners WHERE created_at > ?", isoDay(0).slice(0, 10) + "T00:00:00.000Z");
-  const signupsWeek = await q("SELECT COUNT(*) as n FROM owners WHERE created_at > ?", week);
-  const signupsMonth = await q("SELECT COUNT(*) as n FROM owners WHERE created_at > ?", month);
+  const signupsToday = await q("SELECT COUNT(*) as n FROM owners WHERE created_at >= ?", periods.today);
+  const signupsWeek = await q("SELECT COUNT(*) as n FROM owners WHERE created_at >= ?", periods.week);
+  const signupsMonth = await q("SELECT COUNT(*) as n FROM owners WHERE created_at >= ?", periods.month);
+  const signupsInRange = await q("SELECT COUNT(*) as n FROM owners WHERE created_at >= ? AND created_at <= ?", window.from, window.to);
 
   // activity: owners whose last_active falls inside the window. DAU/WAU/MAU
   // are distinct active accounts, not sessions or requests.
   const dau = await q("SELECT COUNT(*) as n FROM owners WHERE last_active_at > ?", day);
-  const wau = await q("SELECT COUNT(*) as n FROM owners WHERE last_active_at > ?", week);
-  const mau = await q("SELECT COUNT(*) as n FROM owners WHERE last_active_at > ?", month);
+  const wau = await q("SELECT COUNT(*) as n FROM owners WHERE last_active_at > ?", weekWindow);
+  const mau = await q("SELECT COUNT(*) as n FROM owners WHERE last_active_at > ?", isoDay(30));
 
   const totalWorkspaces = await q("SELECT COUNT(*) as n FROM workspaces");
   const totalAgents = await q("SELECT COUNT(*) as n FROM agents");
@@ -65,29 +96,35 @@ export async function overviewStats(db: D1Database): Promise<Record<string, unkn
   const missionsCreated = await q("SELECT COUNT(*) as n FROM missions");
   const missionsCompleted = await q("SELECT COUNT(*) as n FROM missions WHERE status = 'accepted'");
 
-  // growth: signups per day for the trailing 30 days, zero-filled
+  // growth: signups per day across the reporting range, zero-filled
   const growthRows = await db
-    .prepare("SELECT substr(created_at, 1, 10) as day, COUNT(*) as n FROM owners WHERE created_at > ? GROUP BY day ORDER BY day ASC")
-    .bind(month)
+    .prepare("SELECT substr(created_at, 1, 10) as day, COUNT(*) as n FROM owners WHERE created_at >= ? AND created_at <= ? GROUP BY day ORDER BY day ASC")
+    .bind(window.from, window.to)
     .all<{ day: string; n: number }>();
   const byDay = new Map((growthRows.results ?? []).map((r) => [r.day, r.n]));
   const growth: { day: string; count: number }[] = [];
-  for (let i = 29; i >= 0; i--) {
-    const day = isoDay(i).slice(0, 10);
+  for (let i = window.days - 1; i >= 0; i--) {
+    const day = new Date(new Date(window.to).getTime() - i * 86400_000).toISOString().slice(0, 10);
     growth.push({ day, count: byDay.get(day) ?? 0 });
   }
 
   // platform popularity across connected agents
   const platformRows = await db.prepare("SELECT platform, COUNT(*) as n FROM agents GROUP BY platform ORDER BY n DESC LIMIT 12").all<{ platform: string; n: number }>();
 
-  // activation: owners who connected at least one agent. retention: owners
-  // active in the last week whose account is older than a week.
-  const activated = await q("SELECT COUNT(DISTINCT m.owner_id) as n FROM memberships m JOIN agents a ON a.workspace_id = m.workspace_id");
-  const retained = await q("SELECT COUNT(*) as n FROM owners WHERE created_at < ? AND last_active_at > ?", week, week);
-  const weekOld = await q("SELECT COUNT(*) as n FROM owners WHERE created_at < ?", week);
+  // connection and activation are different things. connection: the owner
+  // connected at least one agent. activation: the owner's team completed its
+  // first cross-agent task, meaning work delegated by one agent came back
+  // through another. a workspace with one idle agent is connected, not
+  // activated, and the dashboard must say so.
+  const connected = await q("SELECT COUNT(DISTINCT owner_id) as n FROM analytics_events WHERE event = 'agent_connected' AND owner_id IS NOT NULL");
+  const activated = await q("SELECT COUNT(DISTINCT owner_id) as n FROM analytics_events WHERE event = 'first_a2a' AND owner_id IS NOT NULL");
+  const retained = await q("SELECT COUNT(*) as n FROM owners WHERE created_at < ? AND last_active_at > ?", weekWindow, weekWindow);
+  const weekOld = await q("SELECT COUNT(*) as n FROM owners WHERE created_at < ?", weekWindow);
 
   return {
-    users: { total: totalUsers, today: signupsToday, week: signupsWeek, month: signupsMonth },
+    users: { total: totalUsers, today: signupsToday, week: signupsWeek, month: signupsMonth, inRange: signupsInRange },
+    periods: { today: periods.today, week: periods.week, month: periods.month },
+    range: { from: window.from, to: window.to, days: window.days },
     activity: { dau, wau, mau },
     growth,
     workspaces: totalWorkspaces,
@@ -95,41 +132,138 @@ export async function overviewStats(db: D1Database): Promise<Record<string, unkn
     platforms: (platformRows.results ?? []).map((r) => ({ platform: r.platform, count: r.n })),
     messages: totalMessages,
     missions: { created: missionsCreated, completed: missionsCompleted },
+    connection: { rate: totalUsers ? connected / totalUsers : 0, connected, total: totalUsers },
     activation: { rate: totalUsers ? activated / totalUsers : 0, activated, total: totalUsers },
     retention: { rate: weekOld ? retained / weekOld : 0, retained, eligible: weekOld },
   };
 }
 
-// The conversion funnel, computed from analytics events. Each step counts
-// distinct owners (or visitors for the landing step); a step with no
-// instrumentation yet simply reports zero rather than inventing progress.
-export async function funnelStats(db: D1Database): Promise<{ step: string; count: number }[]> {
-  const count = async (event: string, distinct: "owner_id" | "visitor_id") => {
-    const row = await db.prepare(`SELECT COUNT(DISTINCT ${distinct}) as n FROM analytics_events WHERE event = ?`).bind(event).first<{ n: number }>();
-    return row?.n ?? 0;
-  };
-  const landing = await count("landing_visit", "visitor_id");
-  const signup = await count("signup", "owner_id");
-  const firstAgentRow = await db.prepare("SELECT COUNT(DISTINCT owner_id) as n FROM analytics_events WHERE event = 'agent_connected' AND json_extract(meta_json, '$.ordinal') = 1").first<{ n: number }>();
-  const secondAgentRow = await db.prepare("SELECT COUNT(DISTINCT owner_id) as n FROM analytics_events WHERE event = 'agent_connected' AND json_extract(meta_json, '$.ordinal') >= 2").first<{ n: number }>();
-  const a2a = await count("first_a2a", "owner_id");
-  const mission = await count("mission_completed", "owner_id");
-  // returning active: owners with a login event at least a day after signup
-  const returning = await db
+// The conversion funnel: cohort-based and properly ordered. The cohort is
+// every owner account. A step counts an owner only when every prior step
+// exists in their history in non-decreasing temporal order, so the counts
+// are monotone by construction rather than independent per-step tallies.
+// Visitor attribution is consistent: a landing visit counts toward an
+// owner's funnel entry only when their linked anonymous visitor id beaconed
+// at or before their signup time. Total visitor traffic is reported beside
+// the funnel so the linkage rate is visible rather than hidden.
+export interface FunnelResult {
+  steps: { step: string; count: number }[];
+  visitors: { total: number; linked: number };
+}
+
+export async function funnelStats(db: D1Database): Promise<FunnelResult> {
+  // first occurrence of each funnel event per owner, with ordinals for
+  // agent connections. one indexed scan; the chain logic lives in plain js
+  // where it can be read and tested.
+  const rows = await db
     .prepare(
-      `SELECT COUNT(DISTINCT e.owner_id) as n FROM analytics_events e JOIN owners o ON o.id = e.owner_id
-       WHERE e.event = 'login' AND e.created_at > datetime(o.created_at, '+1 day')`,
+      `SELECT owner_id, event, MIN(created_at) as first_at
+       FROM analytics_events
+       WHERE event IN ('signup', 'first_a2a', 'mission_completed') AND owner_id IS NOT NULL
+       GROUP BY owner_id, event`,
     )
-    .first<{ n: number }>();
-  return [
-    { step: "Landing page visit", count: landing },
-    { step: "Signup", count: signup },
-    { step: "First agent connected", count: firstAgentRow?.n ?? 0 },
-    { step: "Second agent connected", count: secondAgentRow?.n ?? 0 },
-    { step: "First agent-to-agent communication", count: a2a },
-    { step: "First completed mission", count: mission },
-    { step: "Returning active user", count: returning?.n ?? 0 },
+    .all<{ owner_id: string; event: string; first_at: string; min_ordinal: number | null }>();
+
+  // ordinal-aware agent connection times: ordinal 1 is the first connection,
+  // ordinal 2+ is the second. the ordinal itself is the ordering guarantee.
+  const agentRows = await db
+    .prepare(
+      `SELECT owner_id,
+         MIN(CASE WHEN json_extract(meta_json, '$.ordinal') = 1 THEN created_at END) as first_at,
+         MIN(CASE WHEN json_extract(meta_json, '$.ordinal') >= 2 THEN created_at END) as second_at
+       FROM analytics_events
+       WHERE event = 'agent_connected' AND owner_id IS NOT NULL
+       GROUP BY owner_id`,
+    )
+    .all<{ owner_id: string; first_at: string | null; second_at: string | null }>();
+
+  // returning logins: more than a full day after signup, numerically compared
+  const returningRows = await db
+    .prepare(
+      `SELECT e.owner_id, MIN(e.created_at) as first_at FROM analytics_events e JOIN owners o ON o.id = e.owner_id
+       WHERE e.event = 'login' AND julianday(e.created_at) > julianday(o.created_at) + 1
+       GROUP BY e.owner_id`,
+    )
+    .all<{ owner_id: string; first_at: string }>();
+
+  const owners = await db.prepare("SELECT id, created_at, visitor_id FROM owners").all<{ id: string; created_at: string; visitor_id: string | null }>();
+  const visits = await db
+    .prepare("SELECT visitor_id, MIN(created_at) as first_at FROM analytics_events WHERE event = 'landing_visit' AND visitor_id IS NOT NULL GROUP BY visitor_id")
+    .all<{ visitor_id: string; first_at: string }>();
+  const visitByVisitor = new Map(visits.results?.map((v) => [v.visitor_id, v.first_at]) ?? []);
+
+  interface Timeline {
+    signup?: string;
+    agent1?: string;
+    agent2?: string;
+    a2a?: string;
+    mission?: string;
+    returning?: string;
+    visit?: string;
+  }
+  const timelines = new Map<string, Timeline>();
+  for (const owner of owners.results ?? []) {
+    const t: Timeline = {};
+    if (owner.visitor_id) {
+      const visit = visitByVisitor.get(owner.visitor_id);
+      if (visit && visit <= owner.created_at) t.visit = visit;
+    }
+    timelines.set(owner.id, t);
+  }
+  for (const row of rows.results ?? []) {
+    const t = timelines.get(row.owner_id);
+    if (!t) continue;
+    if (row.event === "signup") t.signup = row.first_at;
+    if (row.event === "first_a2a") t.a2a = row.first_at;
+    if (row.event === "mission_completed") t.mission = row.first_at;
+  }
+  for (const row of agentRows.results ?? []) {
+    const t = timelines.get(row.owner_id);
+    if (!t) continue;
+    if (row.first_at) t.agent1 = row.first_at;
+    if (row.second_at) t.agent2 = row.second_at;
+  }
+  for (const row of returningRows.results ?? []) {
+    const t = timelines.get(row.owner_id);
+    if (t) t.returning = row.first_at;
+  }
+
+  // strict chain: each step requires every prior step in non-decreasing
+  // temporal order. the landing visit enters the chain when it exists, but
+  // direct signups are not punished for skipping a page they never saw.
+  const chain: { key: keyof Timeline; label: string }[] = [
+    { key: "signup", label: "Signup" },
+    { key: "agent1", label: "First agent connected" },
+    { key: "agent2", label: "Second agent connected" },
+    { key: "a2a", label: "First agent-to-agent communication" },
+    { key: "mission", label: "First completed mission" },
+    { key: "returning", label: "Returning active user" },
   ];
+  const counts = new Map<string, number>(chain.map((c) => [c.key, 0]));
+  let linkedVisits = 0;
+  for (const t of timelines.values()) {
+    if (t.visit) linkedVisits += 1;
+    let cursor = t.visit ?? "";
+    let intact = true;
+    for (const step of chain) {
+      const at = t[step.key];
+      if (!intact || !at || at < cursor) {
+        intact = false;
+        continue;
+      }
+      counts.set(step.key, (counts.get(step.key) ?? 0) + 1);
+      cursor = at;
+    }
+  }
+
+  const totalVisitors = visitByVisitor.size;
+  return {
+    steps: [
+      { step: "Landing page visit", count: linkedVisits },
+      ...chain.map((c) => ({ step: c.label, count: counts.get(c.key) ?? 0 })),
+    ],
+    visitors: { total: totalVisitors, linked: linkedVisits },
+  };
 }
 
 // User directory rows. Counts only, no content.

@@ -50,10 +50,14 @@ function GrowthChart({ growth }: { growth: { day: string; count: number }[] }) {
   );
 }
 
-function Funnel({ steps }: { steps: { step: string; count: number }[] }) {
+function Funnel({ steps, visitors }: { steps: { step: string; count: number }[]; visitors: { total: number; linked: number } }) {
   const max = Math.max(...steps.map((s) => s.count), 1);
   return (
     <div className="adm-funnel">
+      <p className="adm-funnel-note">
+        {visitors.total} unique landing visitors, {visitors.linked} linked to a signup. Each row counts only accounts that
+        completed every step above it in order.
+      </p>
       {steps.map((step, i) => {
         const prev = i > 0 ? steps[i - 1]!.count : null;
         const conversion = prev !== null && prev > 0 ? Math.round((step.count / prev) * 100) : null;
@@ -72,13 +76,44 @@ function Funnel({ steps }: { steps: { step: string; count: number }[] }) {
   );
 }
 
+// Reporting periods anchor to the calendar in UTC on the server; the picker
+// here only chooses the growth chart window. Custom ranges use date inputs,
+// interpreted as UTC days.
+type Preset = "7d" | "30d" | "90d" | "custom";
+
+function presetRange(preset: Exclude<Preset, "custom">): { from: string; to: string } {
+  const to = new Date();
+  const days = preset === "7d" ? 6 : preset === "30d" ? 29 : 89;
+  const from = new Date(to.getTime() - days * 86400_000);
+  return { from: from.toISOString(), to: to.toISOString() };
+}
+
 export function AdminOverview() {
   const [data, setData] = useState<OverviewData | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [preset, setPreset] = useState<Preset>("30d");
+  const [customFrom, setCustomFrom] = useState("");
+  const [customTo, setCustomTo] = useState("");
+  const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    adminApi.overview().then(setData).catch(() => setError("could not load the overview"));
-  }, []);
+    if (preset === "custom" && (!customFrom || !customTo)) return;
+    setLoading(true);
+    const range =
+      preset === "custom"
+        ? { from: new Date(`${customFrom}T00:00:00Z`).toISOString(), to: new Date(`${customTo}T23:59:59Z`).toISOString() }
+        : presetRange(preset);
+    adminApi
+      .overview(range)
+      .then((d) => {
+        setData(d);
+        setLoading(false);
+      })
+      .catch(() => {
+        setError("could not load the overview");
+        setLoading(false);
+      });
+  }, [preset, customFrom, customTo]);
 
   if (error) return <p className="adm-error">{error}</p>;
   if (!data) return <p className="adm-loading">Loading…</p>;
@@ -88,6 +123,22 @@ export function AdminOverview() {
 
   return (
     <div className="adm-overview">
+      <div className="adm-datebar">
+        <span className="adm-datebar-label">Reporting window</span>
+        {(["7d", "30d", "90d", "custom"] as const).map((p) => (
+          <button key={p} type="button" className={`adm-datebtn${preset === p ? " adm-datebtn-active" : ""}`} onClick={() => setPreset(p)}>
+            {p === "custom" ? "Custom" : p === "7d" ? "7 days" : p === "30d" ? "30 days" : "90 days"}
+          </button>
+        ))}
+        {preset === "custom" ? (
+          <span className="adm-datebar-custom">
+            <input type="date" value={customFrom} onChange={(e) => setCustomFrom(e.target.value)} aria-label="From date" />
+            <span className="adm-datebar-sep">to</span>
+            <input type="date" value={customTo} onChange={(e) => setCustomTo(e.target.value)} aria-label="To date" />
+          </span>
+        ) : null}
+        {loading ? <span className="adm-datebar-loading">Refreshing…</span> : null}
+      </div>
       <section className="adm-section">
         <h2 className="adm-h2">Registration</h2>
         <div className="adm-stat-grid">
@@ -99,7 +150,9 @@ export function AdminOverview() {
       </section>
 
       <section className="adm-section">
-        <h2 className="adm-h2">Signup growth, last 30 days</h2>
+        <h2 className="adm-h2">
+          Signup growth, {stats.range.days} days <span className="adm-h2-sub">{stats.users.inRange} in window</span>
+        </h2>
         <div className="adm-card">
           <GrowthChart growth={stats.growth} />
         </div>
@@ -112,9 +165,14 @@ export function AdminOverview() {
           <StatCard label="Active this week" value={stats.activity.wau} />
           <StatCard label="Active this month" value={stats.activity.mau} />
           <StatCard
+            label="Connection rate"
+            value={`${Math.round(stats.connection.rate * 100)}%`}
+            sub={`${stats.connection.connected} of ${stats.connection.total} connected an agent`}
+          />
+          <StatCard
             label="Activation rate"
             value={`${Math.round(stats.activation.rate * 100)}%`}
-            sub={`${stats.activation.activated} of ${stats.activation.total} connected an agent`}
+            sub={`${stats.activation.activated} of ${stats.activation.total} completed cross-agent work`}
           />
           <StatCard
             label="Week retention"
@@ -127,7 +185,7 @@ export function AdminOverview() {
       <section className="adm-section">
         <h2 className="adm-h2">Conversion funnel</h2>
         <div className="adm-card">
-          <Funnel steps={funnel} />
+          <Funnel steps={funnel.steps} visitors={funnel.visitors} />
         </div>
       </section>
 

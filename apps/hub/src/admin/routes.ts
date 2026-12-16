@@ -47,7 +47,12 @@ export function createAdminRouter(deps: AdminRouteDeps): Hono<{ Bindings: Env }>
 
   app.get("/overview", async (c) => {
     const admin = c.get("admin" as never) as { ownerId: string };
-    const stats = await overviewStats(db);
+    const url = new URL(c.req.url);
+    const range = {
+      from: url.searchParams.get("from") ?? undefined,
+      to: url.searchParams.get("to") ?? undefined,
+    };
+    const stats = await overviewStats(db, range);
     const funnel = await funnelStats(db);
     const onboarding = await onboardingStats(db);
     await auditAdmin(db, { adminOwnerId: admin.ownerId, action: "overview.read" });

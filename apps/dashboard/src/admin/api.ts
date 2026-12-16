@@ -3,7 +3,9 @@
 
 export interface AdminOverview {
   stats: {
-    users: { total: number; today: number; week: number; month: number };
+    users: { total: number; today: number; week: number; month: number; inRange: number };
+    periods: { today: string; week: string; month: string };
+    range: { from: string; to: string; days: number };
     activity: { dau: number; wau: number; mau: number };
     growth: { day: string; count: number }[];
     workspaces: number;
@@ -11,10 +13,11 @@ export interface AdminOverview {
     platforms: { platform: string; count: number }[];
     messages: number;
     missions: { created: number; completed: number };
+    connection: { rate: number; connected: number; total: number };
     activation: { rate: number; activated: number; total: number };
     retention: { rate: number; retained: number; eligible: number };
   };
-  funnel: { step: string; count: number }[];
+  funnel: { steps: { step: string; count: number }[]; visitors: { total: number; linked: number } };
   onboarding: { onboarding: Record<string, number>; connectionFailures: { platform: string; count: number }[] };
 }
 
@@ -73,7 +76,13 @@ async function req<T>(path: string, init?: RequestInit): Promise<T> {
 
 export const adminApi = {
   session: () => req<{ admin: { email: string } }>("/session"),
-  overview: () => req<AdminOverview>("/overview"),
+  overview: (range?: { from?: string; to?: string }) => {
+    const q = new URLSearchParams();
+    if (range?.from) q.set("from", range.from);
+    if (range?.to) q.set("to", range.to);
+    const suffix = q.size ? `?${q}` : "";
+    return req<AdminOverview>(`/overview${suffix}`);
+  },
   users: (params: { search?: string; status?: string; sort?: string; dir?: string; limit?: number; offset?: number }) => {
     const q = new URLSearchParams();
     for (const [key, value] of Object.entries(params)) if (value) q.set(key, String(value));

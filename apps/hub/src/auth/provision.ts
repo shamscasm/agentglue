@@ -34,22 +34,34 @@ export interface OwnerProfile {
 export async function resolveOwner(
   db: D1Database,
   input: OwnerProfile,
-  attribution?: { referrer: string | null; utmJson: string | null },
+  attribution?: { referrer: string | null; utmJson: string | null; visitorId?: string | null },
 ): Promise<{ ownerId: string; created: boolean }> {
   const now = new Date().toISOString();
   const existing = await db.prepare("SELECT id FROM owners WHERE issuer = ? AND subject = ?").bind(input.issuer, input.subject).first<{ id: string }>();
   if (existing) {
-    await db
-      .prepare("UPDATE owners SET email = COALESCE(?, email), full_name = COALESCE(?, full_name), picture = COALESCE(?, picture), email_verified = MAX(email_verified, ?), last_login_at = ?, last_active_at = ? WHERE id = ?")
-      .bind(input.email ?? null, input.fullName ?? null, input.picture ?? null, input.emailVerified ? 1 : 0, now, now, existing.id)
-      .run();
+    // Verification belongs to the email, not the account. The flag is exactly
+    // what the current verified token asserts about the current provider
+    // email: a changed email inherits nothing, a withdrawn verification
+    // clears immediately, and an absent email claim leaves both untouched.
+    // Admin authorization depends on this never being sticky.
+    if (input.email !== undefined) {
+      await db
+        .prepare("UPDATE owners SET email = ?, full_name = COALESCE(?, full_name), picture = COALESCE(?, picture), email_verified = ?, last_login_at = ?, last_active_at = ? WHERE id = ?")
+        .bind(input.email ?? null, input.fullName ?? null, input.picture ?? null, input.emailVerified === true ? 1 : 0, now, now, existing.id)
+        .run();
+    } else {
+      await db
+        .prepare("UPDATE owners SET full_name = COALESCE(?, full_name), picture = COALESCE(?, picture), last_login_at = ?, last_active_at = ? WHERE id = ?")
+        .bind(input.fullName ?? null, input.picture ?? null, now, now, existing.id)
+        .run();
+    }
     return { ownerId: existing.id, created: false };
   }
   const id = newId("ow");
   const provider = input.issuer.includes("google") ? "google" : input.issuer.includes("test-idp") ? "test" : input.issuer;
   await db
     .prepare(
-      "INSERT OR IGNORE INTO owners (id, issuer, subject, created_at, last_workspace_id, email, full_name, picture, email_verified, provider, last_login_at, last_active_at, status, referrer, utm_json) VALUES (?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?)",
+      "INSERT OR IGNORE INTO owners (id, issuer, subject, created_at, last_workspace_id, email, full_name, picture, email_verified, provider, last_login_at, last_active_at, status, referrer, utm_json, visitor_id) VALUES (?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?)",
     )
     .bind(
       id,
@@ -65,6 +77,7 @@ export async function resolveOwner(
       now,
       attribution?.referrer ?? null,
       attribution?.utmJson ?? null,
+      attribution?.visitorId ?? null,
     )
     .run();
   const row = await db.prepare("SELECT id FROM owners WHERE issuer = ? AND subject = ?").bind(input.issuer, input.subject).first<{ id: string }>();

@@ -80,6 +80,10 @@ export function emitLandingVisit(): void {
 export function startGoogleSignIn(returnTo?: string): void {
   const params = new URLSearchParams();
   params.set("return_to", returnTo ?? "/");
+  // the anonymous visitor id rides through the oidc state so the signup can
+  // be attributed to this browser's landing visits without any cross-site
+  // tracking
+  params.set("vid", visitorId());
   const attribution = readAttribution();
   if (attribution) {
     for (const [key, value] of Object.entries(attribution.utm)) params.set(key, value);

@@ -94,7 +94,7 @@ describe("overview statistics", () => {
     expect(body.stats.users.total).toBe(2);
     expect(body.stats.users.today).toBe(2);
     expect(body.stats.workspaces).toBe(2); // one default workspace each
-    const signupStep = body.funnel.find((f) => f.step === "Signup")!;
+    const signupStep = body.funnel.steps.find((f) => f.step === "Signup")!;
     expect(signupStep.count).toBe(2);
   });
 

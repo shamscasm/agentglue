@@ -338,3 +338,72 @@
   .adm-detail-head { flex-wrap: wrap; }
   .adm-detail-head .adm-status { margin-left: 0; }
 }
+
+/* Reporting window picker. Calendar presets plus a custom date range. */
+.adm-datebar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 22px;
+}
+.adm-datebar-label {
+  font-size: 13px;
+  color: var(--text-secondary, rgba(235, 240, 255, 0.6));
+  margin-right: 4px;
+}
+.adm-datebtn {
+  padding: 7px 14px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.04);
+  color: rgba(235, 240, 255, 0.75);
+  font-size: 13px;
+  font-family: inherit;
+  cursor: pointer;
+  transition: background 150ms ease, border-color 150ms ease;
+}
+.adm-datebtn:hover {
+  background: rgba(255, 255, 255, 0.09);
+}
+.adm-datebtn-active {
+  background: oklch(77% 0.10 274 / 0.22);
+  border-color: oklch(77% 0.10 274 / 0.55);
+  color: rgba(245, 248, 255, 0.95);
+}
+.adm-datebar-custom {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.adm-datebar-custom input[type="date"] {
+  width: auto;
+  padding: 6px 10px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.05);
+  color: rgba(245, 248, 255, 0.9);
+  font-size: 13px;
+  font-family: inherit;
+  color-scheme: dark;
+}
+.adm-datebar-sep {
+  font-size: 12px;
+  color: rgba(235, 240, 255, 0.5);
+}
+.adm-datebar-loading {
+  font-size: 12px;
+  color: rgba(235, 240, 255, 0.5);
+}
+.adm-funnel-note {
+  margin: 0 0 14px;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: rgba(235, 240, 255, 0.55);
+}
+.adm-h2-sub {
+  font-size: 13px;
+  font-weight: 400;
+  color: rgba(235, 240, 255, 0.5);
+  margin-left: 8px;
+}

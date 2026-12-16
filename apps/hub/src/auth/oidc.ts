@@ -50,9 +50,10 @@ export async function startOidc(db: D1Database, env: OidcEnv, request: Request):
   }
   const referrer = (url.searchParams.get("ref") ?? "").slice(0, 500) || null;
   const utmJson = Object.keys(utm).length ? JSON.stringify(utm) : null;
+  const visitorId = (url.searchParams.get("vid") ?? "").slice(0, 64) || null;
   await db
-    .prepare("INSERT INTO oidc_states (state_hash, nonce, return_to, expires_at, consumed_at, created_at, referrer, utm_json) VALUES (?, ?, ?, ?, NULL, ?, ?, ?)")
-    .bind(hash(state), nonce, returnTo, expires.toISOString(), now.toISOString(), referrer, utmJson)
+    .prepare("INSERT INTO oidc_states (state_hash, nonce, return_to, expires_at, consumed_at, created_at, referrer, utm_json, visitor_id) VALUES (?, ?, ?, ?, NULL, ?, ?, ?, ?)")
+    .bind(hash(state), nonce, returnTo, expires.toISOString(), now.toISOString(), referrer, utmJson, visitorId)
     .run();
 
   const redirectUri = `${url.origin}/auth/google/callback`;
@@ -91,7 +92,7 @@ export async function finishOidc(
   db: D1Database,
   env: OidcEnv,
   request: Request,
-): Promise<{ identity: VerifiedIdentity; returnTo: string; attribution?: { referrer: string | null; utmJson: string | null } } | { error: string }> {
+): Promise<{ identity: VerifiedIdentity; returnTo: string; attribution?: { referrer: string | null; utmJson: string | null; visitorId: string | null } } | { error: string }> {
   const url = new URL(request.url);
   const state = url.searchParams.get("state") ?? "";
   const code = url.searchParams.get("code") ?? "";
@@ -104,9 +105,9 @@ export async function finishOidc(
     .bind(now, hash(state), now)
     .run();
   if (consumed.meta.changes !== 1) return { error: "sign-in state is expired or already used; start again" };
-  const row = await db.prepare("SELECT nonce, return_to, referrer, utm_json FROM oidc_states WHERE state_hash = ?").bind(hash(state)).first<{ nonce: string; return_to: string; referrer: string | null; utm_json: string | null }>();
+  const row = await db.prepare("SELECT nonce, return_to, referrer, utm_json, visitor_id FROM oidc_states WHERE state_hash = ?").bind(hash(state)).first<{ nonce: string; return_to: string; referrer: string | null; utm_json: string | null; visitor_id: string | null }>();
   if (!row) return { error: "sign-in state unknown" };
-  const attribution = { referrer: row.referrer, utmJson: row.utm_json };
+  const attribution = { referrer: row.referrer, utmJson: row.utm_json, visitorId: row.visitor_id };
 
   if (testIdpEnabled(env, url.hostname)) {
     // test provider codes are self-contained: test:<subject>:<nonce>

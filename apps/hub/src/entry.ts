@@ -239,6 +239,10 @@ export default {
     ctx.waitUntil(reconcileMissions(env.DB, store, missionStore));
     const { createRoutineStore } = await import("./missions/routines.js");
     ctx.waitUntil(createRoutineStore(env.DB, missionStore).fireDue(new Date().toISOString()));
+    // analytics retention: events older than the configured window are
+    // deleted on every tick. privacy by deletion, not just by omission.
+    const { purgeAnalytics } = await import("./auth/retention.js");
+    ctx.waitUntil(purgeAnalytics(env.DB, env));
   },
 };
 
