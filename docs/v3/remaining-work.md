@@ -58,6 +58,12 @@ not a hook failure. Nothing to fix.
 - [x] Group conversations: intent-carrying messages, validated mentions,
       reply threading, incremental reads, conversation UI with owner
       participation. 8/8 MCP tests, part of 12/12 browser checks.
+- [x] Scoped context synchronization: get_relevant_context with
+      deterministic edge-proximity ranking, hard budgets, honest omission
+      reporting. 10/10 room tests at the time.
+- [x] Living plans core: revise_goal with transitive impact analysis,
+      selective flagging over cancellation, preservation of unaffected
+      work. 11/11 room tests.
 - [x] Capability registry, volunteering and atomic assignment: declared
       skills with lifecycle-derived availability and live workload,
       public rationales, lead-only atomic assignment spawning real v1
@@ -73,8 +79,6 @@ not a hook failure. Nothing to fix.
 - [ ] Rooms UI, remaining views: work board, council view, timeline replay
       (conversation view done: intents, threading, owner participation,
       12/12 browser checks).
-- [ ] Incremental context sync beyond raw seq: scoped retrieval, snapshots,
-      get_relevant_context.
 - [ ] Allocation scoring: deterministic candidate ranking by capability
       match and workload before model arbitration (registry, volunteering
       and atomic assignment are done; observed reliability scoring open).
@@ -82,8 +86,9 @@ not a hook failure. Nothing to fix.
       bounded review rounds (core deliberation is done).
 - [ ] Always-on coordinator: deterministic advancement of rooms and
       missions without the dashboard open, alarms for deadlines.
-- [ ] Living plans: goal revision cascades, selective invalidation,
-      affected-task reruns (partially demonstrated manually in the demo).
+- [ ] Living plans, remainder: affected-task cancellation and rerun
+      automation, owner approval gates for consequential replans (the
+      revision cascade and selective invalidation are done).
 - [ ] Versioned collaboration skill distribution beyond instructions v3.
 - [ ] Workspace-level budgets: execution time, model calls, spending caps,
       emergency pause wiring into rooms (pause exists for agents).
@@ -114,4 +119,5 @@ not a hook failure. Nothing to fix.
 | Room write budget | 8/8 object tests | roomObjects.test.ts |
 | Delegation depth cap | enforced in delegate_task | tools.ts (unit coverage open) |
 | Conversation loop | 9/9 room tests | roomMcp.test.ts |
-| Volunteering and assignment | 9/9 room tests | roomMcp.test.ts |
+| Volunteering and assignment | roomMcp.test.ts | roomMcp.test.ts |
+| Scoped context and cascades | 11/11 room tests | roomMcp.test.ts |
