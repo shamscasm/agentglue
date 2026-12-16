@@ -100,6 +100,10 @@ export function createV2Api(deps: V2ApiDeps) {
     if (!token) throw HubError.unauthorized();
     const agent = await deps.store.getAgentByToken(token);
     if (!agent) throw HubError.unauthorized();
+    // a paused or revoked helper must not mint fresh socket tickets even if
+    // its credential somehow still resolves; rotation is the primary kill
+    // switch and this is the second fence.
+    if (agent.status !== "active") throw HubError.agentPaused();
     // the lazy backfill guarantees every agent has a connection row, created
     // agents included, without recreating identities
     await deps.connections.backfillLegacyConnections(agent.workspaceId);
