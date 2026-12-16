@@ -112,7 +112,7 @@ export function Shell({ session, legacyKey, initialWorkspaceId, onSignOut }: She
         legacy.tasks(workspaceId, key),
         legacy.threads(workspaceId, key),
         legacy.activity(workspaceId, key),
-        v2.missions(workspaceId).then((r) => r.missions).catch(() => []),
+        v2.missions(workspaceId, key).then((r) => r.missions).catch(() => []),
       ]);
       let connections: ConnectionStatus[] = [];
       if (session) {

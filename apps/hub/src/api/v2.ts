@@ -136,7 +136,7 @@ export function createV2Api(deps: V2ApiDeps) {
   const createMissionSchema = z
     .object({
       goal: z.string().min(1).max(2000),
-      starter: z.enum(["ask-return", "research-review", "build-check", "launch-readiness"]).optional(),
+      starter: z.enum(["draft-review", "ask-return", "research-review", "build-check", "launch-readiness"]).optional(),
       assigneeAgentId: z.string().optional(),
       reviewerAgentId: z.string().optional(),
     })
@@ -146,6 +146,13 @@ export function createV2Api(deps: V2ApiDeps) {
     const workspace = await ownerWorkspace(c);
     if (!deps.missions) throw new HubError("internal", "missions are not enabled on this hub", 503);
     const input = parseWith(createMissionSchema, await readJson(c.req.raw));
+    if (input.starter === "draft-review") {
+      const active = new Set((await deps.store.listAgents(workspace.id)).filter((agent) => agent.status === "active").map((agent) => agent.id));
+      if (!input.assigneeAgentId || !input.reviewerAgentId || input.assigneeAgentId === input.reviewerAgentId ||
+          !active.has(input.assigneeAgentId) || !active.has(input.reviewerAgentId)) {
+        throw HubError.validation("Choose two different active agents from this workspace.");
+      }
+    }
     const { starterPlan } = await import("../missions/planner.js");
     const spec = starterPlan(input.starter ?? "research-review", {
       goal: input.goal,
@@ -477,14 +484,14 @@ export function createV2Api(deps: V2ApiDeps) {
   });
 
   
-  const preflightSchema = z.object({ goal: z.string().min(1).max(2000), starter: z.enum(["ask-return", "research-review", "build-check", "launch-readiness"]).optional() }).strict();
+  const preflightSchema = createMissionSchema;
   app.post("/workspaces/:wid/preflight", async (c) => {
     const workspace = await ownerWorkspace(c);
     if (!deps.db) throw new HubError("internal", "preflight is not enabled on this hub", 503);
     const input = parseWith(preflightSchema, await readJson(c.req.raw));
     const { starterPlan } = await import("../missions/planner.js");
     const { preflightMission } = await import("../missions/preflight.js");
-    const spec = starterPlan(input.starter ?? "research-review", { goal: input.goal });
+    const spec = starterPlan(input.starter ?? "research-review", input);
     const result = await preflightMission(deps.db, deps.store, { workspaceId: workspace.id, spec });
     return c.json(result);
   });

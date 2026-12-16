@@ -28,6 +28,11 @@ export function validateArtifact(contract: string | undefined, payload: unknown)
     // no declared contract: any structured object passes, but never a bare string
     return isRecord(payload) ? { ok: true } : { ok: false, reason: "the result must be a structured object" };
   }
+  if (contract === "text.v1") {
+    return isRecord(payload) && typeof payload.text === "string" && payload.text.trim()
+      ? { ok: true }
+      : { ok: false, reason: "return an object with a nonempty text field" };
+  }
   if (contract === "comparison.v1") return validateComparisonV1(payload);
   if (contract === "recommendation.v1") return validateRecommendationV1(payload);
   if (contract.endsWith(".v1")) {

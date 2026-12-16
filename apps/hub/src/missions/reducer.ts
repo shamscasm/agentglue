@@ -162,13 +162,17 @@ export function createMissionStore(db: D1Database, store: Store): MissionStore {
           .prepare(`SELECT logical_key, version, inline_json FROM artifacts WHERE id IN (${inputArtifactIds.map(() => "?").join(",")})`)
           .bind(...inputArtifactIds)
           .all<{ logical_key: string; version: number; inline_json: string | null }>();
-        const summaries = (inputs.results ?? []).map((a) => `${a.logical_key} v${a.version}: ${(a.inline_json ?? "").slice(0, 2000)}`);
+        const summaries = (inputs.results ?? []).map((a) => `${a.logical_key} v${a.version}: ${spec.contract === "text.v1" ? a.inline_json : (a.inline_json ?? "").slice(0, 2000)}`);
         inputBrief = `${spec.title}\n\nInputs from earlier steps:\n${summaries.join("\n")}`;
         if (spec.contract) {
           inputBrief += `\n\nRespond with a JSON object satisfying the ${spec.contract} contract.`;
         }
       } else if (spec.contract) {
         inputBrief = `${spec.title}\n\nRespond with a JSON object satisfying the ${spec.contract} contract.`;
+      }
+
+      if (spec.contract === "text.v1") {
+        inputBrief = `[AgentGlue text.v1] Submit complete_task with result encoded as {"text":"your answer"}.\n${inputBrief}`;
       }
 
       // decision memory: active owner-approved rules travel with the work so

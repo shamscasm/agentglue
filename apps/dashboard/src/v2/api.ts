@@ -87,34 +87,34 @@ export const v2 = {
   pairIntent: (wid: string, id: string) =>
     request<{ intent: { id: string; state: string; surface: string; expires_at: string; agentName?: string | null } }>(`/api/v2/workspaces/${wid}/pair-intents/${id}`),
   logout: () => request("/api/v2/logout", { method: "POST" }),
-  missions: (wid: string) =>
-    request<{ missions: { id: string; goal: string; status: string; revision: number; createdAt: string; updatedAt: string }[] }>(`/api/v2/workspaces/${wid}/missions`),
-  mission: (wid: string, mid: string) =>
+  missions: (wid: string, key?: string | null) =>
+    request<{ missions: { id: string; goal: string; status: string; revision: number; createdAt: string; updatedAt: string }[] }>(`/api/v2/workspaces/${wid}/missions`, {}, key),
+  mission: (wid: string, mid: string, key?: string | null) =>
     request<{
       mission: { id: string; goal: string; status: string; revision: number };
       steps: { key: string; title: string; status: string; attempt: number; policy: string; output: string; reason: string | null; outputId: string | null }[];
-    }>(`/api/v2/workspaces/${wid}/missions/${mid}`),
-  createMission: (wid: string, input: { goal: string; starter?: string; assigneeAgentId?: string; reviewerAgentId?: string }) =>
+    }>(`/api/v2/workspaces/${wid}/missions/${mid}`, {}, key),
+  createMission: (wid: string, input: { goal: string; starter?: string; assigneeAgentId?: string; reviewerAgentId?: string }, key?: string | null) =>
     request<{ mission: { id: string; status: string }; planPreview: unknown }>(`/api/v2/workspaces/${wid}/missions`, {
       method: "POST",
       body: JSON.stringify(input),
-    }),
-  startMission: (wid: string, mid: string) => request(`/api/v2/workspaces/${wid}/missions/${mid}/start`, { method: "POST" }),
+    }, key),
+  startMission: (wid: string, mid: string, key?: string | null) => request(`/api/v2/workspaces/${wid}/missions/${mid}/start`, { method: "POST" }, key),
   transferPreview: (wid: string, mid: string) =>
     request<{ goal: string; acceptedOutputs: { stepKey: string; outputId: string }[]; remaining: string[] }>(`/api/v2/workspaces/${wid}/missions/${mid}/transfer`),
   transfer: (wid: string, mid: string, destinationAgentId: string) =>
     request<{ packetId: string; taskId: string }>(`/api/v2/workspaces/${wid}/missions/${mid}/transfer`, { method: "POST", body: JSON.stringify({ destinationAgentId }) }),
-  rerunMission: (wid: string, mid: string, stepKey?: string) =>
-    request<{ ok: boolean; reused: number; rerunning: number }>(`/api/v2/workspaces/${wid}/missions/${mid}/rerun`, { method: "POST", body: JSON.stringify(stepKey ? { stepKey } : {}) }),
-  decide: (wid: string, mid: string, input: { stepKey: string; approved: boolean; note?: string }) =>
-    request(`/api/v2/workspaces/${wid}/missions/${mid}/decisions`, { method: "POST", body: JSON.stringify(input) }),
+  rerunMission: (wid: string, mid: string, stepKey?: string, key?: string | null) =>
+    request<{ ok: boolean; reused: number; rerunning: number }>(`/api/v2/workspaces/${wid}/missions/${mid}/rerun`, { method: "POST", body: JSON.stringify(stepKey ? { stepKey } : {}) }, key),
+  decide: (wid: string, mid: string, input: { stepKey: string; approved: boolean; note?: string }, key?: string | null) =>
+    request(`/api/v2/workspaces/${wid}/missions/${mid}/decisions`, { method: "POST", body: JSON.stringify(input) }, key),
   preflight: (wid: string, input: { goal: string; starter?: string }) =>
     request<{ ready: boolean; blockers: { step: string | null; problem: string; fix: string }[]; routes: { step: string; agentName: string | null; reachability: string }[] }>(
       `/api/v2/workspaces/${wid}/preflight`,
       { method: "POST", body: JSON.stringify(input) },
     ),
-  artifact: (wid: string, aid: string) =>
-    request<{ artifact: { id: string; logicalKey: string; version: number; content: unknown; createdAt: string } }>(`/api/v2/workspaces/${wid}/artifacts/${aid}`),
+  artifact: (wid: string, aid: string, key?: string | null) =>
+    request<{ artifact: { id: string; logicalKey: string; version: number; content: unknown; createdAt: string } }>(`/api/v2/workspaces/${wid}/artifacts/${aid}`, {}, key),
   routines: (wid: string) =>
     request<{ routines: { id: string; goal: string; nextAt: string | null; paused: boolean; createdAt: string }[] }>(`/api/v2/workspaces/${wid}/routines`),
   saveRoutine: (wid: string, mid: string) => request<{ templateId: string }>(`/api/v2/workspaces/${wid}/missions/${mid}/template`, { method: "POST", body: "{}" }),

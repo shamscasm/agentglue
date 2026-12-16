@@ -12,6 +12,7 @@
     "typecheck": "npm run typecheck -w @agentglue/shared && npm run typecheck -w @agentglue/hub && npm run typecheck -w @agentglue/dashboard",
     "test": "vitest run",
     "dev": "npm run dev -w @agentglue/hub",
+    "agents": "node --env-file-if-exists=.env scripts/agents.mjs",
     "setup": "node scripts/setup.mjs"
   },
   "devDependencies": {

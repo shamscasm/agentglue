@@ -55,6 +55,18 @@ function Home({
   const hasAgents = data.agents.length > 0;
   const cloud = !legacyKey;
 
+  const active = data.agents.filter((a) => a.status === "active");
+  const [workflow, setWorkflow] = useState(cloud ? "research-review" : "message");
+  const [writer, setWriter] = useState("");
+  const [reviewer, setReviewer] = useState("");
+  const starter = active.length >= 2 ? workflow : "ask-return";
+  const pairing = starter === "draft-review";
+  const author = active.find((a) => a.id === writer) ?? active[0];
+  const editor = active.find((a) => a.id === reviewer && a !== author) ?? active.find((a) => a !== author);
+  const routing = useMemo(() => pairing
+    ? { starter, assigneeAgentId: author?.id, reviewerAgentId: editor?.id }
+    : { starter }, [starter, pairing, author?.id, editor?.id]);
+
   // preflight answers "can my team do this now?" while the owner types.
   // debounced, never sends work, and failure leaves no noise behind.
   useEffect(() => {
@@ -64,13 +76,13 @@ function Home({
     }
     const timer = window.setTimeout(() => {
       v2
-        .preflight(workspaceId, { goal: objective.trim(), starter: data.agents.length >= 2 ? "research-review" : "ask-return" })
+        .preflight(workspaceId, { goal: objective.trim(), ...routing })
         .then((result) => setPreflight(result))
         .catch(() => setPreflight(null));
     }, 900);
     return () => window.clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [objective, workspaceId, cloud]);
+  }, [objective, workspaceId, cloud, routing]);
 
   // load the server-side objective draft once
   useEffect(() => {
@@ -101,11 +113,16 @@ function Home({
     setPosting(true);
     setNotice(null);
     try {
-      if (cloud) {
+      if (cloud || pairing) {
         // objectives become missions: the hub validates, routes and tracks them
-        const starter = data.agents.length >= 2 ? "research-review" : "ask-return";
-        const created = await v2.createMission(workspaceId, { goal: body, starter });
-        await v2.startMission(workspaceId, created.mission.id).catch(() => {});
+        const created = await v2.createMission(workspaceId, { goal: body, ...routing }, legacyKey);
+        try {
+          await v2.startMission(workspaceId, created.mission.id, legacyKey);
+        } catch {
+          setNotice("Mission saved. Check Missions to confirm its status or retry starting it.");
+          onChanged();
+          return;
+        }
       } else {
         const subject = body.length > 80 ? `${body.slice(0, 77)}...` : body;
         await legacy.postObjective(workspaceId, { subject, body }, legacyKey);
@@ -154,11 +171,30 @@ function Home({
             </button>
           </form>
         ) : null}
+        {active.length >= 2 ? (
+          <div className="v2-row-flex" style={{ marginTop: 12, flexWrap: "wrap" }}>
+            <select className="v2-act" aria-label="Workflow" disabled={posting} value={starter} onChange={(e) => setWorkflow(e.target.value)}>
+              {cloud ? <option value="research-review">Research and verify</option> : <option value="message">Message team</option>}
+              <option value="draft-review">Draft and review</option>
+            </select>
+            {pairing ? (
+              <>
+                <label>Draft <select className="v2-act" disabled={posting} value={author?.id} onChange={(e) => setWriter(e.target.value)}>
+                  {active.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
+                </select></label>
+                <label>Review <select className="v2-act" disabled={posting} value={editor?.id} onChange={(e) => setReviewer(e.target.value)}>
+                  {active.filter((a) => a !== author).map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
+                </select></label>
+                <small>The reviewer receives the full draft. You approve the result in Missions.</small>
+              </>
+            ) : null}
+          </div>
+        ) : null}
         {notice ? <p style={{ marginTop: 8, fontSize: 13 }}>{notice}</p> : null}
         {preflight && objective.trim().length >= 12 ? (
           <p style={{ marginTop: 8, fontSize: 13, color: preflight.ready ? "var(--color-success)" : "var(--color-accent-2)" }}>
             {preflight.ready
-              ? "Your team can do this now."
+              ? "Agents selected. Each must check in to pick up work."
               : `${preflight.blockers[0]?.problem ?? "not ready"}${preflight.blockers[0]?.fix ? `. ${preflight.blockers[0].fix}` : ""}`}
           </p>
         ) : null}
@@ -281,7 +317,7 @@ function Missions({ data, workspaceId, legacyKey, onChanged }: { data: Workspace
       ) : null}
       {openThread && workspaceId ? <ThreadViewer workspaceId={workspaceId} threadId={openThread} legacyKey={legacyKey ?? null} onClose={() => setOpenThread(null)} /> : null}
       {openMission && workspaceId ? (
-        <MissionDetail workspaceId={workspaceId} missionId={openMission} onClose={() => setOpenMission(null)} onChanged={onChanged} />
+        <MissionDetail legacyKey={legacyKey} workspaceId={workspaceId} missionId={openMission} onClose={() => setOpenMission(null)} onChanged={onChanged} />
       ) : null}
       {workspaceId ? <RoutineList workspaceId={workspaceId} onChanged={onChanged} /> : null}
     </div>
@@ -337,7 +373,7 @@ function RoutineList({ workspaceId, onChanged }: { workspaceId: string; onChange
   );
 }
 
-function ArtifactPeek({ workspaceId, artifactId }: { workspaceId: string; artifactId: string }) {
+function ArtifactPeek({ legacyKey, workspaceId, artifactId }: { legacyKey?: string | null; workspaceId: string; artifactId: string }) {
   const [open, setOpen] = useState(false);
   const [content, setContent] = useState<unknown>(null);
   const [failed, setFailed] = useState(false);
@@ -347,7 +383,7 @@ function ArtifactPeek({ workspaceId, artifactId }: { workspaceId: string; artifa
       return;
     }
     try {
-      const res = await v2.artifact(workspaceId, artifactId);
+      const res = await v2.artifact(workspaceId, artifactId, legacyKey);
       setContent(res.artifact.content);
       setOpen(true);
     } catch {
@@ -375,14 +411,14 @@ function ArtifactPeek({ workspaceId, artifactId }: { workspaceId: string; artifa
             color: "var(--color-ink-2)",
           }}
         >
-          {typeof content === "string" ? content : JSON.stringify(content, null, 2)}
+          {typeof content === "string" ? content : content && typeof content === "object" && "text" in content && typeof content.text === "string" && Object.keys(content).length === 1 ? content.text : JSON.stringify(content, null, 2)}
         </pre>
       ) : null}
     </div>
   );
 }
 
-function MissionDetail({ workspaceId, missionId, onClose, onChanged }: { workspaceId: string; missionId: string; onClose: () => void; onChanged?: () => void }) {
+function MissionDetail({ legacyKey, workspaceId, missionId, onClose, onChanged }: { legacyKey?: string | null; workspaceId: string; missionId: string; onClose: () => void; onChanged?: () => void }) {
   const ref = useRef<HTMLDialogElement>(null);
   const [detail, setDetail] = useState<Awaited<ReturnType<typeof v2.mission>> | null>(null);
   const [busy, setBusy] = useState(false);
@@ -394,7 +430,7 @@ function MissionDetail({ workspaceId, missionId, onClose, onChanged }: { workspa
 
   const load = async () => {
     try {
-      setDetail(await v2.mission(workspaceId, missionId));
+      setDetail(await v2.mission(workspaceId, missionId, legacyKey));
     } catch {
       setDetail(null);
     }
@@ -443,11 +479,11 @@ function MissionDetail({ workspaceId, missionId, onClose, onChanged }: { workspa
           </p>
           {error ? <p style={{ color: "#a33" }}>{error}</p> : null}
           {detail.mission.status === "proposed" ? (
-            <button className="v2-primary" disabled={busy} onClick={() => void act(() => v2.startMission(workspaceId, missionId))}>
+            <button className="v2-primary" disabled={busy} onClick={() => void act(() => v2.startMission(workspaceId, missionId, legacyKey))}>
               Start mission
             </button>
           ) : null}
-          {detail.mission.status === "accepted" ? (
+          {!legacyKey && detail.mission.status === "accepted" ? (
             <button
               className="v2-act"
               disabled={busy}
@@ -461,7 +497,7 @@ function MissionDetail({ workspaceId, missionId, onClose, onChanged }: { workspa
               Make this a routine
             </button>
           ) : null}
-          <TransferControl workspaceId={workspaceId} missionId={missionId} />
+          {!legacyKey ? <TransferControl workspaceId={workspaceId} missionId={missionId} /> : null}
           {detail.steps.map((step) => (
             <div key={step.key} className="v2-row">
               <div className="v2-row-flex v2-spread">
@@ -471,13 +507,13 @@ function MissionDetail({ workspaceId, missionId, onClose, onChanged }: { workspa
                 </div>
                 <span className={`v2-badge ${stepBadge(step.status)}`}>{step.status.replace(/_/g, " ")}</span>
               </div>
-              {step.outputId ? <ArtifactPeek workspaceId={workspaceId} artifactId={step.outputId} /> : null}
+              {step.outputId ? <ArtifactPeek legacyKey={legacyKey} workspaceId={workspaceId} artifactId={step.outputId} /> : null}
               {detail.mission.status !== "proposed" && step.policy !== "owner_review" ? (
                 <button
                   className="v2-act"
                   style={{ padding: "4px 10px", fontSize: "0.82rem", marginTop: 6 }}
                   disabled={busy}
-                  onClick={() => void act(() => v2.rerunMission(workspaceId, missionId, step.key))}
+                  onClick={() => void act(() => v2.rerunMission(workspaceId, missionId, step.key, legacyKey))}
                   title="Rerun this step and everything that depends on it. Unrelated finished work is reused as-is."
                 >
                   Rerun from here
@@ -485,10 +521,10 @@ function MissionDetail({ workspaceId, missionId, onClose, onChanged }: { workspa
               ) : null}
               {step.status === "awaiting_review" && step.policy === "owner_review" ? (
                 <div className="v2-row-flex" style={{ marginTop: 10 }}>
-                  <button className="v2-act" disabled={busy} onClick={() => void act(() => v2.decide(workspaceId, missionId, { stepKey: step.key, approved: true }))}>
+                  <button className="v2-act" disabled={busy} onClick={() => void act(() => v2.decide(workspaceId, missionId, { stepKey: step.key, approved: true }, legacyKey))}>
                     Approve
                   </button>
-                  <button className="v2-act" disabled={busy} onClick={() => void act(() => v2.decide(workspaceId, missionId, { stepKey: step.key, approved: false, note: "rejected by owner" }))}>
+                  <button className="v2-act" disabled={busy} onClick={() => void act(() => v2.decide(workspaceId, missionId, { stepKey: step.key, approved: false, note: "rejected by owner" }, legacyKey))}>
                     Reject
                   </button>
                 </div>

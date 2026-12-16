@@ -115,12 +115,27 @@ const handlers: Record<string, (args: Args, ctx: ToolContext) => Promise<unknown
     const unread = await ctx.store.getInbox(ctx.agent.id, { markRead: false, limit: 100 });
     const assigned = await ctx.store.listTasks(ctx.workspace.id, { assignedTo: ctx.agent.id });
     const openTasksForYou = assigned.filter((t) => t.status !== "done" && t.status !== "cancelled");
+    // Identify current handoffs from the assignment ledger. A message or a
+    // task title must never be enough to trigger a paid model call.
+    const handoffs = new Map<string, string>();
+    if (ctx.db && openTasksForYou.some((task) => task.status === "open" && task.createdBy.startsWith("mission:"))) {
+      const rows = await ctx.db.prepare(
+        `SELECT a.task_id, s.step_key FROM attempts a
+         JOIN steps s ON s.id = a.step_id AND s.attempt = a.number
+         JOIN missions m ON m.id = s.mission_id AND m.revision = s.revision
+         WHERE m.workspace_id = ? AND s.agent_id = ? AND m.starter = 'draft-review'
+           AND m.status = 'running' AND s.status = 'assigned' AND a.state = 'assigned'`,
+      ).bind(ctx.workspace.id, ctx.agent.id).all<{ task_id: string; step_key: string }>();
+      for (const row of rows.results) handoffs.set(row.task_id, row.step_key);
+    }
     return {
       agent: publicAgent(ctx.agent),
       workspace: ctx.workspace,
       instructions: agentInstructions(ctx.workspace, ctx.agent),
       unreadCount: unread.length,
-      openTasksForYou,
+      openTasksForYou: openTasksForYou.map((task) =>
+        handoffs.has(task.id) ? { ...task, handoffStep: handoffs.get(task.id) } : task,
+      ),
       rosterSize: agents.length,
       teamplayUrl: `${ctx.baseUrl}/w/${ctx.workspace.slug}/teamplay.md`,
     };

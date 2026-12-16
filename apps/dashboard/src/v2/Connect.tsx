@@ -120,6 +120,7 @@ const PLATFORMS: Platform[] = [
 ];
 
 type Phase =
+  | { kind: "runner"; credential: string }
   | { kind: "choose" }
   | { kind: "connector"; platform: ConnectorPlatform; mcpUrl: string; knownAgentIds: Set<string> }
   | { kind: "conversation"; platform: ConversationPlatform; agentId: string; agentName: string; prompt: string }
@@ -162,6 +163,24 @@ export function ConnectFlow({
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [presetPlatform]);
+
+  const [creating, setCreating] = useState(false);
+  const addRunner = async (provider: "openai" | "anthropic") => {
+    setCreating(true);
+    setError(null);
+    try {
+      const name = provider === "openai" ? "OpenAI API" : "Claude API";
+      const { token } = await legacy.createAgent(workspaceId, {
+        name, platform: provider === "openai" ? "chatgpt" : "claude", wake: { kind: "poll" },
+      }, legacyKey);
+      setPhase({ kind: "runner", credential: `${provider.toUpperCase()}_MCP_URL=${window.location.origin}/mcp/${token}` });
+      onConnected();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not create API agent");
+    } finally {
+      setCreating(false);
+    }
+  };
 
   const begin = async (platform: Platform) => {
     setError(null);
@@ -216,6 +235,14 @@ export function ConnectFlow({
           <h2>Connect an agent</h2>
           <p>Choose the app you already work in. Each one connects the way that app actually supports.</p>
           {error ? <p style={{ color: "#a33" }}>{error}</p> : null}
+          <div className="v2-row">
+            <b>Local API runner</b>
+            <p>Create each agent once for Draft and review. Requires a running Node process and separate API billing.</p>
+            <div className="v2-row-flex">
+              <button className="v2-act" disabled={creating} onClick={() => void addRunner("openai")}>Add OpenAI API</button>
+              <button className="v2-act" disabled={creating} onClick={() => void addRunner("anthropic")}>Add Claude API</button>
+            </div>
+          </div>
           {PLATFORMS.map((platform) => (
             <button key={platform.id} className="v2-tile-button" onClick={() => void begin(platform)}>
               <span className="v2-ico">
@@ -230,6 +257,14 @@ export function ConnectFlow({
               </svg>
             </button>
           ))}
+        </>
+      ) : phase.kind === "runner" ? (
+        <>
+          <h2>Save this private agent URL</h2>
+          <p>Copy this line into your local .env file before closing. Anyone with it can act as this agent.</p>
+          <textarea readOnly rows={4} style={{ width: "100%" }} value={phase.credential} onFocus={(e) => e.target.select()} />
+          <p>Follow docs/connect/model-runner.md in the repository to set the API keys and models. Run <code>npm run agents</code> to check for assignments.</p>
+          <button className="v2-primary" onClick={() => setPhase({ kind: "choose" })}>Back to agents</button>
         </>
       ) : phase.kind === "connector" ? (
         <ConnectorGuide

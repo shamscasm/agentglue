@@ -30,9 +30,35 @@ export interface PlanSpec {
 
 export const DEFAULT_LIMITS = { maxSteps: 6, maxAttemptsPerStep: 2, maxPaidStarts: 0, maxParallel: 2 } as const;
 
-export type StarterKind = "ask-return" | "research-review" | "build-check" | "launch-readiness";
+export type StarterKind = "draft-review" | "ask-return" | "research-review" | "build-check" | "launch-readiness";
 
 export function starterPlan(kind: StarterKind, input: { goal: string; assigneeAgentId?: string | null; reviewerAgentId?: string | null }): PlanSpec {
+  if (kind === "draft-review") {
+    return {
+      schemaVersion: 1,
+      goal: input.goal,
+      deliverable: "A reviewed answer for owner approval",
+      limits: { ...DEFAULT_LIMITS },
+      steps: [
+        {
+          key: "draft",
+          title: `Draft a complete answer to this request: ${input.goal}`,
+          requires: [], dependsOn: [], output: "draft.v1", policy: "draft_only",
+          contract: "text.v1", assigneeAgentId: input.assigneeAgentId ?? null,
+        },
+        {
+          key: "review",
+          title: `Check the draft for errors and omissions. Return an improved, standalone final answer to this request: ${input.goal}`,
+          requires: [], dependsOn: ["draft"], output: "review.v1", policy: "draft_only",
+          contract: "text.v1", differentAgentFrom: "draft", assigneeAgentId: input.reviewerAgentId ?? null,
+        },
+        {
+          key: "accept", title: "Owner review", requires: [], dependsOn: ["review"],
+          output: "decision.v1", policy: "owner_review",
+        },
+      ],
+    };
+  }
   if (kind === "ask-return") {
     return {
       schemaVersion: 1,
