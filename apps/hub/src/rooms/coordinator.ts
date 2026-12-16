@@ -22,11 +22,13 @@ export interface CoordinatorReport {
   unclaimedSurfaced: number;
   stalledNudged: number;
   councilsAdvanced: number;
+  deadlinesAlarmed: number;
+  tasksUnblocked: number;
 }
 
 export async function coordinateRooms(db: D1Database, work: Parameters<typeof notifyRoomParticipants>[0]["work"]): Promise<CoordinatorReport> {
   const rooms = createRoomStore(db);
-  const report: CoordinatorReport = { roomsSwept: 0, unclaimedSurfaced: 0, stalledNudged: 0, councilsAdvanced: 0 };
+  const report: CoordinatorReport = { roomsSwept: 0, unclaimedSurfaced: 0, stalledNudged: 0, councilsAdvanced: 0, deadlinesAlarmed: 0, tasksUnblocked: 0 };
   const openRooms = await db.prepare("SELECT id FROM rooms WHERE status = 'open' LIMIT 50").all<{ id: string }>();
   // the ctx shim exists because notifyRoomParticipants only reads db and
   // work; the coordinator has no agent identity and never pretends to.
@@ -80,6 +82,73 @@ export async function coordinateRooms(db: D1Database, work: Parameters<typeof no
             // lost the revision race; the next sweep re-evaluates honestly.
           }
         }
+      }
+    }
+
+    // deadlines: a task whose deadline passes while still unfinished alarms
+    // exactly once. the assignee hears it when there is one; otherwise the
+    // room does, because unassigned overdue work is everyone's problem.
+    for (const object of board) {
+      if (object.kind !== "task") continue;
+      if (object.status !== "open" && object.status !== "in_progress") continue;
+      const data = object.data as { assigneeAgentId?: string; deadline?: string; deadlinePassedNotifiedAt?: string };
+      if (!data.deadline || data.deadlinePassedNotifiedAt) continue;
+      const deadlineMs = new Date(data.deadline).getTime();
+      if (!Number.isFinite(deadlineMs) || nowMs < deadlineMs) continue;
+      try {
+        await updateObject(db, {
+          roomId, objectId: object.objectId, body: object.body,
+          data: { ...data, deadlinePassedNotifiedAt: new Date().toISOString() },
+          expectedRevision: object.revision,
+          authorKind: "system", authorId: "coordinator",
+        });
+        await notifyRoomParticipants(ctx, {
+          roomId,
+          excludeAgentId: null,
+          onlyAgentId: data.assigneeAgentId ?? undefined,
+          activity: `coordination: the deadline for "${object.body.slice(0, 60)}" has passed and the task is still ${object.status}`,
+        }).catch(() => 0);
+        report.deadlinesAlarmed += 1;
+      } catch {
+        // lost the revision race; the next sweep re-evaluates.
+      }
+    }
+
+    // dependency unblocking: a blocked task whose dependencies all reached
+    // done returns to open without any human or model in the loop. both
+    // directions of the vocabulary count: the task depending on another, or
+    // another blocking the task. zero dependency edges means the blockage
+    // was manual judgment, which the sweep never overrides.
+    for (const object of board) {
+      if (object.kind !== "task" || object.status !== "blocked") continue;
+      const dependencies = object.edges
+        .filter((edge) =>
+          (edge.rel === "depends_on" && edge.fromObject === object.objectId) ||
+          (edge.rel === "blocks" && edge.toObject === object.objectId),
+        )
+        .map((edge) => (edge.fromObject === object.objectId ? edge.toObject : edge.fromObject));
+      if (dependencies.length === 0) continue;
+      const statusById = new Map(board.map((o) => [o.objectId, o.status]));
+      const satisfied = dependencies.every((id) => statusById.get(id) === "done");
+      if (!satisfied) continue;
+      try {
+        const data = object.data as { assigneeAgentId?: string };
+        await updateObject(db, {
+          roomId, objectId: object.objectId, body: object.body,
+          data: object.data,
+          status: "open",
+          expectedRevision: object.revision,
+          authorKind: "system", authorId: "coordinator",
+        });
+        await notifyRoomParticipants(ctx, {
+          roomId,
+          excludeAgentId: null,
+          onlyAgentId: data.assigneeAgentId ?? undefined,
+          activity: `coordination: every dependency of "${object.body.slice(0, 60)}" is done; the task is open again`,
+        }).catch(() => 0);
+        report.tasksUnblocked += 1;
+      } catch {
+        // concurrent writer won; the next sweep re-evaluates honestly.
       }
     }
 

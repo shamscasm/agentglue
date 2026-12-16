@@ -99,4 +99,77 @@ describe("the always-on coordinator", () => {
     const report = await coordinateRooms(db, work);
     expect(report.unclaimedSurfaced).toBe(0);
   });
+
+  it("passed deadlines alarm exactly once, to the assignee when there is one", async () => {
+    const { db, room, work } = await setup();
+    await createObject(db, {
+      roomId: room.id, kind: "task", body: "overdue work",
+      data: { assigneeAgentId: "ag_b", deadline: new Date(Date.now() - 60 * 1000).toISOString() },
+      authorKind: "agent", authorId: "ag_a",
+    });
+
+    const report = await coordinateRooms(db, work);
+    expect(report.deadlinesAlarmed).toBe(1);
+    const items = await db.prepare("SELECT recipient_id FROM work_items").all<{ recipient_id: string }>();
+    const recipients = new Set((items.results ?? []).map((i) => i.recipient_id));
+    expect(recipients.has("ag_b")).toBe(true);
+    expect(recipients.has("ag_a")).toBe(false);
+
+    // a second sweep does not alarm again
+    const count = await workItemCount(db);
+    const report2 = await coordinateRooms(db, work);
+    expect(report2.deadlinesAlarmed).toBe(0);
+    expect(await workItemCount(db)).toBe(count);
+  });
+
+  it("future deadlines do not alarm", async () => {
+    const { db, room, work } = await setup();
+    await createObject(db, {
+      roomId: room.id, kind: "task", body: "plenty of time",
+      data: { assigneeAgentId: "ag_b", deadline: new Date(Date.now() + 60 * 60 * 1000).toISOString() },
+      authorKind: "agent", authorId: "ag_a",
+    });
+    const report = await coordinateRooms(db, work);
+    expect(report.deadlinesAlarmed).toBe(0);
+  });
+
+  it("blocked tasks reopen when every dependency is done, and stay blocked otherwise", async () => {
+    const { db, room, work } = await setup();
+    const dependency = await createObject(db, { roomId: room.id, kind: "task", body: "prerequisite", authorKind: "agent", authorId: "ag_a" });
+    const blocked = await createObject(db, {
+      roomId: room.id, kind: "task", body: "waiting work",
+      data: { assigneeAgentId: "ag_b" },
+      authorKind: "agent", authorId: "ag_a",
+    });
+    const { linkObjects, updateObject, materializeObject } = await import("../src/rooms/objects.js");
+    await linkObjects(db, { roomId: room.id, fromObject: blocked.objectId, toObject: dependency.objectId, rel: "depends_on", authorKind: "agent", authorId: "ag_a" });
+    const head = await materializeObject(db, room.id, blocked.objectId);
+    await updateObject(db, {
+      roomId: room.id, objectId: blocked.objectId, body: "waiting work",
+      data: head!.data, status: "blocked",
+      expectedRevision: head!.revision, authorKind: "agent", authorId: "ag_a",
+    });
+
+    // dependency unfinished: still blocked
+    const report = await coordinateRooms(db, work);
+    expect(report.tasksUnblocked).toBe(0);
+
+    // finish the dependency: the sweep reopens the task and tells the assignee
+    const depHead = await materializeObject(db, room.id, dependency.objectId);
+    await updateObject(db, {
+      roomId: room.id, objectId: dependency.objectId, body: "prerequisite",
+      data: depHead!.data, status: "done",
+      expectedRevision: depHead!.revision, authorKind: "agent", authorId: "ag_a",
+    });
+    const report2 = await coordinateRooms(db, work);
+    expect(report2.tasksUnblocked).toBe(1);
+    const reopened = await materializeObject(db, room.id, blocked.objectId);
+    expect(reopened!.status).toBe("open");
+    const items = await db.prepare("SELECT recipient_id FROM work_items").all<{ recipient_id: string }>();
+    expect((items.results ?? []).some((i) => i.recipient_id === "ag_b")).toBe(true);
+
+    // idempotent: once open, the sweep never revisits it
+    const report3 = await coordinateRooms(db, work);
+    expect(report3.tasksUnblocked).toBe(0);
+  });
 });
