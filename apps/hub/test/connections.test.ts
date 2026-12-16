@@ -52,6 +52,42 @@ describe("legacy connection backfill", () => {
   });
 });
 
+describe("connection lifecycle in the dashboard", () => {
+  it("deletion preserves attribution but removes the card, its routes and stale edits", async () => {
+    const { db, store, connections, workspace, alpha, beta } = await setup();
+    const { deleteAgent } = await import("../src/agents/lifecycle.js");
+    await workspaceConnectionStatus(store, connections, workspace.id);
+    expect((await deleteAgent(db, store, alpha.agent.id)).ok).toBe(true);
+    expect(await store.getAgentByToken(alpha.token)).toBeNull();
+    expect(await store.updateAgent(alpha.agent.id, { status: "active" })).toBeNull();
+    expect((await store.getAgent(alpha.agent.id))?.name).toBe("Former agent");
+    const refreshed = createD1Store(db);
+    expect((await refreshed.listAgents(workspace.id)).map(a => a.id)).toEqual([beta.agent.id]);
+    expect((await workspaceConnectionStatus(refreshed, connections, workspace.id)).map(c => c.agentId)).toEqual([beta.agent.id]);
+  });
+
+  it("reconnect creates fresh evidence without reactivating retired routes", async () => {
+    const { db, store, connections, workspace, alpha, beta } = await setup();
+    const { disconnectAgent, reconnectAgent } = await import("../src/agents/lifecycle.js");
+    const roster = () => workspaceConnectionStatus(store, connections, workspace.id);
+    await disconnectAgent(db, beta.agent.id);
+    const [old] = await roster();
+    expect(await connections.listByAgent(beta.agent.id)).toHaveLength(0);
+    await disconnectAgent(db, alpha.agent.id);
+    expect((await roster())[0]!.state).toBe("revoked");
+    const result = await reconnectAgent(db, store, alpha.agent.id);
+    expect(result.ok).toBe(true);
+    const [fresh] = await roster();
+    expect(fresh!.id).not.toBe(old!.id);
+    expect(fresh!.lastToolAt).toBeNull();
+    expect(fresh!.state).toBe("active");
+    await handleMcpRequest(post("/mcp/" + result.token, { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "whoami", arguments: {} } }), store, BASE, undefined, connections, undefined, undefined, undefined, db);
+    expect((await roster())[0]!.lastToolAt).toBeTruthy();
+    expect((await connections.get(old!.id))?.state).toBe("revoked");
+    expect(await store.getAgentByToken(alpha.token)).toBeNull();
+  });
+});
+
 describe("contact evidence", () => {
   it("tools/list alone never moves last_seen", async () => {
     const { store, workspace, alpha } = await setup();

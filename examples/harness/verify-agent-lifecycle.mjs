@@ -229,10 +229,17 @@ await sleep(2500);
 const afterDelete = await cdp.evaluate(`(async () => {
   const res = await fetch("/api/workspaces/${freshWid}/agents", { credentials: "include" });
   const agents = await res.json();
-  const a = agents.find((x) => x.id === ${JSON.stringify(agentId)});
-  return { name: a?.name, lifecycle: a?.detail?.lifecycle };
+  const id = ${JSON.stringify(agentId)};
+  const { connections } = await (await fetch("/api/v2/workspaces/${freshWid}/connections", {credentials: "include"})).json();
+  return res.ok && !agents.some(a => a.id === id) && !connections.some(c => c.agentId === id)
+    && !document.querySelector('[data-agent-id="' + id + '"]');
 })()`);
-check("confirmed deletion scrubs the identity", afterDelete?.name === "Former agent" && afterDelete?.lifecycle === "removed", JSON.stringify(afterDelete));
+check("confirmed deletion removes the card and its routes", afterDelete === true);
+await navigate(`${base}/w/${freshWid}`);
+await sleep(2200);
+await cdp.evaluate(`[...document.querySelectorAll("button,a")].find(b => b.textContent.trim() === "Agents")?.click()`);
+await sleep(1200);
+check("the roster remains empty after reload", await cdp.evaluate(`document.body.textContent.includes("No agents yet.")`));
 
 const passed = results.filter((r) => r.ok).length;
 console.log(`\\n${passed}/${results.length} lifecycle checks passed`);

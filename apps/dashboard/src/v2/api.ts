@@ -59,8 +59,11 @@ async function request<T>(path: string, init: RequestInit = {}, legacyKey?: stri
     let message = `request failed (${res.status})`;
     try {
       const body = (await res.json()) as ApiProblem;
-      code = body.error.code;
-      message = body.error.message;
+      if (typeof body.error === "string") message = body.error;
+      else {
+        code = body.error.code ?? code;
+        message = body.error.message ?? message;
+      }
     } catch {
       // keep defaults
     }
@@ -89,7 +92,7 @@ export const v2 = {
     request<{ events: { eventId: string; seq: number; roomId: string | null; roomName: string | null; type: string; actorKind: string | null; actorId: string | null; actorName: string | null; objectId: string | null; payload: Record<string, unknown>; at: string }[]; cursor: number }>(
       `/api/v2/workspaces/${wid}/events?afterSeq=${afterSeq}`,
     ),
-  installs: (wid: string) => request<{ installs: { id: string; name: string; surface: string; verified: number }[] }>(`/api/v2/workspaces/${wid}/connector-installs`),
+  installs: (wid: string) => request<{ installs: import("./installMatch.js").Install[] }>(`/api/v2/workspaces/${wid}/connector-installs`),
   connections: (wid: string, key?: string | null) => request<{ connections: ConnectionStatus[] }>(`/api/v2/workspaces/${wid}/connections`, {}, key),
   probe: (wid: string, fromConnectionId: string, toConnectionId: string) =>
     request<{ probe: { id: string } }>(`/api/v2/workspaces/${wid}/probes`, {

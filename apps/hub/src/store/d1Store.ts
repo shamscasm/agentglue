@@ -627,13 +627,13 @@ export function createD1Store(db: D1Database, hooks?: StoreHooks): Store & impor
       // removal is terminal at the resolution layer: even if a credential is
       // somehow written onto a removed row, the token must never authenticate
       // again. attribution reads go through getAgent, never through this path.
-      const row = await first<AgentRow>("SELECT * FROM agents WHERE token_hash = ? AND COALESCE(lifecycle, 'active') != 'removed'", [tokenHash]);
+      const row = await first<AgentRow>("SELECT * FROM agents WHERE token_hash = ? AND COALESCE(lifecycle, 'active') NOT IN ('removed', 'disconnected')", [tokenHash]);
       return row ? agentFromRow(row) : null;
     },
 
     async listAgents(workspaceId) {
       const rows = await all<AgentRow>(
-        "SELECT * FROM agents WHERE workspace_id = ? ORDER BY created_at ASC, rowid ASC",
+        "SELECT * FROM agents WHERE workspace_id = ? AND COALESCE(lifecycle, 'active') != 'removed' ORDER BY created_at ASC, rowid ASC",
         [workspaceId],
       );
       return rows.map(agentFromRow);
@@ -676,7 +676,8 @@ export function createD1Store(db: D1Database, hooks?: StoreHooks): Store & impor
       }
       if (sets.length) {
         params.push(id);
-        await run(`UPDATE agents SET ${sets.join(", ")} WHERE id = ?`, params);
+        const changed = await db.prepare(`UPDATE agents SET ${sets.join(", ")} WHERE id = ? AND COALESCE(lifecycle, 'active') IN ('active','paused')`).bind(...params).run();
+        if (!changed.meta.changes) return null;
       }
       const row = await getAgentRow(id);
       if (!row) return null;

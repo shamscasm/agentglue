@@ -36,6 +36,8 @@ export async function invalidateAgentAccess(db: D1Database, agentId: string): Pr
   const cred = await db.prepare("UPDATE agents SET token_hash = ?, install_id = NULL, install_owner = NULL, install_surface = NULL, install_verified = 0 WHERE id = ?").bind(unmatchableHash(), agentId).run();
   if (cred.meta.changes === 1) effects.push("credentials revoked");
 
+  // A code approved before disconnection must not mint a replacement key.
+  await db.prepare("UPDATE oauth_codes SET consumed_at = ? WHERE agent_id = ? AND consumed_at IS NULL").bind(now, agentId).run();
   const subs = await db.prepare("DELETE FROM event_subscriptions WHERE agent_id = ?").bind(agentId).run();
   if ((subs.meta.changes ?? 0) > 0) effects.push(`${subs.meta.changes} event subscription(s) deleted`);
 
@@ -157,7 +159,21 @@ export async function reconnectAgent(db: D1Database, store: Store, agentId: stri
   if (agent.lifecycle !== "disconnected") return { ok: false, error: `only a disconnected agent needs reconnection; this agent is ${agent.lifecycle}`, effects: [] };
   const rotated = await store.rotateAgentToken(agentId);
   if (!rotated) return { ok: false, error: "credential rotation failed", effects: [] };
-  await db.prepare("UPDATE agents SET lifecycle = 'active', status = 'active' WHERE id = ?").bind(agentId).run();
+  // Never revive a revoked connection. Old tickets and jobs refer to its id.
+  // Allocate a new, empty evidence record when a legacy record already exists.
+  const [activated] = await db.batch([
+    db.prepare("UPDATE agents SET lifecycle = 'active', status = 'active' WHERE id = ? AND lifecycle = 'disconnected'").bind(agentId),
+    db.prepare(`INSERT INTO connections
+      (id, workspace_id, agent_id, surface, label, generation, state, requested_mode, created_at)
+      SELECT ?, a.workspace_id, a.id, a.platform, 'legacy',
+        (SELECT COALESCE(MAX(generation),0)+1 FROM connections WHERE agent_id=a.id),
+        'active', 'on_request', ?
+      FROM agents a WHERE a.id=? AND a.lifecycle='active'
+        AND EXISTS (SELECT 1 FROM connections WHERE id = 'cn_legacy_' || a.id AND state='revoked')
+        AND NOT EXISTS (SELECT 1 FROM connections WHERE agent_id=a.id AND state!='revoked')`)
+      .bind("cn_legacy_" + randomBytes(16).toString("hex"), new Date().toISOString(), agentId),
+  ]);
+  if (!activated?.meta.changes) return { ok: false, error: "agent state changed during reconnect", effects: [] };
   await emitLifecycle(db, agentId, "agent.reconnected");
   return {
     ok: true,

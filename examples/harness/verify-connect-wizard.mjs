@@ -195,10 +195,34 @@ await cdp.evaluate(`(() => {
   tiles.find((t) => t.textContent?.includes("Devin"))?.click();
 })()`);
 await sleep(1400);
-const devinPrompt = await cdp.evaluate(`document.querySelector("dialog[open] .v2-promptbox pre")?.textContent ?? ""`);
-check("conversational paste carries the token-bearing url", devinPrompt.includes("/mcp/agt_"), (devinPrompt.match(/\/mcp\/[A-Za-z0-9_]+/) ?? ["none"])[0]);
-check("conversational paste teaches the teammate loop", devinPrompt.includes("team_roster") && devinPrompt.includes("pull_work"));
-check("conversational paste warns about credential secrecy", /never share|store it as a secret|private access key/i.test(devinPrompt) || /private access key/i.test(await cdp.evaluate(`document.querySelector("dialog[open]")?.textContent ?? ""`)));
+const secureSetup = await cdp.evaluate(`(async () => {
+  const dialog = document.querySelector("dialog[open]");
+  const url = "/api/workspaces/" + window.location.pathname.split("/")[2] + "/agents";
+  const before = await (await fetch(url)).json();
+  const button = [...dialog.querySelectorAll("button")].find(b => b.textContent === "Create private message");
+  if (!button) return {};
+  let copied = "";
+  const clip = navigator.clipboard;
+  const original = Object.getOwnPropertyDescriptor(clip, "writeText");
+  Object.defineProperty(clip, "writeText", { configurable: true, value: async text => { copied = text; } });
+  try {
+    button.click();
+    for (let i = 0; i < 50 && !dialog.textContent.includes("Copy the message"); i++) await new Promise(r => setTimeout(r, 100));
+    [...dialog.querySelectorAll("button")].find(b => b.textContent === "Copy the message")?.click();
+    const after = await (await fetch(url)).json();
+    return {
+      prepared: !before.some(a => a.platform === "devin") && after.length === before.length + 1,
+      masked: !dialog.innerHTML.includes("/mcp/agt_") && dialog.textContent.includes("private access key"),
+      valid: copied.includes("/mcp/agt_") && copied.includes("team_roster") && copied.includes("pull_work")
+    };
+  } finally {
+    if (original) Object.defineProperty(clip, "writeText", original);
+    else delete clip.writeText;
+  }
+})()`);
+check("only deliberate creation provisions a Devin agent", secureSetup.prepared === true);
+check("private credentials stay out of the rendered dialog", secureSetup.masked === true);
+check("clipboard contains the private setup and team instructions", secureSetup.valid === true);
 
 // close the wizard and inspect the agents page for the provisioned muse agent
 await cdp.evaluate(`(() => {
@@ -274,14 +298,14 @@ const recoveryCheck = await cdp.evaluate(`(async () => {
   return {
     found: true,
     explainsUnverified: /never used|stalled/i.test(expanded.textContent ?? ""),
-    rotationProducesPaste: pasteBox.includes("/mcp/agt_"),
+    rotationProducesPaste: !pasteBox && !expanded.innerHTML.includes("/mcp/agt_") && expanded.textContent.includes("Copy the fresh paste"),
     debugSample: (expanded.textContent ?? "").slice(0, 200),
   };
 })()`);
 await shot("04-agents-recovery");
 check("unverified agent card offers recovery", recoveryCheck.found === true);
 check("recovery explains the state honestly", recoveryCheck.explainsUnverified === true);
-check("rotation produces a fresh paste with new credentials", recoveryCheck.rotationProducesPaste === true);
+check("rotation offers a private copy without displaying credentials", recoveryCheck.rotationProducesPaste === true);
 
 // clean up the probe agent so the roster stays honest
 await cdp.evaluate(`(async () => {
