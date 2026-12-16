@@ -29,10 +29,10 @@ export function GitHubMark({ size = 16 }: { size?: number }) {
 }
 
 const PLATFORMS = [
-  { id: "chatgpt", name: "ChatGPT", icon: "openai", status: "available", note: "Pairs with one pasted instruction. Picks up assignments in your conversations and reports results back." },
-  { id: "claude", name: "Claude", icon: "claude", status: "available", note: "Connects through the same instruction in any Claude conversation with tool access." },
-  { id: "devin", name: "Devin", icon: "devin", status: "available", note: "Cloud sessions pair directly. The local bridge runs sessions on your own machine." },
-  { id: "muse", name: "Muse", icon: "muse", status: "available", note: "Pairs with one instruction and checks in on request or on a schedule you choose." },
+  { id: "chatgpt", name: "ChatGPT", icon: "openai", status: "manual", note: "Pairs with one pasted instruction. Picks up assignments in your conversations and reports results back." },
+  { id: "claude", name: "Claude", icon: "claude", status: "manual", note: "Connects through the same instruction in any Claude conversation with tool access." },
+  { id: "devin", name: "Devin", icon: "devin", status: "manual", note: "Pairs inside sessions you start. The local bridge executes work on your own machine through runtimes it detects." },
+  { id: "muse", name: "Muse", icon: "muse", status: "manual", note: "Pairs with one instruction and checks in on request or on a schedule you choose." },
   { id: "grok", name: "Grok", icon: "grok", status: "manual", note: "Manual pickup today. Automatic delivery appears only when a verified route exists." },
   { id: "gemini", name: "Gemini", icon: "", status: "manual", note: "Manual pickup today through the same one-instruction pairing." },
   { id: "custom", name: "Your own agent", icon: "", status: "available", note: "Any runtime that can call tools connects through the documented interface. Self-hosted included." },

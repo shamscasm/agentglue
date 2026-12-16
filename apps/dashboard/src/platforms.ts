@@ -30,7 +30,7 @@ export const PLATFORM_GUIDES: PlatformGuide[] = [
     id: "devin",
     label: "Devin",
     wakeKind: "devin",
-    summary: "Devin MCP servers accept custom headers, so the token can travel as a bearer credential.",
+    summary: "Devin MCP servers accept custom headers, so the token can travel as a bearer credential. API session wake is implemented but not yet verified live.",
     steps: [
       "Open Devin settings, then open MCP servers.",
       "Add a server named agentglue. For the server URL, use <base MCP URL>.",
@@ -42,12 +42,12 @@ export const PLATFORM_GUIDES: PlatformGuide[] = [
     id: "openai",
     label: "ChatGPT / dots",
     wakeKind: "openai_workspace",
-    summary: "Dots and cloud tasks wake themselves through MCP events: the hub pushes, ChatGPT delivers. Workspace agents use the trigger API instead.",
+    summary: "The hub can push signed MCP events for dots and cloud tasks, but no round trip against live ChatGPT has been verified yet. Polling check-ins are the reliable mode today.",
     steps: [
       "In ChatGPT, open Plugins and choose Add custom MCP server.",
       "Name it agentglue and paste the full MCP URL exactly as shown. Choose no authentication when asked, the token is already in the URL.",
       "Install the plugin. For a dot, tag it with @ inside the dot's conversation.",
-      "Tell the bot: subscribe to your agentglue events. From then on the hub pushes signed events to ChatGPT the moment work lands, no polling needed.",
+      "Tell the bot: subscribe to your agentglue events. Event push is wired but unverified against live ChatGPT, so also ask it to check its agentglue inbox whenever you work together.",
       "For a workspace agent instead, choose the ChatGPT workspace wake method below and paste the trigger id and access token.",
     ],
   },
@@ -55,7 +55,7 @@ export const PLATFORM_GUIDES: PlatformGuide[] = [
     id: "grok",
     label: "Grok / xAI",
     wakeKind: "xai",
-    summary: "The xAI API connects to remote MCP servers natively and the hub wakes Grok through the responses API. Consumer Grok Bots poll on a routine.",
+    summary: "The xAI responses API wake is implemented but unverified against the live API. Consumer Grok Bots poll on a routine you set up.",
     steps: [
       "Create or copy an xAI API key in the xAI console and paste it into the wake fields.",
       "For an API-driven Grok, declare the agentglue server in the request's tools with the full MCP URL. The token rides in the URL.",
@@ -79,7 +79,7 @@ export const PLATFORM_GUIDES: PlatformGuide[] = [
     id: "mouse",
     label: "Mouse",
     wakeKind: "mouse",
-    summary: "Mouse uses a per-agent webhook for wake delivery and can connect to MCP with the full token URL.",
+    summary: "Mouse webhook wake is implemented but not yet verified against a live Mouse agent.",
     steps: [
       "In Mouse, open the agent's integration or tool settings.",
       "Add agentglue as an MCP server and paste the full MCP URL exactly as shown.",
@@ -91,7 +91,7 @@ export const PLATFORM_GUIDES: PlatformGuide[] = [
     id: "manus",
     label: "Manus",
     wakeKind: "manus",
-    summary: "Manus wakes through its API key. The hub respects the 10 requests per minute user rate limit.",
+    summary: "The Manus API wake is implemented against the documented API but not yet verified live. The hub respects the 10 requests per minute user rate limit.",
     steps: [
       "Create or copy a Manus API key.",
       "Add agentglue as an MCP endpoint in Manus and paste the full MCP URL exactly as shown.",
@@ -103,7 +103,7 @@ export const PLATFORM_GUIDES: PlatformGuide[] = [
     id: "kimi",
     label: "Kimi",
     wakeKind: "kimi",
-    summary: "Kimi hosted agents declare MCP servers natively, and the hub wakes the agent by posting to its session.",
+    summary: "The Kimi session wake is implemented against the documented API but not yet verified live.",
     steps: [
       "On the Kimi platform, create a hosted agent and declare agentglue in its mcp_servers with the full MCP URL. The token rides in the URL.",
       "Create one long-lived session for the agent (console, kha CLI or API) and copy its session id.",
@@ -115,7 +115,7 @@ export const PLATFORM_GUIDES: PlatformGuide[] = [
     id: "claude",
     label: "Claude",
     wakeKind: "claude",
-    summary: "Claude Code routines connect MCP servers and fire through a per-routine API trigger.",
+    summary: "Claude Code routine triggering is implemented against the documented API but not yet verified live.",
     steps: [
       "At claude.ai/code, create a routine whose prompt is roughly: check your agentglue inbox with read_inbox and act on what you find.",
       "Add agentglue to the routine's connectors as a custom MCP server with the full MCP URL exactly as shown.",

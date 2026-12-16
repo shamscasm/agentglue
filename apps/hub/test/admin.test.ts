@@ -215,3 +215,40 @@ describe("csv export and audit", () => {
     expect(read!.target).toBe("watched-user@test.local");
   });
 });
+
+describe("reporting ranges and calendar periods", () => {
+  it("the growth chart respects an explicit range and reports range signups", async () => {
+    const db = createTestD1();
+    // owners spread across time: one ancient, one recent
+    await db.prepare("INSERT INTO owners (id, issuer, subject, created_at) VALUES ('ow_old', 'test', 'so', '2026-10-01T00:00:00.000Z')").run();
+    await db.prepare("INSERT INTO owners (id, issuer, subject, created_at) VALUES ('ow_new', 'test', 'sn', ?)").bind(new Date().toISOString()).run();
+    const { overviewStats } = await import("../src/admin/index.js");
+    const thirtyDaysAgo = new Date(Date.now() - 30 * 86400_000).toISOString();
+    const stats = (await overviewStats(db, { from: thirtyDaysAgo, to: new Date().toISOString() })) as {
+      users: { inRange: number; total: number };
+      growth: { day: string; count: number }[];
+      range: { days: number };
+    };
+    expect(stats.users.total).toBe(2);
+    expect(stats.users.inRange).toBe(1); // only the recent owner falls inside
+    expect(stats.growth.length).toBe(stats.range.days);
+    expect(stats.growth.reduce((sum, g) => sum + g.count, 0)).toBe(1);
+  });
+
+  it("calendar periods anchor to midnight, monday and the first in utc", async () => {
+    const db = createTestD1();
+    const { overviewStats } = await import("../src/admin/index.js");
+    const stats = (await overviewStats(db)) as { periods: { today: string; week: string; month: string } };
+    expect(stats.periods.today).toMatch(/T00:00:00\.000Z$/);
+    expect(new Date(stats.periods.week).getUTCDay()).toBe(1); // monday
+    expect(new Date(stats.periods.month).getUTCDate()).toBe(1);
+  });
+
+  it("a hostile inverted range falls back to the default window", async () => {
+    const db = createTestD1();
+    const { overviewStats } = await import("../src/admin/index.js");
+    const stats = (await overviewStats(db, { from: "2027-01-01T00:00:00Z", to: "2026-01-01T00:00:00Z" })) as { range: { days: number } };
+    expect(stats.range.days).toBeGreaterThan(0);
+    expect(stats.range.days).toBeLessThanOrEqual(366);
+  });
+});
