@@ -65,7 +65,9 @@ export class BridgeClient {
         }
       };
       ws.onmessage = (event) => {
-        void this.handleFrame(event.data).catch(() => {});
+        if (this.socket === ws && !this.stopped) {
+          void this.handleFrame(event.data).catch(() => log("frame handling failed"));
+        }
       };
     });
   }
@@ -77,7 +79,29 @@ export class BridgeClient {
     } catch {
       return;
     }
-    log("frame:", JSON.stringify(frame).slice(0, 120));
+    // A transport test must work even during a long task. Never log the
+    // challenge or send it to a model, the work queue or a runtime.
+    if (this.stopped) return;
+    if (frame?.type === "delivery.test") {
+      if (frame.v !== 1 || typeof frame.testId !== "string" || !frame.testId ||
+          typeof frame.challenge !== "string" || !/^agc-[0-9a-f]{24}$/.test(frame.challenge)) return;
+      const socket = this.socket;
+      // The socket can deliver faster than the hub records the push. Only
+      // retry that transient state. Never retry rejections or poll for work.
+      for (const delay of [0, 100, 300, 900, 1800]) {
+        if (delay) await new Promise(resolve => setTimeout(resolve, delay));
+        if (this.stopped || socket !== this.socket) return;
+        try {
+          const receipt = await this.callTool("acknowledge_delivery", { challenge: frame.challenge });
+          log(receipt?.verified ? "delivery test acknowledged" : "delivery test not verified");
+          return;
+        } catch (err) {
+          if (!err.message?.includes("challenge was never delivered (state: created)")) throw err;
+        }
+      }
+      log("delivery test pending beyond retry limit");
+      return;
+    }
     if (frame?.event === "work.available" || frame?.type === "work.available") {
       if (this.processing) {
         this.pending = true;
