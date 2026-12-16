@@ -387,6 +387,28 @@ export class InvalidArguments extends Error {}
 // reference SDK). HubErrors and unexpected exceptions become isError tool
 // results, never protocol errors.
 export async function callTool(name: string, args: unknown, ctx: ToolContext): Promise<ToolCallResult> {
+  if (isRoomTool(name)) {
+    const roomTool = ROOM_TOOLS.find((t) => t.name === name)!;
+    const parsedRoom = roomTool.schema.safeParse(args ?? {});
+    if (!parsedRoom.success) {
+      const issues = parsedRoom.error.issues
+        .slice(0, 5)
+        .map((i) => `${i.path.join(".") || "(root)"}: ${i.message}`)
+        .join("; ");
+      throw new InvalidArguments(`invalid arguments for ${name}: ${issues}`);
+    }
+    const handler = roomHandlers[name];
+    if (!handler) throw new InvalidArguments(`unknown tool: ${name}`);
+    try {
+      if (name !== "list_rooms" && name !== "get_room_state" && name !== "get_room_summary" && name !== "get_room_changes" && name !== "get_object") assertActive(ctx);
+      const payload = await handler(parsedRoom.data as Record<string, unknown>, ctx);
+      return { content: [{ type: "text", text: JSON.stringify(payload) }] };
+    } catch (err) {
+      if (err instanceof HubError) return toolErrorResult(`[${err.code}] ${err.message}`);
+      if (err instanceof Error) return toolErrorResult(`[internal] ${err.message}`);
+      return toolErrorResult("[internal] unexpected error");
+    }
+  }
   if (isV2Tool(name)) {
     const v2tool = V2_TOOLS.find((t) => t.name === name)!;
     const parsedV2 = v2tool.schema.safeParse(args ?? {});
@@ -437,6 +459,7 @@ export async function callTool(name: string, args: unknown, ctx: ToolContext): P
 // (connection_status, test_handoff and the work tools) join the same list:
 // they are additive and the 13 contractual v1 tools never change shape.
 import { isV2Tool, v2Handlers, V2_TOOLS } from "./v2tools.js";
+import { isRoomTool, roomHandlers, ROOM_TOOLS } from "./roomtools.js";
 import { createHash } from "node:crypto";
 import { annotationsFor } from "./manifest.js";
 import { TEAMMATE_INSTRUCTIONS_VERSION as INSTRUCTIONS_VERSION } from "@agentglue/protocol";
@@ -449,6 +472,12 @@ export const TOOLS_LIST: Array<{ name: string; description: string; inputSchema:
     annotations: annotationsFor(t.name),
   })),
   ...V2_TOOLS.map((t) => ({
+    name: t.name,
+    description: t.description,
+    inputSchema: z.toJSONSchema(t.schema),
+    annotations: annotationsFor(t.name),
+  })),
+  ...ROOM_TOOLS.map((t) => ({
     name: t.name,
     description: t.description,
     inputSchema: z.toJSONSchema(t.schema),

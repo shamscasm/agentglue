@@ -37,7 +37,9 @@ export interface RoomParticipantRow {
   created_at: string;
 }
 
-export type EntryKind = "fact" | "assumption" | "proposal" | "objection" | "evidence" | "decision" | "note" | "task_link" | "status";
+// entry kinds are freeform since migration 0019: the object taxonomy lives
+// in objects.ts and the application validates; the log accepts what it stores.
+export type EntryKind = string;
 export type EntryStatus = "open" | "accepted" | "rejected" | "superseded" | "resolved";
 
 export interface RoomEntryRow {
@@ -45,6 +47,7 @@ export interface RoomEntryRow {
   room_id: string;
   seq: number;
   kind: EntryKind;
+  object_id?: string | null;
   body: string;
   data_json: string;
   refs_json: string;
