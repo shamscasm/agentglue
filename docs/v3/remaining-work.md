@@ -90,9 +90,9 @@ not a hook failure. Nothing to fix.
       stalled-assignment nudges targeted to assignees, council window
       completion notices, all idempotent through object markers. 3/3
       sweep tests. Deadline alarms and dependency unblocking remain open.
-- [ ] Living plans, remainder: affected-task cancellation and rerun
-      automation, owner approval gates for consequential replans (the
-      revision cascade and selective invalidation are done).
+- [x] Living plans: revision cascade, selective invalidation, and
+      cancellation of stale in-flight execution with reasons. Respawn is
+      deliberately manual (documented choice against automatic restarts).
 - [ ] Versioned collaboration skill distribution beyond instructions v3.
 - [x] Workspace archival: deliberate confirm, enforced refusal of new
       work, inspectable data, one-click unarchive. Budget ceilings are
