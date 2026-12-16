@@ -28,7 +28,7 @@ export interface ActivationRecord {
 // correlations recorded, so callers can log or surface them.
 export async function correlateActivations(
   db: D1Database,
-  connections: ConnectionStore | undefined,
+  _connections: ConnectionStore | undefined,
   input: { agentId: string; contactAt: string },
 ): Promise<ActivationRecord[]> {
   const windowStart = new Date(new Date(input.contactAt).getTime() - ACTIVATION_CORRELATION_MINUTES * 60_000).toISOString();
@@ -47,9 +47,11 @@ export async function correlateActivations(
   for (const job of jobs.results ?? []) {
     await db.prepare("UPDATE delivery_jobs SET activated_at = ? WHERE id = ? AND activated_at IS NULL").bind(input.contactAt, job.id).run();
     recorded.push({ kind: "delivery_job", id: job.id, route: job.route, correlationMinutes: ACTIVATION_CORRELATION_MINUTES });
-    if (connections && job.route !== "poll") {
-      await connections.markVerifiedMode(job.connection_id, job.route);
-    }
+    // temporal correlation is diagnostic evidence only. it never promotes a
+    // connection's verified mode: an unrelated poll inside the window would
+    // otherwise certify automatic delivery that never happened. promotion
+    // requires a delivery-test challenge echoed through the actual route,
+    // bound to the exact connection generation.
   }
 
   // event deliveries: webhook pushes through MCP event subscriptions
@@ -65,10 +67,6 @@ export async function correlateActivations(
   for (const event of events.results ?? []) {
     await db.prepare("UPDATE event_deliveries SET activated_at = ? WHERE id = ? AND activated_at IS NULL").bind(input.contactAt, event.id).run();
     recorded.push({ kind: "event_delivery", id: event.id, route: "webhook", correlationMinutes: ACTIVATION_CORRELATION_MINUTES });
-    if (connections) {
-      const conn = await db.prepare("SELECT id FROM connections WHERE agent_id = ? AND state != 'revoked' ORDER BY created_at DESC LIMIT 1").bind(input.agentId).first<{ id: string }>();
-      if (conn) await connections.markVerifiedMode(conn.id, "webhook");
-    }
   }
 
   return recorded;

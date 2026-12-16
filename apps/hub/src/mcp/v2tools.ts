@@ -80,6 +80,12 @@ export const V2_TOOLS = [
       "Record evidence that you fetched or accepted a work item, or picked it up for execution. Acknowledging never removes the item and never completes the task.",
     schema: ackWorkShape,
   },
+  {
+    name: "acknowledge_delivery",
+    description:
+      "Echo a delivery test challenge you received through a pushed delivery.test frame. This is the only correct use of a challenge value: never request one, never invent one. A correct echo proves your delivery transport works unattended and upgrades your connection's verified delivery mode.",
+    schema: z.object({ challenge: z.string().min(8).max(64) }).strict(),
+  },
 ] as const;
 
 async function resolveConnectionForAgent(ctx: V2ToolContext) {
@@ -251,6 +257,20 @@ export const v2Handlers: Record<string, (args: Args, ctx: V2ToolContext) => Prom
       phase: args.phase,
       recorded: inserted,
       note: inserted ? "evidence recorded" : "this phase was already recorded; acknowledging twice changes nothing",
+    };
+  },
+
+  async acknowledge_delivery(args, ctx) {
+    if (!ctx.db) throw HubError.validation("delivery verification is not enabled on this hub");
+    const { acknowledgeDeliveryTest, computeStages } = await import("../delivery/testDelivery.js");
+    const result = await acknowledgeDeliveryTest(ctx.db, { agentId: ctx.agent.id, challenge: args.challenge as string });
+    if (!result.ok) throw HubError.validation(result.error ?? "the challenge could not be accepted");
+    const stages = result.row ? computeStages(result.row) : {};
+    return {
+      verified: true,
+      route: result.row?.route,
+      stages,
+      note: "automatic delivery through this transport is now verified for your connection. this evidence dies if your credential rotates or the connection changes.",
     };
   },
 

@@ -65,7 +65,7 @@ async function seedDeliveredJob(work: ReturnType<typeof createWorkStore>, connId
 }
 
 describe("activation correlation", () => {
-  it("a contact inside the window after delivery marks the job activated and upgrades verified_mode", async () => {
+  it("a contact inside the window marks the job activated as diagnostic evidence only, without promoting verified mode", async () => {
     const { db, connections, alpha, conn, work, workspace } = await setup();
     const deliveryAt = new Date(Date.now() - 4 * 60_000).toISOString();
     const { jobId } = await seedDeliveredJob(work, conn.id, alpha.agent.id, workspace.id, deliveryAt);
@@ -76,7 +76,7 @@ describe("activation correlation", () => {
     const job = (await work.listDeliveryJobsForWork((await db.prepare("SELECT work_id FROM delivery_jobs WHERE id = ?").bind(jobId).first<{ work_id: string }>())!.work_id)).find((j) => j.id === jobId)!;
     expect((job as unknown as { activated_at: string | null }).activated_at).toBe(contactAt);
     const updated = (await connections.listByAgent(alpha.agent.id))[0]!;
-    expect(updated.verified_mode).toBe("agent_socket");
+    expect(updated.verified_mode).toBeNull();
   });
 
   it("contact outside the window proves nothing", async () => {
@@ -107,7 +107,7 @@ describe("activation correlation", () => {
     expect(recorded).toHaveLength(0);
   });
 
-  it("the full chain through real MCP contact: delivered push then a tool call activates it", async () => {
+  it("the full chain through real MCP contact records activation diagnostically without promotion", async () => {
     const { db, store, connections, alpha, conn, work, workspace } = await setup();
     const recent = new Date(Date.now() - 3 * 60_000).toISOString();
     const { jobId } = await seedDeliveredJob(work, conn.id, alpha.agent.id, workspace.id, recent);
@@ -126,6 +126,6 @@ describe("activation correlation", () => {
     const row = await db.prepare("SELECT activated_at FROM delivery_jobs WHERE id = ?").bind(jobId).first<{ activated_at: string | null }>();
     expect(row!.activated_at).not.toBeNull();
     const updated = (await connections.listByAgent(alpha.agent.id))[0]!;
-    expect(updated.verified_mode).toBe("agent_socket");
+    expect(updated.verified_mode).toBeNull();
   });
 });

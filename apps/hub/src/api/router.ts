@@ -381,6 +381,87 @@ export function createApiRouter(
     });
   }
 
+  // the automatic delivery test: a unique challenge travels through the
+  // agent's live push transport and nowhere else. the plaintext never
+  // reaches the owner or any API response, so nothing can echo it without
+  // the transport genuinely delivering it unattended.
+  app.post("/api/workspaces/:id/agents/:agentId/test-delivery", async (c) => {
+    const db = (c.env as { DB?: D1Database } | undefined)?.DB;
+    if (!db) throw HubError.validation("delivery tests require a database");
+    const workspace = await requireOwnerWorkspace(store, requiredParam(c.req.param("id"), "workspace id"), c.req.header("authorization"), c.req.raw, db);
+    const agent = await requireAgent(store, workspace.id, requiredParam(c.req.param("agentId"), "agent id"));
+    const { newChallenge, newTestId, hashChallenge, testFrame, projectDeliveryTest, DELIVERY_TEST_TTL_SECONDS } = await import("../delivery/testDelivery.js");
+    const now = new Date();
+    const expiresAt = new Date(now.getTime() + DELIVERY_TEST_TTL_SECONDS * 1000).toISOString();
+
+    const connection = await db
+      .prepare("SELECT id, generation FROM connections WHERE agent_id = ? AND state != 'revoked' ORDER BY created_at DESC LIMIT 1")
+      .bind(agent.id)
+      .first<{ id: string; generation: number }>();
+    if (!connection) {
+      return c.json({ error: "this agent has no connection record yet", upgrade: "connect the agent first, then test its delivery" }, 409);
+    }
+
+    const challenge = newChallenge();
+    const testId = newTestId();
+    const expires = expiresAt;
+    await db
+      .prepare("INSERT INTO delivery_tests (id, workspace_id, agent_id, connection_id, route, challenge_hash, state, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, 'created', ?, ?)")
+      .bind(testId, workspace.id, agent.id, connection.id, "agent_socket", hashChallenge(challenge), now.toISOString(), expires)
+      .run();
+
+    // push the challenge frame through the live socket. if no socket is
+    // attached the test fails honestly: there is nothing automatic to test.
+    const { trySocketHint } = await import("../delivery/selectRoute.js");
+    const env = c.env as import("../env.js").Env;
+    let delivered = 0;
+    try {
+      if (env.WORKSPACE_FEED) {
+        const id = env.WORKSPACE_FEED.idFromName(workspace.id);
+        const stub = env.WORKSPACE_FEED.get(id);
+        const response = await stub.fetch("https://feed/agent-hint", {
+          method: "POST",
+          body: JSON.stringify({ connectionId: connection.id, frame: testFrame({ testId, challenge }) }),
+        });
+        if (response.ok) {
+          const body = (await response.json()) as { delivered?: number };
+          delivered = typeof body.delivered === "number" ? body.delivered : 0;
+        }
+      }
+    } catch {
+      delivered = 0;
+    }
+    void trySocketHint;
+
+    if (delivered > 0) {
+      await db.prepare("UPDATE delivery_tests SET state = 'pushed', pushed_at = ? WHERE id = ?").bind(new Date().toISOString(), testId).run();
+    } else {
+      await db.prepare("UPDATE delivery_tests SET state = 'no_route', error = ? WHERE id = ?")
+        .bind("no live socket is attached to this agent's connection right now", testId)
+        .run();
+    }
+    const row = await db.prepare("SELECT * FROM delivery_tests WHERE id = ?").bind(testId).first<import("../delivery/testDelivery.js").DeliveryTestRow>();
+    const projection = projectDeliveryTest(row!);
+    if (delivered === 0) {
+      return c.json({
+        ...projection,
+        upgrade: "automatic delivery needs the agent's runtime holding a live socket connection. agents that only converse inside a provider's app cannot be activated automatically; the test result is the honest answer.",
+      }, 200);
+    }
+    return c.json(projection, 201);
+  });
+
+  app.get("/api/workspaces/:id/agents/:agentId/test-delivery/:testId", async (c) => {
+    const db = (c.env as { DB?: D1Database } | undefined)?.DB;
+    if (!db) throw HubError.validation("delivery tests require a database");
+    const workspace = await requireOwnerWorkspace(store, requiredParam(c.req.param("id"), "workspace id"), c.req.header("authorization"), c.req.raw, db);
+    const agent = await requireAgent(store, workspace.id, requiredParam(c.req.param("agentId"), "agent id"));
+    const row = await db.prepare("SELECT * FROM delivery_tests WHERE id = ? AND agent_id = ?").bind(requiredParam(c.req.param("testId"), "test id"), agent.id).first<import("../delivery/testDelivery.js").DeliveryTestRow>();
+    if (!row) throw HubError.notFound("delivery test");
+    const { projectDeliveryTest } = await import("../delivery/testDelivery.js");
+    return c.json(projectDeliveryTest(row));
+  });
+
   // permanent deletion. the confirmation body is required so a stray click
   // can never scrub an identity; the response explains exactly what was
   // destroyed and what was preserved.
