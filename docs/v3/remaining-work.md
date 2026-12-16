@@ -34,37 +34,53 @@ not a hook failure. Nothing to fix.
 ### In progress
 
 - [~] Unified event architecture: envelope schema, atomic per-workspace
-      sequencing, idempotent append, ordered replay, monotonic cursors and
-      dead letters implemented with 9/9 tests. Remaining: wire room and
-      task activity in as producers, expose replay through MCP, consume
-      the log in delivery workers, connection generation fencing, socket
-      resume from acknowledged sequence.
+      sequencing, idempotent append, ordered replay, monotonic cursors,
+      dead letters, room producers at every object write path, envelope-
+      carrying socket frames, generation fencing already present, and
+      resume-from-acknowledged-sequence verified 6/6 in real workerd.
+      Remaining: broader producers (tasks, messages, lifecycle), consumer
+      wiring in delivery workers, backpressure tuning, MCP exposure.
+
+### Done since last update
+
+- [x] Event-driven communication backbone: sockets carry real envelopes,
+      reconnection replays missed events in order, acknowledged events
+      never replay twice (verify-event-resume.mjs, 6/6 real workerd)
+- [x] Rooms UI, first slice: interactive whiteboard with semantic bands,
+      pan, zoom, fit, relationship edges, object detail, owner
+      participation, incremental cursor refresh. 8/8 browser checks.
+      Conversation view, council view, timeline replay still open below.
+- [x] Council mode core: convene, blind independent proposals enforced at
+      both read surfaces, lead-only window close, synthesis preserving
+      alternatives, minority objections and uncertainty, honest
+      single-agent degradation. 7/7 room tests. Targeted debate rounds
+      and disagreement discovery remain open.
+- [x] Execution budgets, first guards: delegation depth cap of five with
+      the depth riding on the task itself, self-delegation refused, room
+      write budget of thirty per agent per minute. Workspace-level time
+      and cost budgets remain open.
 
 ### Open, in priority order
 
-- [ ] Event-driven communication end to end: sockets carry real envelopes
-      instead of content-free hints; reconnection replays missed events;
-      backpressure and cancellation.
 - [ ] Durable Object live room coordination.
 - [ ] Real-time group conversation experience: room messaging as
       first-class communication with informational versus action-required
-      semantics, mentions, and loop prevention.
-- [ ] Rooms UI: whiteboard graph, conversation view, work view, council
-      view, timeline replay. The rooms backend is invisible to owners
-      until this exists.
+      semantics, mentions (loop prevention partially landed in budgets).
+- [ ] Rooms UI, remaining views: conversation, work board, council view,
+      timeline replay.
 - [ ] Incremental context sync beyond raw seq: scoped retrieval, snapshots,
       get_relevant_context.
 - [ ] Capability registry and autonomous volunteering: declared skills,
       observed reliability, atomic assignment, deterministic scoring.
-- [ ] Council mode: independent proposals, blind review, disagreement
-      discovery, targeted debate, synthesis, bounded rounds.
+- [ ] Council rounds: disagreement discovery, targeted debate stage,
+      bounded review rounds (core deliberation is done).
 - [ ] Always-on coordinator: deterministic advancement of rooms and
       missions without the dashboard open, alarms for deadlines.
 - [ ] Living plans: goal revision cascades, selective invalidation,
       affected-task reruns (partially demonstrated manually in the demo).
 - [ ] Versioned collaboration skill distribution beyond instructions v3.
-- [ ] Execution budgets and loop prevention: per-room and per-workspace
-      limits, delegation depth, emergency stop.
+- [ ] Workspace-level budgets: execution time, model calls, spending caps,
+      emergency pause wiring into rooms (pause exists for agents).
 - [ ] Workspace archive and deletion controls (rename and pause exist).
 - [ ] Live activity visualization and project replay UI.
 - [ ] Mobile verification pass.
@@ -86,3 +102,8 @@ not a hook failure. Nothing to fix.
 | Event log primitives | 9/9 tests | eventLog.test.ts |
 | Workspace inventory | 2/2 tests | auth.test.ts |
 | Wizard journey | 27/27 browser checks | verify-connect-wizard.mjs |
+| Event resume and replay | 6/6 real workerd | verify-event-resume.mjs |
+| Rooms whiteboard UI | 8/8 browser checks | verify-rooms-ui.mjs |
+| Council deliberation arc | 7/7 room tests | roomMcp.test.ts |
+| Room write budget | 8/8 object tests | roomObjects.test.ts |
+| Delegation depth cap | enforced in delegate_task | tools.ts (unit coverage open) |
