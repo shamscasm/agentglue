@@ -239,6 +239,11 @@ export async function handleMcpRequest(request: Request, store: Store, baseUrl: 
     const at = nowIso();
     await store.touchAgent(agent.id, at);
     if (connections) {
+      // the evidence write must land on a row that exists. agents created
+      // moments ago have no connection row until the lazy backfill runs, and
+      // without this their very first round trip would be silently dropped,
+      // which is exactly the round trip verification cares about most.
+      await connections.backfillLegacyConnections(agent.workspaceId);
       if (contact.inbox) await connections.markInboxCheck(agent.id, at);
       else await connections.markToolUse(agent.id, at);
     }
