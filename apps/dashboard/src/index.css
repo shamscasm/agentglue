@@ -1612,3 +1612,15 @@ label {
   border-color: rgba(163, 178, 255, 0.2);
   background: rgba(163, 178, 255, 0.06);
 }
+
+.linklike {
+  background: none;
+  border: none;
+  padding: 0;
+  color: var(--color-accent-hi, #9cc7ff);
+  font: inherit;
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.setup-secondary { display: flex; gap: 10px; flex-wrap: wrap; }

@@ -75,6 +75,12 @@ export function createAuthRouter(deps: AuthRouteDeps): Hono<{ Bindings: Env }> {
     }
     const resolved = await resolveOwner(db, result.identity, result.attribution);
     const ownerId = resolved.ownerId;
+    // suspended accounts never receive a session; the landing explains what
+    // happened instead of trapping the user in a sign-in loop
+    const statusRow = await db.prepare("SELECT status FROM owners WHERE id = ?").bind(ownerId).first<{ status: string }>();
+    if (statusRow?.status === "suspended") {
+      return new Response(null, { status: 302, headers: { location: `${new URL(c.req.url).origin}/?signin=suspended` } });
+    }
     const provisioned = await ensureDefaultWorkspace(db, ownerId, async (input) => {
       const created = await store.createWorkspace(input);
       await disableLegacyKey(db, created.workspace.id);

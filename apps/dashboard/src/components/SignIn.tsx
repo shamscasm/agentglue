@@ -1,8 +1,13 @@
+// Advanced access: the legacy workspace id and owner key flow. Cloud accounts
+// sign in with Google; this screen exists for self-hosted hubs and workspaces
+// created before accounts existed. It is deliberately not the default path.
+
 import { useState, type FormEvent } from "react";
 import { api, ApiError, type DashboardSession } from "../api.js";
 import { InlineError } from "./ui.js";
+import { startGoogleSignIn } from "../v2/signin.js";
 
-export function SignIn({ onSignedIn, onBack }: { onSignedIn: (session: DashboardSession) => void; onBack: () => void }) {
+export function SignIn({ onSignedIn, onBack, onCreate }: { onSignedIn: (session: DashboardSession) => void; onBack: () => void; onCreate: () => void }) {
   const [workspaceId, setWorkspaceId] = useState("");
   const [ownerKey, setOwnerKey] = useState("");
   const [pending, setPending] = useState(false);
@@ -36,8 +41,11 @@ export function SignIn({ onSignedIn, onBack }: { onSignedIn: (session: Dashboard
           <span>agentglue</span>
         </div>
         <div className="setup-heading">
-          <h1 id="signin-title">Open your workspace</h1>
-          <p>The workspace id sits in the dashboard's side rail. The owner key was shown once when the workspace was created.</p>
+          <h1 id="signin-title">Advanced access</h1>
+          <p>
+            This is the legacy workspace key flow, kept for self-hosted hubs and older workspaces. On the hosted hub, most people should{" "}
+            <button type="button" className="linklike" onClick={() => startGoogleSignIn()}>sign in with Google</button> instead.
+          </p>
         </div>
         <form onSubmit={submit} className="setup-form">
           <label htmlFor="signin-workspace">Workspace id</label>
@@ -62,9 +70,14 @@ export function SignIn({ onSignedIn, onBack }: { onSignedIn: (session: Dashboard
           <button className="button primary" type="submit" disabled={pending}>
             {pending ? "Opening..." : "Open workspace"}
           </button>
-          <button className="button ghost small" type="button" onClick={onBack}>
-            Back
-          </button>
+          <div className="setup-secondary">
+            <button className="button ghost small" type="button" onClick={onCreate}>
+              Create a legacy workspace
+            </button>
+            <button className="button ghost small" type="button" onClick={onBack}>
+              Back
+            </button>
+          </div>
         </form>
       </section>
     </main>

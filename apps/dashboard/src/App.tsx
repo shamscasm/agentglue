@@ -18,8 +18,8 @@ type LegacySession = { workspaceId: string; ownerKey: string };
 type Boot =
   | { kind: "loading" }
   | { kind: "landing" }
-  | { kind: "signin" }
-  | { kind: "create" }
+  | { kind: "legacy" }
+  | { kind: "legacy-create" }
   | { kind: "shell"; session: CloudSession | null; legacy: LegacySession | null; workspaceId: string | null };
 
 function readHashSession(): LegacySession | null {
@@ -127,20 +127,21 @@ export default function App() {
           onSignOut={signOut}
         />
       );
-    case "signin":
+    case "legacy":
       return (
         <SignIn
           onBack={() => setBoot({ kind: "landing" })}
+          onCreate={() => setBoot({ kind: "legacy-create" })}
           onSignedIn={(session) => {
             writeStoredSession(session);
             setBoot({ kind: "shell", session: null, legacy: session, workspaceId: session.workspaceId });
           }}
         />
       );
-    case "create":
+    case "legacy-create":
       return (
         <CreateWorkspace
-          onBack={() => setBoot({ kind: "landing" })}
+          onBack={() => setBoot({ kind: "legacy" })}
           onCreated={(session) => {
             writeStoredSession(session);
             setBoot({ kind: "shell", session: null, legacy: session, workspaceId: session.workspaceId });
@@ -148,6 +149,6 @@ export default function App() {
         />
       );
     default:
-      return <Landing2 onCreateWorkspace={() => setBoot({ kind: "create" })} onSignIn={() => setBoot({ kind: "signin" })} />;
+      return <Landing2 onLegacyAccess={() => setBoot({ kind: "legacy" })} />;
   }
 }

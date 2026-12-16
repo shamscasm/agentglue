@@ -9,6 +9,12 @@ compatibility_flags = ["nodejs_compat"]
 directory = "../dashboard/dist"
 binding = "ASSETS"
 not_found_handling = "single-page-application"
+# The worker must see every request first: browser navigations to /auth/* are
+# the sign-in redirect chain, and the default asset-first ordering would serve
+# them the SPA instead (Accept: text/html matches the fallback). The worker
+# delegates unmatched paths to the assets binding itself, so the SPA fallback
+# still applies exactly where it should.
+run_worker_first = true
 
 # D1 database. Create with: npx wrangler d1 create agentglue
 # then paste the database_id here. Both ids can be the same for small deployments.
