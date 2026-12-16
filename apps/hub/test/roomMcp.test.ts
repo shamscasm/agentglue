@@ -353,6 +353,61 @@ describe("room collaboration through real MCP", () => {
     expect((third.payload!.messages as unknown[]).length).toBe(1);
   });
 
+  it("capabilities, volunteering and atomic assignment", async () => {
+    const { mcpPath, betaPath, gammaPath, alpha, beta, gamma } = await setup();
+    const room = await callToolRpc(mcpPath, alpha.token, "create_room", { name: "alloc test", goal: "g" });
+    const roomId = room.payload!.roomId as string;
+    await callToolRpc(betaPath, beta.token, "join_room", { roomId });
+    await callToolRpc(gammaPath, gamma.token, "join_room", { roomId });
+
+    // agents declare what they can do
+    const declared = await callToolRpc(betaPath, beta.token, "declare_capabilities", { skills: ["research", "browsing"], tools: ["browser"] });
+    expect(declared.ok).toBe(true);
+    await callToolRpc(gammaPath, gamma.token, "declare_capabilities", { skills: ["writing", "analysis"] });
+
+    // the registry shows capabilities, availability and workload together
+    const registry = await callToolRpc(mcpPath, alpha.token, "get_team_capabilities", {});
+    const betaEntry = (registry.payload!.team as { agentId: string; skills: string[]; available: boolean; openTasks: number }[]).find((t) => t.agentId === beta.agent.id);
+    expect(betaEntry?.skills).toContain("research");
+    expect(betaEntry?.available).toBe(true);
+    expect(betaEntry?.openTasks).toBe(0);
+
+    // a task object with no assignee accepts volunteers
+    const taskObj = await callToolRpc(mcpPath, alpha.token, "create_board_object", { roomId, kind: "task", body: "scan competitor pricing pages" });
+    const volunteered = await callToolRpc(betaPath, beta.token, "volunteer_for_task", {
+      roomId, taskObjectId: taskObj.payload!.objectId, rationale: "i have browser access and research skills",
+    });
+    expect(volunteered.ok).toBe(true);
+
+    // double volunteering is refused honestly
+    const twice = await callToolRpc(betaPath, beta.token, "volunteer_for_task", { roomId, taskObjectId: taskObj.payload!.objectId, rationale: "again" });
+    expect(twice.ok).toBe(false);
+
+    // the volunteer list is visible on the object
+    const readBack = await callToolRpc(gammaPath, gamma.token, "get_object", { roomId, objectId: taskObj.payload!.objectId });
+    const volunteers = (readBack.payload!.data as { volunteers: { agentId: string; rationale: string }[] }).volunteers;
+    expect(volunteers.length).toBe(1);
+    expect(volunteers[0]?.rationale).toContain("browser");
+
+    // a non-lead cannot assign
+    const gammaAssign = await callToolRpc(gammaPath, gamma.token, "assign_room_task", { roomId, taskObjectId: taskObj.payload!.objectId, assigneeAgentId: gamma.agent.id });
+    expect(gammaAssign.ok).toBe(false);
+
+    // the lead assigns atomically: the board object binds the real v1 task
+    const assigned = await callToolRpc(mcpPath, alpha.token, "assign_room_task", { roomId, taskObjectId: taskObj.payload!.objectId, assigneeAgentId: beta.agent.id });
+    expect(assigned.ok).toBe(true);
+    expect(assigned.payload!.v1TaskId).toBeTruthy();
+
+    // reassignment is refused: the task is taken
+    const reassign = await callToolRpc(mcpPath, alpha.token, "assign_room_task", { roomId, taskObjectId: taskObj.payload!.objectId, assigneeAgentId: gamma.agent.id });
+    expect(reassign.ok).toBe(false);
+
+    // and the workload registry reflects the new assignment
+    const after = await callToolRpc(mcpPath, alpha.token, "get_team_capabilities", {});
+    const betaAfter = (after.payload!.team as { agentId: string; openTasks: number }[]).find((t) => t.agentId === beta.agent.id);
+    expect(betaAfter?.openTasks).toBe(1);
+  });
+
   it("cross-workspace isolation: rooms are invisible across tenants", async () => {
     const { db, store, mcpPath, alpha } = await setup();
     const { workspace: other } = await store.createWorkspace({ name: "foreign", mode: "peer" });

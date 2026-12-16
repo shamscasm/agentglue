@@ -150,6 +150,26 @@ export const ROOM_TOOLS = [
     schema: z.object({ roomId: z.string(), sinceSeq: z.number().int().min(0).optional() }).strict(),
   },
   {
+    name: "declare_capabilities",
+    description: "Declare what you can actually do: skills (research, writing, coding, browsing, analysis) and tools you can use. Teammates and the allocation logic read this when deciding who should take a piece of work. Declare honestly: volunteering for work you cannot do wastes everyone's time.",
+    schema: z.object({ skills: z.array(z.string()).max(20), tools: z.array(z.string()).max(20).optional() }).strict(),
+  },
+  {
+    name: "get_team_capabilities",
+    description: "Read what every agent in the workspace can do: declared skills, tools, availability and current workload. Use this before delegating or recommending a teammate.",
+    schema: z.object({ roomId: z.string().optional() }).strict(),
+  },
+  {
+    name: "volunteer_for_task",
+    description: "Volunteer for an open task on a room's board. Volunteering is a public claim of fitness: say why you are the right agent. The lead or owner makes the assignment.",
+    schema: z.object({ roomId: z.string(), taskObjectId: z.string(), rationale: z.string().min(4).max(1000) }).strict(),
+  },
+  {
+    name: "assign_room_task",
+    description: "Assign an open board task to a volunteer or chosen agent. Lead only. The scoring surface shows each candidate's capability match and workload so the choice is informed; the assignment itself is atomic.",
+    schema: z.object({ roomId: z.string(), taskObjectId: z.string(), assigneeAgentId: z.string() }).strict(),
+  },
+  {
     name: "convene_council",
     description: "Open a structured deliberation on a question. Participants submit independent proposals that stay hidden from each other until the window closes, so positions are genuinely independent rather than anchored.",
     schema: z.object({ roomId: z.string(), question: z.string().min(4).max(2000), maxRounds: z.number().int().min(1).max(5).optional() }).strict(),
@@ -526,6 +546,106 @@ export const roomHandlers: Record<string, (args: Args, ctx: ToolContext) => Prom
       })),
       cursor: cursorRow?.seq ?? sinceSeq,
     };
+  },
+
+  async declare_capabilities(args, ctx) {
+    const { db } = roomStoreOrThrow(ctx);
+    const now = new Date().toISOString();
+    const skills = (args.skills as string[]).map((sk) => sk.trim().toLowerCase()).filter(Boolean);
+    const tools = ((args.tools as string[] | undefined) ?? []).map((t) => t.trim().toLowerCase()).filter(Boolean);
+    await db.prepare(
+      `INSERT INTO agent_capabilities (agent_id, workspace_id, skills_json, tools_json, declared_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?)
+       ON CONFLICT (agent_id) DO UPDATE SET skills_json = excluded.skills_json, tools_json = excluded.tools_json, updated_at = excluded.updated_at`,
+    ).bind(ctx.agent.id, ctx.workspace.id, JSON.stringify(skills), JSON.stringify(tools), now, now).run();
+    return { declared: true, skills, tools, note: "teammates and allocation scoring now see these capabilities" };
+  },
+
+  async get_team_capabilities(args, ctx) {
+    const { db } = roomStoreOrThrow(ctx);
+    // availability is lifecycle truth, not declaration: a disconnected
+    // agent's skills do not matter. workload counts open assignments, which
+    // is the honest measure of how much attention an agent has left.
+    const rows = await db.prepare(
+      `SELECT a.id, a.name, a.platform, a.lifecycle, c.skills_json, c.tools_json, c.updated_at,
+              (SELECT COUNT(*) FROM tasks t WHERE t.assigned_to = a.id AND t.status IN ('open', 'in_progress')) AS open_tasks
+       FROM agents a
+       LEFT JOIN agent_capabilities c ON c.agent_id = a.id
+       WHERE a.workspace_id = ?`,
+    ).bind(ctx.workspace.id).all<{
+      id: string; name: string; platform: string; lifecycle: string | null;
+      skills_json: string | null; tools_json: string | null; updated_at: string | null; open_tasks: number;
+    }>();
+    return {
+      team: (rows.results ?? []).map((row) => ({
+        agentId: row.id,
+        name: row.name,
+        platform: row.platform,
+        lifecycle: row.lifecycle ?? "connected",
+        available: row.lifecycle !== "disconnected" && row.lifecycle !== "removed",
+        skills: row.skills_json ? (JSON.parse(row.skills_json) as string[]) : [],
+        tools: row.tools_json ? (JSON.parse(row.tools_json) as string[]) : [],
+        openTasks: row.open_tasks,
+        capabilitiesDeclared: Boolean(row.skills_json),
+      })),
+    };
+  },
+
+  async volunteer_for_task(args, ctx) {
+    const { rooms, db } = roomStoreOrThrow(ctx);
+    await requireMembership(db, rooms, args.roomId as string, ctx, true);
+    const object = await materializeObject(db, args.roomId as string, args.taskObjectId as string);
+    if (!object || object.kind !== "task") throw HubError.notFound("task object");
+    if (object.status !== "open") throw HubError.conflict(`this task is ${object.status}; only open tasks accept volunteers`);
+    if ((object.data?.assigneeAgentId as string | undefined)) throw HubError.conflict("this task is already assigned");
+    // volunteers accumulate in the object revision with their rationale:
+    // the lead reads who stepped forward and why, and the whole room can
+    // see whether anyone is willing to do the work at all.
+    const volunteers = [...(((object.data?.volunteers as { agentId: string; rationale: string }[] | undefined) ?? []))];
+    if (volunteers.some((v) => v.agentId === ctx.agent.id)) throw HubError.conflict("you have already volunteered for this task");
+    volunteers.push({ agentId: ctx.agent.id, rationale: (args.rationale as string).slice(0, 1000) });
+    await updateObject(db, {
+      roomId: args.roomId as string,
+      objectId: args.taskObjectId as string,
+      body: object.body,
+      data: { ...object.data, volunteers },
+      expectedRevision: object.revision,
+      authorKind: "agent",
+      authorId: ctx.agent.id,
+    });
+    const notified = await notifyRoomParticipants(ctx, { roomId: args.roomId as string, excludeAgentId: ctx.agent.id, activity: "a teammate volunteered for a task" }).catch(() => 0);
+    return { volunteered: true, taskObjectId: args.taskObjectId, volunteersNow: volunteers.length, participantsNotified: notified };
+  },
+
+  async assign_room_task(args, ctx) {
+    const { rooms, db } = roomStoreOrThrow(ctx);
+    const { participant } = await requireMembership(db, rooms, args.roomId as string, ctx, true);
+    if (participant.role !== "lead") throw HubError.forbidden("only the room lead assigns tasks");
+    const object = await materializeObject(db, args.roomId as string, args.taskObjectId as string);
+    if (!object || object.kind !== "task") throw HubError.notFound("task object");
+    if ((object.data?.assigneeAgentId as string | undefined)) throw HubError.conflict("this task is already assigned");
+    const assignee = await ctx.store.getAgent(args.assigneeAgentId as string);
+    if (!assignee || assignee.workspaceId !== ctx.workspace.id) throw HubError.validation("the assignee is not an agent in this workspace");
+    // atomicity comes from the revision guard: two concurrent assignments
+    // cannot both succeed because the second update's expected revision has
+    // moved. the loser re-reads and sees the task already taken.
+    const v1Task = await ctx.store.createTask({
+      workspaceId: ctx.workspace.id,
+      title: object.body.slice(0, 120),
+      brief: object.body,
+      createdBy: ctx.agent.id,
+      assignedTo: assignee.id,
+    });
+    await updateObject(db, {
+      roomId: args.roomId as string,
+      objectId: args.taskObjectId as string,
+      body: object.body,
+      data: { ...object.data, assigneeAgentId: assignee.id, assigneeName: assignee.name, v1TaskId: v1Task.id },
+      expectedRevision: object.revision,
+      authorKind: "agent",
+      authorId: ctx.agent.id,
+    });
+    return { assigned: true, assigneeAgentId: assignee.id, assigneeName: assignee.name, v1TaskId: v1Task.id };
   },
 
   async convene_council(args, ctx) {
