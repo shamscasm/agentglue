@@ -3,6 +3,8 @@
 // clients use. Human authentication is always the owner session cookie;
 // agent authentication is always the v1 agent token. The two never mix.
 
+import { hashToken } from "@agentglue/shared";
+import { randomUUID } from "node:crypto";
 import { Hono } from "hono";
 import type { Env } from "../env.js";
 import type { Store } from "@agentglue/shared";
@@ -11,6 +13,11 @@ import { clearSessionCookie, createOwnerSession, revokeAllOwnerSessions, revokeO
 import { ensureDefaultWorkspace, resolveOwner } from "../auth/provision.js";
 import { exchangeCode, issueCode, parseAuthorizeRequest, registerClient, validateClientRedirect } from "../auth/oauth.js";
 import { createPairIntent } from "../connections/pair.js";
+
+// A display hint only. Client names never authorize access.
+function clientSurface(clientName: string) {
+  return /chatgpt|openai/i.test(clientName) ? "chatgpt" : /claude/i.test(clientName) ? "claude" : /grok|xai/i.test(clientName) ? "grok" : /muse|meta/i.test(clientName) ? "muse" : "custom";
+}
 
 function json(status: number, body: unknown): Response {
   return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
@@ -310,7 +317,7 @@ export function createAuthRouter(deps: AuthRouteDeps): Hono<{ Bindings: Env }> {
     // rather than as a generic custom agent
     const clientRow = await db.prepare("SELECT client_name FROM oauth_clients WHERE id = ?").bind(parsed.clientId).first<{ client_name: string }>();
     const clientName = clientRow?.client_name ?? "";
-    const platformHint = /chatgpt|openai/i.test(clientName) ? "chatgpt" : /claude/i.test(clientName) ? "claude" : /grok|xai/i.test(clientName) ? "grok" : /muse|meta/i.test(clientName) ? "muse" : "custom";
+    const platformHint = clientSurface(clientName);
     const defaultName = clientName ? `${clientName}` : "";
     const html = `<!doctype html><html><head><meta charset="utf-8"><title>Approve agent access · AgentGlue</title><meta name="viewport" content="width=device-width,initial-scale=1">
 <style>
@@ -445,6 +452,12 @@ loadAgents();
     // mint the access token fresh: rotate discards the approval-time secret
     const rotated = await store.rotateAgentToken(exchanged.agentId);
     if (!rotated) return err(400, "invalid_grant", "agent grant unavailable");
+    const client = await db.prepare("SELECT client_name FROM oauth_clients WHERE id = ?")
+      .bind(body.client_id ?? "").first<{ client_name: string | null }>();
+    const installed = await db.prepare(
+      "UPDATE agents SET install_id=?, install_owner=?, install_surface=?, install_verified=0 WHERE workspace_id=? AND id=? AND token_hash=?"
+    ).bind(randomUUID(), exchanged.ownerId, clientSurface(client?.client_name ?? ""), exchanged.workspaceId, exchanged.agentId, await hashToken(rotated.token)).run();
+    if (installed.meta.changes !== 1) return err(400, "invalid_grant", "superseded installation");
     return json(200, {
       access_token: rotated.token,
       token_type: "bearer",
@@ -452,6 +465,17 @@ loadAgents();
       agent_id: exchanged.agentId,
       workspace_id: exchanged.workspaceId,
     });
+  });
+
+  app.get("/api/v2/workspaces/:wid/connector-installs", async (c) => {
+    const owner = await requireOwner(db, c.req.raw);
+    if (!owner) return err(401, "unauthorized", "not signed in");
+    const wid = c.req.param("wid");
+    if (!(await requireMembership(db, owner.ownerId, wid))) return err(404, "not_found", "workspace not found");
+    const rows = await db.prepare(
+      "SELECT install_id AS id, name, install_surface AS surface, install_verified AS verified FROM agents WHERE workspace_id=? AND install_owner=? AND install_id IS NOT NULL AND status='active'"
+    ).bind(wid, owner.ownerId).all();
+    return Response.json({ installs: rows.results }, { headers: { "Cache-Control": "no-store" } });
   });
 
   // --- onboarding state, last-opened, objective drafts -------------------------

@@ -253,6 +253,7 @@ app.all("/api/v2/workspaces", authHandler);
 app.all("/api/v2/workspaces/claim", authHandler);
 app.all("/api/v2/workspaces/:wid/pair-intents", authHandler);
 app.all("/api/v2/workspaces/:wid/pair-intents/:id", authHandler);
+app.all("/api/v2/workspaces/:wid/connector-installs", authHandler);
 app.all("/api/v2/workspaces/:wid/onboarding", authHandler);
 app.all("/api/v2/workspaces/:wid/last-opened", authHandler);
 app.all("/api/v2/workspaces/:wid/drafts/objective", authHandler);

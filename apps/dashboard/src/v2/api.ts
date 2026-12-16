@@ -73,7 +73,8 @@ export const v2 = {
     }),
   lastOpened: (wid: string) =>
     request(`/api/v2/workspaces/${wid}/last-opened`, { method: "PUT" }),
-  connections: (wid: string) => request<{ connections: ConnectionStatus[] }>(`/api/v2/workspaces/${wid}/connections`),
+  installs: (wid: string) => request<{ installs: { id: string; name: string; surface: string; verified: number }[] }>(`/api/v2/workspaces/${wid}/connector-installs`),
+  connections: (wid: string, key?: string | null) => request<{ connections: ConnectionStatus[] }>(`/api/v2/workspaces/${wid}/connections`, {}, key),
   probe: (wid: string, fromConnectionId: string, toConnectionId: string) =>
     request<{ probe: { id: string } }>(`/api/v2/workspaces/${wid}/probes`, {
       method: "POST",

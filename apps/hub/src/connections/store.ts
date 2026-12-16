@@ -108,14 +108,15 @@ export function createConnectionStore(db: D1Database) {
         .run();
     },
 
-    async markToolUse(agentId: string, at: string): Promise<void> {
-      await db.prepare("UPDATE connections SET last_tool_at = ? WHERE agent_id = ? AND state != 'revoked'").bind(at, agentId).run();
+    async markToolUse(agentId: string, at: string, tokenHash?: string): Promise<void> {
+      await db.prepare("UPDATE connections SET last_tool_at = ? WHERE agent_id = ? AND state != 'revoked' AND (? IS NULL OR EXISTS (SELECT 1 FROM agents WHERE id = connections.agent_id AND token_hash = ?))")
+        .bind(at, agentId, tokenHash ?? null, tokenHash ?? null).run();
     },
 
-    async markInboxCheck(agentId: string, at: string): Promise<void> {
+    async markInboxCheck(agentId: string, at: string, tokenHash?: string): Promise<void> {
       await db
-        .prepare("UPDATE connections SET last_tool_at = ?, last_inbox_at = ? WHERE agent_id = ? AND state != 'revoked'")
-        .bind(at, at, agentId)
+        .prepare("UPDATE connections SET last_tool_at = ?, last_inbox_at = ? WHERE agent_id = ? AND state != 'revoked' AND (? IS NULL OR EXISTS (SELECT 1 FROM agents WHERE id = connections.agent_id AND token_hash = ?))")
+        .bind(at, at, agentId, tokenHash ?? null, tokenHash ?? null)
         .run();
     },
 
