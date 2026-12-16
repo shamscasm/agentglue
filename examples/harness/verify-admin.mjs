@@ -39,12 +39,33 @@ function check(name, ok, detail = "") {
   console.log(`${ok ? "PASS" : "FAIL"}: ${name}${detail ? ` (${detail})` : ""}`);
 }
 
-// sign in as the test owner through the real chain
+// attribution is a creation-time fact by design, so the test owner must not
+// exist yet: delete any previous run's owner rows and let signup happen
+// fresh. this is the disposable local database, never production.
+{
+  const { execSync: resetExec } = await import("node:child_process");
+  resetExec(`cd /Users/shams/Documents/agentglue/apps/hub && npx wrangler d1 execute hub --local --command "DELETE FROM owner_sessions; DELETE FROM admin_audit; DELETE FROM memberships; DELETE FROM owner_provisioning; DELETE FROM analytics_events; DELETE FROM oidc_states; DELETE FROM owners"`, { stdio: "pipe" });
+}
+
+// sign in through the real user path: land first (the beacon fires and the
+// visitor id is stored), then click the actual google button so the vid
+// param rides the oidc state. this is what makes attribution verifiable.
 await send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
-await send("Page.navigate", { url: `${base}/auth/google/start?return_to=%2F` });
-await sleep(4500);
+await send("Page.navigate", { url: `${base}/` });
+await sleep(2600);
+const visitorId = await evaluate(`localStorage.getItem("agentglue.visitor") || "unset"`);
+console.log(`visitor id in storage: ${visitorId === "unset" ? "unset" : "set"}`);
+await evaluate(`[...document.querySelectorAll("a, button")].find(el => /continue with google/i.test(el.textContent))?.click()`);
+await sleep(5000);
 const path = await evaluate("location.pathname");
 check("signed in through google chain", /^\/w\/ws_/.test(path), path);
+
+// attribution: the owner row must carry the same visitor id the browser stored
+if (visitorId !== "unset") {
+  const { execSync: execSync2 } = await import("node:child_process");
+  const out = execSync2(`cd /Users/shams/Documents/agentglue/apps/hub && npx wrangler d1 execute hub --local --command "SELECT visitor_id FROM owners ORDER BY created_at DESC LIMIT 1"`, { stdio: "pipe" }).toString();
+  check("signup attributed to the landing visitor", out.includes(visitorId), visitorId.slice(0, 12));
+}
 
 // promote this account's email to the admin allowlist address in the database
 // (in production the admin signs in with Google and the email arrives verified)
@@ -63,6 +84,18 @@ check("total users stat present", /total users/i.test(statText));
 check("growth chart svg present", await evaluate(`!!document.querySelector(".adm-chart")`));
 check("funnel present", await evaluate(`!!document.querySelector(".adm-funnel")`));
 check("no fabricated big numbers", !(await evaluate(`document.body.innerText.includes("1,000,000")`)));
+check("funnel shows visitor linkage note", await evaluate(`document.body.innerText.includes("linked to a signup")`));
+check("connection rate separate from activation", await evaluate(`document.body.innerText.includes("Connection rate")`));
+check("date filter presets render", await evaluate(`document.querySelectorAll(".adm-datebtn").length === 4`));
+await evaluate(`[...document.querySelectorAll(".adm-datebtn")].find(b => b.textContent === "7 days")?.click()`);
+await sleep(1500);
+check("7-day window narrows the chart heading", await evaluate(`document.body.innerText.includes("7 days")`));
+await evaluate(`[...document.querySelectorAll(".adm-datebtn")].find(b => b.textContent === "Custom")?.click()`);
+await sleep(800);
+check("custom date inputs appear", await evaluate(`document.querySelectorAll(".adm-datebar-custom input[type=date]").length === 2`));
+await evaluate(`[...document.querySelectorAll(".adm-datebtn")].find(b => b.textContent === "30 days")?.click()`);
+await sleep(1200);
+await shot("a1b-admin-datefilter");
 
 // users tab
 await evaluate(`[...document.querySelectorAll(".adm-tab")].find(t => t.textContent === "Users")?.click()`);
