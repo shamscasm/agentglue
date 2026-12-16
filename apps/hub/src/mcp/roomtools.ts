@@ -185,6 +185,11 @@ export const ROOM_TOOLS = [
     schema: z.object({ roomId: z.string(), goal: z.string().min(4).max(4000), rationale: z.string().max(1000).optional() }).strict(),
   },
   {
+    name: "get_assignment_candidates",
+    description: "Score the workspace's agents as candidates for a board task. The ranking is deterministic and explained: capability match against the task text, current workload, availability, and whether the agent volunteered. Use it before assigning.",
+    schema: z.object({ roomId: z.string(), taskObjectId: z.string() }).strict(),
+  },
+  {
     name: "convene_council",
     description: "Open a structured deliberation on a question. Participants submit independent proposals that stay hidden from each other until the window closes, so positions are genuinely independent rather than anchored.",
     schema: z.object({ roomId: z.string(), question: z.string().min(4).max(2000), maxRounds: z.number().int().min(1).max(5).optional() }).strict(),
@@ -844,6 +849,60 @@ export const roomHandlers: Record<string, (args: Args, ctx: ToolContext) => Prom
       openTasksNowStale: staleTasks,
       preserved: board.length - affected.size - 1,
       participantsNotified: notified,
+    };
+  },
+
+  async get_assignment_candidates(args, ctx) {
+    const { rooms, db } = roomStoreOrThrow(ctx);
+    await requireMembership(db, rooms, args.roomId as string, ctx, false);
+    const object = await materializeObject(db, args.roomId as string, args.taskObjectId as string);
+    if (!object || object.kind !== "task") throw HubError.notFound("task object");
+    const registry = await roomHandlers.get_team_capabilities!({ roomId: args.roomId as string }, ctx) as { team: {
+      agentId: string; name: string; platform: string; available: boolean; skills: string[]; tools: string[]; openTasks: number; lifecycle: string;
+    }[] };
+    const volunteers = ((object.data?.volunteers as { agentId: string; rationale: string }[] | undefined) ?? []);
+    const taskWords = object.body.toLowerCase().split(/\W+/).filter((w) => w.length > 3);
+    // scoring is deterministic and every point is explained: an agent can
+    // see exactly why it ranked where it did, and the lead can defend the
+    // assignment to the room. no hidden model judgment anywhere in the path.
+    const candidates = registry.team.map((member) => {
+      const reasons: string[] = [];
+      let score = 0;
+      if (!member.available) {
+        return { ...member, score: -100, eligible: false, reasons: [`unavailable: ${member.lifecycle}`] };
+      }
+      const matchedSkills = member.skills.filter((skill) => taskWords.some((w) => skill.includes(w) || w.includes(skill)));
+      if (matchedSkills.length > 0) {
+        score += matchedSkills.length * 10;
+        reasons.push(`skill match: ${matchedSkills.join(", ")}`);
+      }
+      const volunteer = volunteers.find((v) => v.agentId === member.agentId);
+      if (volunteer) {
+        score += 15;
+        reasons.push("volunteered");
+      }
+      if (member.openTasks === 0) {
+        score += 8;
+        reasons.push("no open work");
+      } else if (member.openTasks <= 2) {
+        score += 3;
+        reasons.push(`light load (${member.openTasks} open)`);
+      } else {
+        score -= member.openTasks * 2;
+        reasons.push(`busy (${member.openTasks} open)`);
+      }
+      if (member.skills.length === 0) {
+        score -= 5;
+        reasons.push("no capabilities declared");
+      }
+      return { ...member, score, eligible: true, reasons, volunteerRationale: volunteer?.rationale ?? null };
+    });
+    candidates.sort((a, b) => b.score - a.score);
+    return {
+      taskObjectId: args.taskObjectId as string,
+      alreadyAssigned: (object.data?.assigneeAgentId as string | undefined) ?? null,
+      candidates,
+      note: "scores are deterministic: skill match +10 each, volunteering +15, light workload up to +8, heavy load negative. eligibility excludes disconnected and removed agents.",
     };
   },
 

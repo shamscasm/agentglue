@@ -466,7 +466,7 @@ describe("room collaboration through real MCP", () => {
     // the dependency chain is flagged: the task depends on the goal, and
     // evidence supporting the task is downstream of the change
     const after = await callToolRpc(mcpPath, alpha.token, "get_room_state", { roomId });
-    const objects = after.payload!.objects as { objectId: string; body: string; data: { needsReview?: boolean } }[];
+    const objects = after.payload!.objects as { objectId: string; kind: string; body: string; data: { needsReview?: boolean } }[];
     const taskAfter = objects.find((o) => o.objectId === task.payload!.objectId)!;
     const evidenceAfter = objects.find((o) => o.objectId === evidence.payload!.objectId)!;
     const unrelatedAfter = objects.find((o) => o.objectId === unrelated.payload!.objectId)!;
@@ -482,6 +482,35 @@ describe("room collaboration through real MCP", () => {
     // non-leads cannot revise the goal
     const forbidden = await callToolRpc(betaPath, beta.token, "revise_goal", { roomId, goal: "beta's rewrite" });
     expect(forbidden.ok).toBe(false);
+  });
+
+  it("assignment candidates: deterministic explained scoring", async () => {
+    const { mcpPath, betaPath, gammaPath, alpha, beta, gamma } = await setup();
+    const room = await callToolRpc(mcpPath, alpha.token, "create_room", { name: "scoring", goal: "g" });
+    const roomId = room.payload!.roomId as string;
+    await callToolRpc(betaPath, beta.token, "join_room", { roomId });
+    await callToolRpc(gammaPath, gamma.token, "join_room", { roomId });
+    await callToolRpc(betaPath, beta.token, "declare_capabilities", { skills: ["research", "scanning"] });
+    await callToolRpc(gammaPath, gamma.token, "declare_capabilities", { skills: ["writing"] });
+
+    const taskObj = await callToolRpc(mcpPath, alpha.token, "create_board_object", { roomId, kind: "task", body: "scanning competitor pricing research" });
+    await callToolRpc(betaPath, beta.token, "volunteer_for_task", { roomId, taskObjectId: taskObj.payload!.objectId, rationale: "research is my skill" });
+
+    const scored = await callToolRpc(mcpPath, alpha.token, "get_assignment_candidates", { roomId, taskObjectId: taskObj.payload!.objectId });
+    expect(scored.ok).toBe(true);
+    const candidates = scored.payload!.candidates as { agentId: string; score: number; eligible: boolean; reasons: string[] }[];
+    const betaScore = candidates.find((c) => c.agentId === beta.agent.id)!;
+    const gammaScore = candidates.find((c) => c.agentId === gamma.agent.id)!;
+    // beta: skill matches + volunteering beats gamma's writing-only profile
+    expect(betaScore.score).toBeGreaterThan(gammaScore.score);
+    expect(betaScore.reasons.join(" ")).toContain("volunteered");
+    expect(betaScore.reasons.join(" ")).toContain("skill match");
+    // every candidate carries its explanation
+    expect(candidates.every((c) => c.reasons.length > 0)).toBe(true);
+    // ordering is by score descending
+    for (let i = 1; i < candidates.length; i += 1) {
+      expect(candidates[i - 1]!.score).toBeGreaterThanOrEqual(candidates[i]!.score);
+    }
   });
 
   it("cross-workspace isolation: rooms are invisible across tenants", async () => {
