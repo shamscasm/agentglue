@@ -162,7 +162,8 @@ not a hook failure. Nothing to fix.
 | Conversation loop | 9/9 room tests | roomMcp.test.ts |
 | Volunteering and assignment | roomMcp.test.ts | roomMcp.test.ts |
 | Scoped context and cascades | 11/11 room tests | roomMcp.test.ts |
-| Coordinator sweep | 3/3 tests | coordinator.test.ts |
+| Coordinator sweep | 9/9 tests incl. deadlines, unblocking, runtime | coordinator.test.ts |
+| Webhook completion loop | transition exactly once, no self-noise | events.test.ts |
 | Workspace deletion | 25/25 conformance tests | store-d1.test.ts |
 | Live activity stream | 10/10 browser + 2/2 mobile | verify-activity-stream.mjs |
 | Owner event feed | auth.test.ts incremental/scoped | auth.test.ts |
