@@ -14,17 +14,19 @@ export function Overview({
   page,
   onConnect,
   onChanged,
+  onboardingSlot,
 }: {
   workspaceId: string;
   workspaceName: string;
   data: WorkspaceData;
   legacyKey: string | null;
   page: Page;
-  onConnect: () => void;
+  onConnect: (platform?: string) => void;
   onChanged: () => void;
+  onboardingSlot?: React.ReactNode;
 }) {
   if (page === "missions") return <Missions data={data} workspaceId={workspaceId} legacyKey={legacyKey} />;
-  return <Home workspaceId={workspaceId} workspaceName={workspaceName} data={data} legacyKey={legacyKey} onConnect={onConnect} onChanged={onChanged} />;
+  return <Home workspaceId={workspaceId} workspaceName={workspaceName} data={data} legacyKey={legacyKey} onConnect={onConnect} onChanged={onChanged} onboardingSlot={onboardingSlot} />;
 }
 
 function Home({
@@ -34,13 +36,15 @@ function Home({
   legacyKey,
   onConnect,
   onChanged,
+  onboardingSlot,
 }: {
   workspaceId: string;
   workspaceName: string;
   data: WorkspaceData;
   legacyKey: string | null;
-  onConnect: () => void;
+  onConnect: (platform?: string) => void;
   onChanged: () => void;
+  onboardingSlot?: React.ReactNode;
 }) {
   const [objective, setObjective] = useState("");
   const [draftRevision, setDraftRevision] = useState(0);
@@ -147,23 +151,25 @@ function Home({
           })}
         </div>
       ) : null}
-      <div className="v2-paper">
-        {hasAgents ? (
-          <>
-            <h2>Your team is ready</h2>
-            <p>Give your team a goal above, or review what they are working on.</p>
-            <TeamActivity data={data} />
-          </>
-        ) : (
-          <>
-            <h2>Which assistant do you already use?</h2>
-            <p>Choose an app and we will guide you through the rest. It usually takes a minute.</p>
-            <button className="v2-primary" onClick={onConnect}>
-              Connect agent
-            </button>
-          </>
-        )}
-      </div>
+      {onboardingSlot ?? (
+        <div className="v2-paper">
+          {hasAgents ? (
+            <>
+              <h2>Your team is ready</h2>
+              <p>Give your team a goal above, or review what they are working on.</p>
+              <TeamActivity data={data} />
+            </>
+          ) : (
+            <>
+              <h2>Which assistant do you already use?</h2>
+              <p>Choose an app and we will guide you through the rest. It usually takes a minute.</p>
+              <button className="v2-primary" onClick={() => onConnect()}>
+                Connect agent
+              </button>
+            </>
+          )}
+        </div>
+      )}
     </>
   );
 }

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { v2, type CloudSession } from "./api.js";
+import { LegacyClaim } from "./Onboarding.js";
 
 // Workspace switching and sign-out. Cloud workspaces come from the membership
 // list; the active choice is a navigation hint only, never an auth decision.
@@ -78,6 +79,7 @@ export function WorkspaceMenu({
           </button>
         )
       ) : null}
+      {session ? <LegacyClaim onClaimed={(id) => onChoose(id)} /> : null}
       <p style={{ marginTop: 16 }}>Signing out leaves approved schedules running. Your work stays saved in the cloud.</p>
       <button
         className="v2-act"

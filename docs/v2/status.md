@@ -16,7 +16,7 @@ Legend: DONE = implemented and locally verified, WIP = in progress, BLOCKED = ex
 | 04 No-key onboarding | DONE | 241/241 tests; live smoke pass on test worker: test-IdP sign-in provisions owner+workspace+session, OAuth-lite register/approve/exchange mints working agent token, pairing code+challenge+echo verifies over real MCP, logout revokes; state single-use, concurrent provisioning converges, foreign workspace approval refused, wrong key never claims |
 | 04A Cloud accounts | DONE | 249/249 tests; live cloud smoke pass: session works on legacy API (migration bridge), foreign tenant 404 with no existence leak, anonymous creation guard verified both modes; cross-tenant suite covers connections, probes, onboarding, drafts, last-opened, lists, claims; cloud workspaces use sentinel hashes so legacy keys can never verify; drafts revision fencing proven |
 | 05 Dashboard | DONE (first pass) | Shell live with sky system: rail, hero composer, people tiles, paper routes (Overview/Missions/Reviews/Agents), pairing wizard end to end; PAIRING E2E PASS live over real MCP (intent, challenge echo, verified state); thread viewer preserves v1 reply flows; mobile rail verified at 390px; workspace switching with last-opened hints |
-| 05A First run | PENDING | |
+| 05A First run | DONE | 250/250 tests; ONBOARDING E2E PASS (dismissal survives sign-out and re-sign-in cross-device); 05A E2E PASS: legacy claim exactly-once, double claim by second owner 409, legacy keys stay valid post-claim; fresh-owner welcome flow verified visually with real fresh account |
 | 06 Real clients | PENDING | |
 | 07 Local sessions | PENDING | |
 | 08 Missions | PENDING | |
@@ -105,3 +105,8 @@ Tracking rows for these appear inside tickets 03 through 09 rather than as separ
 - commands: capture-shell.mjs routes, pairing-e2e.mjs, vite build
 - evidence: approved comp values implemented as shell.css design system; cloud session bootstrap with legacy key migration bridge; no secrets in localStorage for cloud accounts; objective drafts autosave server-side with revision fencing
 - risks: missions are v1 tasks view until ticket 08 lands the mission model; owner display names not yet captured from IdP profiles
+
+### ticket 05A, 16 Dec 2026
+- commands: onboarding-e2e.mjs, fresh-user capture, vitest run (250/250)
+- evidence: server-side onboarding state machine (welcome, skip, resume, complete) with cross-device persistence; legacy claim migration path; stale-data-on-switch fixed by clearing workspace data on tenant change; real bug found and fixed (double claim co-ownership hole)
+- risks: consent copy is minimal; handoff test onboarding step currently routes to the agents page rather than a guided probe dialog

@@ -28,12 +28,14 @@ export function ConnectFlow({
   workspaceId,
   legacyKey,
   cloud,
+  presetPlatform,
   onClose,
   onConnected,
 }: {
   workspaceId: string;
   legacyKey: string | null;
   cloud: boolean;
+  presetPlatform?: string | null;
   onClose: () => void;
   onConnected: () => void;
 }) {
@@ -48,6 +50,15 @@ export function ConnectFlow({
       if (pollRef.current) window.clearInterval(pollRef.current);
     };
   }, []);
+
+  const presetRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (presetPlatform && presetRef.current !== presetPlatform) {
+      presetRef.current = presetPlatform;
+      void startPairing(presetPlatform);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [presetPlatform]);
 
   const stopPolling = () => {
     if (pollRef.current) {

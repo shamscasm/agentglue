@@ -182,6 +182,34 @@ describe("cross-tenant isolation", () => {
   });
 });
 
+describe("legacy claim exactly-once migration", () => {
+  it("a second owner holding the same key cannot co-claim", async () => {
+    const h = setup();
+    const legacy = await h.store.createWorkspace({ name: "claimed-once", mode: "peer" });
+    const claimAs = async (subject: string) => {
+      const cookie = (await signIn(h.auth, h.env, subject)).cookie;
+      return h.auth.fetch(
+        new Request(`${BASE}/api/v2/workspaces/claim`, {
+          method: "POST",
+          headers: { cookie, "content-type": "application/json" },
+          body: JSON.stringify({ workspaceId: legacy.workspace.id, ownerKey: legacy.ownerKey }),
+        }),
+        h.env,
+        {} as never,
+      );
+    };
+    const subject = `claim-first-${Date.now()}`;
+    const first = await claimAs(subject);
+    expect(first.status).toBe(200);
+    // a different owner holding the same key cannot co-claim
+    const second = await claimAs(`claim-second-${Date.now()}`);
+    expect(second.status).toBe(409);
+    // the same owner retrying also conflicts: migration happens exactly once
+    const again = await claimAs(subject);
+    expect(again.status).toBe(409);
+  });
+});
+
 describe("drafts revision fencing", () => {
   it("stale revisions conflict instead of clobbering", async () => {
     const h = setup();

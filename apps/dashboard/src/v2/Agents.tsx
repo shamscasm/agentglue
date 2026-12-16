@@ -19,7 +19,7 @@ export function Agents({
   data: WorkspaceData;
   legacyKey: string | null;
   cloud: boolean;
-  onConnect: () => void;
+  onConnect: (platform?: string) => void;
   onChanged: () => void;
 }) {
   return (
@@ -31,7 +31,7 @@ export function Agents({
         <AgentRow key={agent.id} workspaceId={workspaceId} agent={agent} data={data} legacyKey={legacyKey} cloud={cloud} />
       ))}
       <div style={{ marginTop: 16 }}>
-        <button className="v2-primary" onClick={onConnect}>
+        <button className="v2-primary" onClick={() => onConnect()}>
           Connect agent
         </button>
       </div>

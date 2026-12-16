@@ -183,9 +183,17 @@ export function createAuthRouter(deps: AuthRouteDeps): Hono<{ Bindings: Env }> {
     if (!valid) return err(403, "forbidden", "that key does not match this workspace");
     const workspace = await store.getWorkspace(body.workspaceId);
     if (!workspace) return err(404, "not_found", "workspace not found");
+    // Exactly-once migration: the insert only succeeds while no membership
+    // exists for the workspace at all. A second owner holding the same key
+    // conflicts instead of silently co-owning, because multi-member sharing
+    // is a deliberate future feature, not a side effect of key possession.
     const claimed = await db
-      .prepare("INSERT OR IGNORE INTO memberships (owner_id, workspace_id, role, status, version, created_at) VALUES (?, ?, 'owner', 'active', 1, ?)")
-      .bind(owner.ownerId, body.workspaceId, new Date().toISOString())
+      .prepare(
+        `INSERT INTO memberships (owner_id, workspace_id, role, status, version, created_at)
+         SELECT ?, ?, 'owner', 'active', 1, ?
+         WHERE NOT EXISTS (SELECT 1 FROM memberships WHERE workspace_id = ?)`,
+      )
+      .bind(owner.ownerId, body.workspaceId, new Date().toISOString(), body.workspaceId)
       .run();
     if (claimed.meta.changes !== 1) return err(409, "conflict", "this workspace is already linked to an account");
     return json(200, { workspace: { id: workspace.id, name: workspace.name }, claimed: true });

@@ -5,6 +5,7 @@ import { Agents } from "./Agents.js";
 import { Reviews } from "./Reviews.js";
 import { ConnectFlow } from "./Connect.js";
 import { WorkspaceMenu } from "./WorkspaceMenu.js";
+import { OnboardingPanel, useOnboardingState } from "./Onboarding.js";
 
 export type Page = "overview" | "missions" | "reviews" | "agents";
 
@@ -81,6 +82,7 @@ export function Shell({ session, legacyKey, initialWorkspaceId, onSignOut }: She
   const [data, setData] = useState<WorkspaceData | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [connectOpen, setConnectOpen] = useState(false);
+  const [connectPreset, setConnectPreset] = useState<string | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
   const [workspaceName, setWorkspaceName] = useState<string>("");
   const pollRef = useRef<number | null>(null);
@@ -134,6 +136,7 @@ export function Shell({ session, legacyKey, initialWorkspaceId, onSignOut }: She
   }, [workspaceId, legacyKey, session]);
 
   useEffect(() => {
+    setData(null); // switching workspaces never shows the previous tenant's data
     void refresh();
     pollRef.current = window.setInterval(() => void refresh(), 15000);
     return () => {
@@ -142,6 +145,9 @@ export function Shell({ session, legacyKey, initialWorkspaceId, onSignOut }: She
   }, [refresh]);
 
   const openCount = useMemo(() => (data ? data.questions.filter((q) => q.status === "open").length : 0), [data]);
+
+  const cloud = !!session;
+  const onboarding = useOnboardingState(workspaceId, cloud);
 
   const ownerInitials = useMemo(() => {
     const name = "Workspace owner";
@@ -224,7 +230,7 @@ export function Shell({ session, legacyKey, initialWorkspaceId, onSignOut }: She
               <p>Loading your workspace...</p>
             </div>
           ) : page === "agents" ? (
-            <Agents workspaceId={workspaceId} data={data} legacyKey={legacyKey} cloud={!!session} onConnect={() => setConnectOpen(true)} onChanged={() => void refresh()} />
+            <Agents workspaceId={workspaceId} data={data} legacyKey={legacyKey} cloud={!!session} onConnect={(platform) => { setConnectPreset(platform ?? null); setConnectOpen(true); }} onChanged={() => void refresh()} />
           ) : page === "reviews" ? (
             <Reviews workspaceId={workspaceId} data={data} legacyKey={legacyKey} onChanged={() => void refresh()} />
           ) : (
@@ -234,14 +240,37 @@ export function Shell({ session, legacyKey, initialWorkspaceId, onSignOut }: She
               data={data}
               legacyKey={legacyKey}
               page={page}
-              onConnect={() => setConnectOpen(true)}
+              onConnect={(platform) => { setConnectPreset(platform ?? null); setConnectOpen(true); }}
               onChanged={() => void refresh()}
+              onboardingSlot={
+                cloud && onboarding.loaded && !onboarding.state?.completed_at && !onboarding.state?.dismissed_at && page === "overview" ? (
+                  <OnboardingPanel
+                    agentCount={data.agents.length}
+                    onConnect={(platform) => {
+                      setConnectPreset(platform ?? null);
+                      setConnectOpen(true);
+                    }}
+                    onSkip={() => void onboarding.dismiss()}
+                    onTest={data.agents.length >= 2 ? () => setPage("agents") : null}
+                  />
+                ) : null
+              }
             />
           )}
         </section>
       </main>
       {connectOpen && workspaceId ? (
-        <ConnectFlow workspaceId={workspaceId} legacyKey={legacyKey} cloud={!!session} onClose={() => setConnectOpen(false)} onConnected={() => void refresh()} />
+        <ConnectFlow
+          workspaceId={workspaceId}
+          legacyKey={legacyKey}
+          cloud={!!session}
+          presetPlatform={connectPreset}
+          onClose={() => setConnectOpen(false)}
+          onConnected={() => {
+            void refresh();
+            if (data && data.agents.length >= 1) void onboarding.complete();
+          }}
+        />
       ) : null}
       {menuOpen ? (
         <WorkspaceMenu
