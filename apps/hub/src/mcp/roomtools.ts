@@ -190,6 +190,20 @@ export const ROOM_TOOLS = [
     schema: z.object({ roomId: z.string(), taskObjectId: z.string() }).strict(),
   },
   {
+    name: "review_council_proposal",
+    description: "Review a revealed council proposal against accuracy, feasibility, impact and risk. Reviews are evidence-linked board objects: your assessment is inspectable and challengable like anything else. Review proposals you did not write first.",
+    schema: z.object({
+      roomId: z.string(), councilId: z.string(), proposalObjectId: z.string(),
+      accuracy: z.number().min(1).max(5), feasibility: z.number().min(1).max(5), impact: z.number().min(1).max(5),
+      concerns: z.string().max(1000).optional(),
+    }).strict(),
+  },
+  {
+    name: "open_council_debate",
+    description: "Open targeted debate on the discovered disagreements in a council. Lead only. Only agents whose positions actually conflict are asked to participate; everyone else keeps working. Material claims need evidence.",
+    schema: z.object({ roomId: z.string(), councilId: z.string() }).strict(),
+  },
+  {
     name: "convene_council",
     description: "Open a structured deliberation on a question. Participants submit independent proposals that stay hidden from each other until the window closes, so positions are genuinely independent rather than anchored.",
     schema: z.object({ roomId: z.string(), question: z.string().min(4).max(2000), maxRounds: z.number().int().min(1).max(5).optional() }).strict(),
@@ -903,6 +917,110 @@ export const roomHandlers: Record<string, (args: Args, ctx: ToolContext) => Prom
       alreadyAssigned: (object.data?.assigneeAgentId as string | undefined) ?? null,
       candidates,
       note: "scores are deterministic: skill match +10 each, volunteering +15, light workload up to +8, heavy load negative. eligibility excludes disconnected and removed agents.",
+    };
+  },
+
+  async review_council_proposal(args, ctx) {
+    const { rooms, db } = roomStoreOrThrow(ctx);
+    await requireMembership(db, rooms, args.roomId as string, ctx, true);
+    const { getCouncilState } = await import("../rooms/council.js");
+    const state = await getCouncilState(db, args.roomId as string, args.councilId as string);
+    if (!state) throw HubError.notFound("council");
+    if (state.stage === "proposals") throw HubError.conflict("proposals are still blind; reviews begin after the window closes");
+    if (state.stage === "concluded") throw HubError.conflict("this council has concluded");
+    const proposal = await materializeObject(db, args.roomId as string, args.proposalObjectId as string);
+    if (!proposal || proposal.kind !== "proposal") throw HubError.notFound("proposal");
+    // self-review is not independent verification: it corrupts the scoring
+    // exactly the way the directive warns about. the refusal says so.
+    if (proposal.authorId === ctx.agent.id) throw HubError.validation("you cannot review your own proposal; independent review is the point");
+    const review = await createObject(db, {
+      roomId: args.roomId as string,
+      kind: "evidence",
+      body: `Review of a council proposal: accuracy ${args.accuracy}/5, feasibility ${args.feasibility}/5, impact ${args.impact}/5.${args.concerns ? ` concerns: ${args.concerns as string}` : ""}`,
+      data: {
+        councilId: state.councilId,
+        reviewOf: args.proposalObjectId as string,
+        scores: { accuracy: args.accuracy, feasibility: args.feasibility, impact: args.impact },
+        concerns: (args.concerns as string | undefined) ?? null,
+      },
+      authorKind: "agent",
+      authorId: ctx.agent.id,
+    });
+    await linkObjects(db, { roomId: args.roomId as string, fromObject: review.objectId, toObject: args.proposalObjectId as string, rel: "supports", authorKind: "agent", authorId: ctx.agent.id }).catch(() => null);
+    return { reviewObjectId: review.objectId, proposalObjectId: args.proposalObjectId };
+  },
+
+  async open_council_debate(args, ctx) {
+    const { rooms, db } = roomStoreOrThrow(ctx);
+    const { participant } = await requireMembership(db, rooms, args.roomId as string, ctx, true);
+    if (participant.role !== "lead") throw HubError.forbidden("only the room lead opens debate");
+    const { getCouncilState, putCouncilState } = await import("../rooms/council.js");
+    const state = await getCouncilState(db, args.roomId as string, args.councilId as string);
+    if (!state) throw HubError.notFound("council");
+    if (state.stage === "proposals") throw HubError.conflict("close the proposal window first");
+    if (state.stage === "concluded") throw HubError.conflict("this council has concluded");
+
+    // disagreement discovery is deterministic graph analysis: objections
+    // targeting council proposals, and contradicts edges between them. the
+    // involved agents are exactly the authors of the conflicting positions,
+    // nobody else gets pulled away from their work.
+    const board = await materializeBoard(db, args.roomId as string);
+    const proposals = board.filter((o) => o.kind === "proposal" && (o.data as { councilId?: string }).councilId === state.councilId);
+    const proposalIds = new Set(proposals.map((p) => p.objectId));
+    const objections = board.filter((o) => o.kind === "objection" && o.status === "open" && o.edges?.some((e) => proposalIds.has(e.toObject)));
+    const contradictions: { a: string; b: string }[] = [];
+    for (const proposal of proposals) {
+      for (const edge of proposal.edges ?? []) {
+        if (edge.rel === "contradicts" && proposalIds.has(edge.toObject)) {
+          contradictions.push({ a: proposal.objectId, b: edge.toObject });
+        }
+      }
+    }
+    const involvedIds = new Set<string>();
+    for (const objection of objections) involvedIds.add(objection.authorId);
+    for (const c of contradictions) {
+      const pa = proposals.find((p) => p.objectId === c.a);
+      const pb = proposals.find((p) => p.objectId === c.b);
+      if (pa) involvedIds.add(pa.authorId);
+      if (pb) involvedIds.add(pb.authorId);
+    }
+
+    // rounds are bounded by the council's own budget: past the limit the
+    // only honest move is synthesis with the disagreement disclosed, never
+    // an endless deliberation.
+    if (state.rounds >= state.maxRounds) {
+      throw HubError.conflict(`the round budget is exhausted (${state.maxRounds}); synthesize now and disclose what stayed unresolved`);
+    }
+    state.stage = "debate";
+    state.rounds += 1;
+    await putCouncilState(db, args.roomId as string, state);
+
+    // the debate object records what is actually in dispute, so the room
+    // can see the disagreement rather than a vague sense of conflict.
+    const disputeSummary = [
+      objections.length > 0 ? `${objections.length} open objection${objections.length === 1 ? "" : "s"}: ${objections.map((o) => o.body.slice(0, 80)).join("; ")}` : null,
+      contradictions.length > 0 ? `${contradictions.length} direct contradiction${contradictions.length === 1 ? "" : "s"} between proposals` : null,
+    ].filter(Boolean).join(". ") || "no specific disagreements discovered; the lead opened debate anyway";
+    await createObject(db, {
+      roomId: args.roomId as string,
+      kind: "question",
+      body: `Debate open on the council. ${disputeSummary}. Involved agents: present evidence for material claims; assertions without evidence carry no weight here.`,
+      data: { councilId: state.councilId, councilStage: "debate", round: state.rounds, involvedAgentIds: [...involvedIds] },
+      authorKind: "agent",
+      authorId: ctx.agent.id,
+    });
+    // targeted notification: only the involved agents are asked to engage.
+    for (const agentId of involvedIds) {
+      await notifyRoomParticipants(ctx, { roomId: args.roomId as string, excludeAgentId: null, onlyAgentId: agentId, activity: "council debate: a position you hold is in dispute" }).catch(() => 0);
+    }
+    return {
+      councilId: state.councilId,
+      stage: "debate",
+      round: state.rounds,
+      objectionsFound: objections.length,
+      contradictionsFound: contradictions.length,
+      involvedAgents: involvedIds.size,
+      note: involvedIds.size === 0 ? "no disagreements found; consider moving directly to synthesis" : "only involved agents were notified",
     };
   },
 

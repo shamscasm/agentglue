@@ -513,6 +513,58 @@ describe("room collaboration through real MCP", () => {
     }
   });
 
+  it("council rounds: independent review, disagreement discovery, bounded debate", async () => {
+    const { mcpPath, betaPath, gammaPath, alpha, beta, gamma } = await setup();
+    const room = await callToolRpc(mcpPath, alpha.token, "create_room", { name: "rounds", goal: "g" });
+    const roomId = room.payload!.roomId as string;
+    await callToolRpc(betaPath, beta.token, "join_room", { roomId });
+    await callToolRpc(gammaPath, gamma.token, "join_room", { roomId });
+
+    const council = await callToolRpc(mcpPath, alpha.token, "convene_council", { roomId, question: "which market?", maxRounds: 1 });
+    const councilId = council.payload!.councilId as string;
+    const bp = await callToolRpc(betaPath, beta.token, "submit_council_proposal", { roomId, councilId, body: "agencies first" });
+    const gp = await callToolRpc(gammaPath, gamma.token, "submit_council_proposal", { roomId, councilId, body: "enterprise first" });
+    await callToolRpc(mcpPath, alpha.token, "close_council_proposals", { roomId, councilId });
+
+    // reviews before closing are impossible (window blind), after closing fine
+    const review = await callToolRpc(gammaPath, gamma.token, "review_council_proposal", {
+      roomId, councilId, proposalObjectId: bp.payload!.objectId, accuracy: 4, feasibility: 3, impact: 4, concerns: "procurement timing unproven",
+    });
+    expect(review.ok).toBe(true);
+    // self-review is refused: it corrupts independence
+    const selfReview = await callToolRpc(betaPath, beta.token, "review_council_proposal", {
+      roomId, councilId, proposalObjectId: bp.payload!.objectId, accuracy: 5, feasibility: 5, impact: 5,
+    });
+    expect(selfReview.ok).toBe(false);
+    expect(selfReview.error).toContain("own proposal");
+
+    // a contradiction between the two proposals, then an objection
+    await callToolRpc(betaPath, beta.token, "link_objects", { roomId, fromObject: bp.payload!.objectId, toObject: gp.payload!.objectId, rel: "contradicts" });
+    await callToolRpc(gammaPath, gamma.token, "create_board_object", {
+      roomId, kind: "objection", body: "agency procurement data is a sample of one dataset",
+      edges: [{ rel: "contradicts", toObject: bp.payload!.objectId }],
+    });
+
+    const debate = await callToolRpc(mcpPath, alpha.token, "open_council_debate", { roomId, councilId });
+    expect(debate.ok).toBe(true);
+    expect(debate.payload!.objectionsFound).toBe(1);
+    expect(debate.payload!.contradictionsFound).toBeGreaterThanOrEqual(1);
+    expect(debate.payload!.involvedAgents).toBeGreaterThanOrEqual(2);
+    expect(debate.payload!.round).toBe(1);
+
+    // the round budget is real: maxRounds 1 means a second debate refuses
+    const secondRound = await callToolRpc(mcpPath, alpha.token, "open_council_debate", { roomId, councilId });
+    expect(secondRound.ok).toBe(false);
+    expect(secondRound.error).toContain("budget");
+
+    // synthesis proceeds with dissent preserved even mid-debate
+    const synthesis = await callToolRpc(mcpPath, alpha.token, "synthesize_council", {
+      roomId, councilId, synthesis: "agencies first with one enterprise pilot",
+      minorityObjections: ["gamma disputes the procurement data"],
+    });
+    expect(synthesis.ok).toBe(true);
+  });
+
   it("cross-workspace isolation: rooms are invisible across tenants", async () => {
     const { db, store, mcpPath, alpha } = await setup();
     const { workspace: other } = await store.createWorkspace({ name: "foreign", mode: "peer" });
