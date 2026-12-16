@@ -42,16 +42,22 @@ async function callToolRpc(path: string, token: string, tool: string, args: Reco
 
 async function setup() {
   const db = createTestD1();
-  const store = createD1Store(db);
   const connections = createConnectionStore(db);
+  // production wiring: mutations fan out through the hooks into durable work
+  // items, exactly the way entry.ts assembles them. the feed object is absent
+  // here, which the hooks treat as best-effort exactly as in production.
+  const { createWorkStore } = await import("../src/work/store.js");
+  const work = createWorkStore(db);
+  const { createHubHooks } = await import("../src/lib/hooks.js");
+  let store!: ReturnType<typeof createD1Store>;
+  const hooks = createHubHooks(() => store, {} as never, { workStore: work, connections });
+  store = createD1Store(db, hooks);
   const { workspace } = await store.createWorkspace({ name: "room mcp test", mode: "peer" });
   const alpha = await store.createAgent(workspace.id, { name: "alpha", platform: "openai" });
   const beta = await store.createAgent(workspace.id, { name: "beta", platform: "anthropic" });
   await connections.backfillLegacyConnections(workspace.id);
   const mcpPath = `/mcp/${alpha.token}`;
   const betaPath = `/mcp/${beta.token}`;
-  const { createWorkStore } = await import("../src/work/store.js");
-  const work = createWorkStore(db);
   harness = { store, connections, db, work };
   return { db, store, workspace, alpha, beta, mcpPath, betaPath };
 }
@@ -196,6 +202,38 @@ describe("room collaboration through real MCP", () => {
     const bodies = (changes.payload!.entries as { body: string }[]).map((e) => e.body);
     expect(bodies.some((b) => b.includes("competitor pricing"))).toBe(true);
     expect(changes.payload!.cursor).toBeGreaterThan(0);
+  });
+
+  it("task objects spawn real assignments that reach the assignee's queue", async () => {
+    const { mcpPath, betaPath, alpha, beta } = await setup();
+    const room = await callToolRpc(mcpPath, alpha.token, "create_room", { name: "execution test", goal: "g" });
+    const roomId = room.payload!.roomId as string;
+    await callToolRpc(betaPath, beta.token, "join_room", { roomId });
+
+    // alpha decomposes the goal into a task assigned to beta
+    const created = await callToolRpc(mcpPath, alpha.token, "create_board_object", {
+      roomId, kind: "task", body: "research the three closest competitors and summarize pricing",
+      data: { assigneeAgentId: beta.agent.id },
+    });
+    if (!created.ok) console.log("CREATE FAILED:", created.error);
+    expect(created.ok).toBe(true);
+    expect(created.payload!.assigned).toBe(true);
+    expect(created.payload!.taskId).toBeTruthy();
+
+    // beta's work queue carries the assignment as a real task
+    const work = await callToolRpc(betaPath, beta.token, "pull_work", {});
+    const items = (work.payload!.items as { kind: string; refId: string }[]) ?? [];
+    expect(items.some((i) => i.refId === created.payload!.taskId)).toBe(true);
+
+    // assigning to a disconnected agent is refused with the honest reason
+    const { db } = { db: harness.db };
+    await db.prepare("UPDATE agents SET lifecycle = 'disconnected' WHERE id = ?").bind(beta.agent.id).run();
+    const refused = await callToolRpc(mcpPath, alpha.token, "create_board_object", {
+      roomId, kind: "task", body: "another task",
+      data: { assigneeAgentId: beta.agent.id },
+    });
+    expect(refused.ok).toBe(false);
+    expect(refused.error).toContain("disconnected");
   });
 
   it("cross-workspace isolation: rooms are invisible across tenants", async () => {

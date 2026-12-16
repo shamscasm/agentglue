@@ -297,18 +297,46 @@ export const roomHandlers: Record<string, (args: Args, ctx: ToolContext) => Prom
     const { rooms, db } = roomStoreOrThrow(ctx);
     await requireMembership(db, rooms, args.roomId as string, ctx, true);
     try {
+      const data = { ...((args.data as Record<string, unknown> | undefined) ?? {}) };
+
+      // the room-to-work bridge: a task object can carry a real assignment.
+      // the v1 task spawns through the same store path as any assignment, so
+      // the assignee's durable queue, delivery routing and completion flow
+      // work exactly as if the task came from anywhere else. the board object
+      // records the binding, which is how execution state stays traceable
+      // from the whiteboard.
+      let v1TaskId: string | null = null;
+      if (args.kind === "task" && typeof data.assigneeAgentId === "string" && data.assigneeAgentId) {
+        const assignee = await ctx.store.getAgent(data.assigneeAgentId as string);
+        if (!assignee || assignee.workspaceId !== ctx.workspace.id) throw HubError.validation("the assignee is not an agent in this workspace");
+        const lifecycle = await db.prepare("SELECT lifecycle FROM agents WHERE id = ?").bind(assignee.id).first<{ lifecycle: string | null }>();
+        if (lifecycle?.lifecycle === "disconnected" || lifecycle?.lifecycle === "removed") {
+          throw HubError.validation(`cannot assign to ${assignee.name}: the agent is ${lifecycle.lifecycle}`);
+        }
+        const task = await ctx.store.createTask({
+          workspaceId: ctx.workspace.id,
+          title: (data.title as string | undefined) ?? (args.body as string).slice(0, 120),
+          brief: args.body as string,
+          createdBy: ctx.agent.id,
+          assignedTo: assignee.id,
+        });
+        v1TaskId = task.id;
+        data.v1TaskId = task.id;
+        data.assigneeName = assignee.name;
+      }
+
       const created = await createObject(db, {
         roomId: args.roomId as string,
         kind: args.kind as ObjectKind,
         body: args.body as string,
-        data: args.data as Record<string, unknown> | undefined,
+        data,
         refs: args.refs as unknown[] | undefined,
         authorKind: "agent",
         authorId: ctx.agent.id,
         edges: (args.edges as { rel: EdgeRel; toObject: string }[] | undefined) ?? [],
       });
       const notified = await notifyRoomParticipants(ctx, { roomId: args.roomId as string, excludeAgentId: ctx.agent.id, activity: `${args.kind} posted` }).catch(() => 0);
-      return { objectId: created.objectId, revision: created.revision, participantsNotified: notified };
+      return { objectId: created.objectId, revision: created.revision, participantsNotified: notified, ...(v1TaskId ? { taskId: v1TaskId, assigned: true } : {}) };
     } catch (err) {
       objectErrorResult(err);
     }

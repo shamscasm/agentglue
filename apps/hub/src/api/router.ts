@@ -486,6 +486,141 @@ export function createApiRouter(
     return c.json(result);
   });
 
+  // rooms: the owner's window into collaborative work. the same store and
+  // object model the agents use, because the human is a participant, not a
+  // spectator reading a replica.
+  app.get("/api/workspaces/:id/rooms", async (c) => {
+    const db = (c.env as { DB?: D1Database } | undefined)?.DB;
+    if (!db) throw HubError.validation("rooms require a database");
+    const workspace = await requireOwnerWorkspace(store, requiredParam(c.req.param("id"), "workspace id"), c.req.header("authorization"), c.req.raw, db);
+    const { createRoomStore } = await import("../rooms/store.js");
+    const rooms = createRoomStore(db);
+    const list = await rooms.listRooms(workspace.id);
+    const enriched = await Promise.all(
+      list.map(async (room) => ({
+        roomId: room.id,
+        name: room.name,
+        goal: room.goal,
+        status: room.status,
+        seq: room.seq,
+        revision: room.revision,
+        createdAt: room.created_at,
+        participants: (await rooms.listParticipants(room.id)).map((p) => ({ kind: p.participant_kind, role: p.role })),
+      })),
+    );
+    return c.json({ rooms: enriched });
+  });
+
+  app.post("/api/workspaces/:id/rooms", async (c) => {
+    const db = (c.env as { DB?: D1Database } | undefined)?.DB;
+    if (!db) throw HubError.validation("rooms require a database");
+    const workspace = await requireOwnerWorkspace(store, requiredParam(c.req.param("id"), "workspace id"), c.req.header("authorization"), c.req.raw, db);
+    const body = (await c.req.json()) as { name?: string; goal?: string; constraints?: string[] };
+    if (!body.name?.trim() || !body.goal?.trim()) return c.json({ error: "name and goal are required" }, 400);
+    const { createRoomStore } = await import("../rooms/store.js");
+    const rooms = createRoomStore(db);
+    const room = await rooms.createRoom({
+      workspaceId: workspace.id,
+      name: body.name.trim().slice(0, 120),
+      goal: body.goal.trim().slice(0, 4000),
+      constraints: (body.constraints ?? []).slice(0, 20),
+      createdByKind: "owner",
+      createdById: workspace.id,
+    });
+    const { createObject } = await import("../rooms/objects.js");
+    await createObject(db, {
+      roomId: room.id, kind: "goal", body: body.goal.trim().slice(0, 4000),
+      data: { constraints: body.constraints ?? [] },
+      authorKind: "owner", authorId: workspace.id,
+    });
+    return c.json({ roomId: room.id, name: room.name }, 201);
+  });
+
+  app.get("/api/workspaces/:id/rooms/:roomId", async (c) => {
+    const db = (c.env as { DB?: D1Database } | undefined)?.DB;
+    if (!db) throw HubError.validation("rooms require a database");
+    const workspace = await requireOwnerWorkspace(store, requiredParam(c.req.param("id"), "workspace id"), c.req.header("authorization"), c.req.raw, db);
+    const { createRoomStore } = await import("../rooms/store.js");
+    const { materializeBoard } = await import("../rooms/objects.js");
+    const rooms = createRoomStore(db);
+    const room = await rooms.getRoom(requiredParam(c.req.param("roomId"), "room id"));
+    if (!room || room.workspace_id !== workspace.id) throw HubError.notFound("room");
+    const board = await materializeBoard(db, room.id);
+    const participants = await rooms.listParticipants(room.id);
+    return c.json({
+      roomId: room.id,
+      name: room.name,
+      goal: room.goal,
+      status: room.status,
+      seq: room.seq,
+      revision: room.revision,
+      createdAt: room.created_at,
+      objects: board,
+      participants: participants.map((p) => ({ kind: p.participant_kind, id: p.participant_id, role: p.role })),
+    });
+  });
+
+  // the owner writes to the board as a participant: decisions, corrections,
+  // new requirements. authorship is honestly marked as the owner, and the
+  // same versioning rules apply to them as to any agent.
+  app.post("/api/workspaces/:id/rooms/:roomId/objects", async (c) => {
+    const db = (c.env as { DB?: D1Database } | undefined)?.DB;
+    if (!db) throw HubError.validation("rooms require a database");
+    const workspace = await requireOwnerWorkspace(store, requiredParam(c.req.param("id"), "workspace id"), c.req.header("authorization"), c.req.raw, db);
+    const { createRoomStore } = await import("../rooms/store.js");
+    const rooms = createRoomStore(db);
+    const room = await rooms.getRoom(requiredParam(c.req.param("roomId"), "room id"));
+    if (!room || room.workspace_id !== workspace.id) throw HubError.notFound("room");
+    const body = (await c.req.json()) as { kind?: string; body?: string; data?: Record<string, unknown> };
+    if (!body.kind || !body.body?.trim()) return c.json({ error: "kind and body are required" }, 400);
+    const { createObject, OBJECT_KINDS, ObjectError } = await import("../rooms/objects.js");
+    if (!(OBJECT_KINDS as readonly string[]).includes(body.kind)) return c.json({ error: `unknown kind: ${body.kind}` }, 400);
+    try {
+      const created = await createObject(db, {
+        roomId: room.id,
+        kind: body.kind as never,
+        body: body.body.trim().slice(0, 8000),
+        data: body.data,
+        authorKind: "owner",
+        authorId: workspace.id,
+      });
+      // owner contributions notify participants exactly like agent ones
+      const { notifyRoomParticipants } = await import("../rooms/notify.js");
+      const { createWorkStore } = await import("../work/store.js");
+      const workCtx = {
+        db,
+        workspace,
+        agent: { id: workspace.id },
+        work: createWorkStore(db),
+        routeWork: undefined,
+      } as never;
+      await notifyRoomParticipants(workCtx, { roomId: room.id, excludeAgentId: workspace.id, activity: `${body.kind} posted by the owner` }).catch(() => 0);
+      return c.json({ objectId: created.objectId, revision: created.revision }, 201);
+    } catch (err) {
+      if (err instanceof ObjectError) return c.json({ error: err.message }, 400);
+      throw err;
+    }
+  });
+
+  app.get("/api/workspaces/:id/rooms/:roomId/changes", async (c) => {
+    const db = (c.env as { DB?: D1Database } | undefined)?.DB;
+    if (!db) throw HubError.validation("rooms require a database");
+    const workspace = await requireOwnerWorkspace(store, requiredParam(c.req.param("id"), "workspace id"), c.req.header("authorization"), c.req.raw, db);
+    const { createRoomStore } = await import("../rooms/store.js");
+    const rooms = createRoomStore(db);
+    const room = await rooms.getRoom(requiredParam(c.req.param("roomId"), "room id"));
+    if (!room || room.workspace_id !== workspace.id) throw HubError.notFound("room");
+    const sinceSeq = Number(c.req.query("since") ?? "0") || 0;
+    const entries = await rooms.listEntries(room.id, { sinceSeq, limit: 200 });
+    return c.json({
+      entries: entries.map((entry) => ({
+        seq: entry.seq, kind: entry.kind, objectId: entry.object_id ?? null, body: entry.body,
+        authorKind: entry.author_kind, status: entry.status, at: entry.created_at,
+      })),
+      cursor: room.seq,
+    });
+  });
+
   app.get("/api/workspaces/:id/threads", async (c) => {
     const workspace = await requireOwnerWorkspace(store, requiredParam(c.req.param("id"), "workspace id"), c.req.header("authorization"), c.req.raw, (c.env as { DB?: D1Database } | undefined)?.DB);
     const threads = await store.listThreads(workspace.id, {
