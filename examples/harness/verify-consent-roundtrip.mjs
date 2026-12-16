@@ -99,6 +99,23 @@ check("oauth state survived the round trip", statePreserved === "xyz", statePres
 const challengePreserved = await evaluate(`document.querySelector('input[name="code_challenge"]')?.value ?? ""`);
 check("pkce challenge survived the round trip", challengePreserved === challengeS256);
 
+// setup intent preselection: the owner starts setup in the dashboard (here:
+// an in-page api call exactly as the wizard makes), the intent cookie lands
+// in this browser, and a consent reload must preselect the team.
+const sessionInfo = await evaluate(`fetch("/api/v2/session", { credentials: "include" }).then(r => r.json())`);
+const intentWid = sessionInfo?.workspaces?.[0]?.id;
+const intentCreated = await evaluate(`fetch("/api/v2/workspaces/" + ${JSON.stringify(intentWid ?? "")} + "/setup-intents", {
+  method: "POST",
+  headers: { "content-type": "application/json" },
+  credentials: "include",
+  body: JSON.stringify({ provider: "chatgpt" }),
+}).then(r => r.status)`);
+check("setup intent created from the browser session", intentCreated === 201, String(intentCreated));
+await evaluate(`window.location.href = ${JSON.stringify(consentUrl)}`);
+await sleep(1500);
+const preselected = await evaluate(`document.querySelector("#workspace option[selected]")?.value ?? ""`);
+check("consent preselects the intent team", preselected === intentWid, preselected.slice(-8) || "nothing preselected");
+
 // completing the approval must redirect with the code. browsers hide manual
 // redirect locations from in-page fetch, so submit for real and watch the
 // navigation land on the client's redirect uri with the code attached.
@@ -111,6 +128,7 @@ await sleep(1500);
 // are unreliable in headless cdp.
 const browserCookies = await send("Network.getAllCookies");
 const sessionCookieValue = (browserCookies.cookies ?? []).find((ck) => ck.name === "ag_session")?.value;
+const intentCookieValue = (browserCookies.cookies ?? []).find((ck) => ck.name === "ag_setup_intent")?.value;
 const formFields = await evaluate(`(() => {
   const form = document.querySelector("form");
   if (!form) return null;
@@ -125,7 +143,7 @@ if (sessionCookieValue && formFields) {
   if (!formFields.agent_name) formFields.agent_name = "Roundtrip Agent";
   const approveRes = await fetch(`${BASE}/oauth/authorize/approve`, {
     method: "POST",
-    headers: { "content-type": "application/x-www-form-urlencoded", cookie: `ag_session=${sessionCookieValue}` },
+    headers: { "content-type": "application/x-www-form-urlencoded", cookie: `ag_session=${sessionCookieValue}${intentCookieValue ? `; ag_setup_intent=${intentCookieValue}` : ""}` },
     body: new URLSearchParams(formFields).toString(),
     redirect: "manual",
   });
@@ -149,6 +167,16 @@ if (approvalUrl.includes("code=")) {
   });
   const tokenBody = await tokenRes.json();
   check("consent-issued code exchanges for a bearer token", tokenRes.status === 200 && Boolean(tokenBody.access_token), String(tokenRes.status));
+}
+
+if (approvalUrl.includes("code=")) {
+  await evaluate(`window.location.href = ${JSON.stringify(consentUrl)}`);
+  await sleep(1500);
+  const afterConsume = await evaluate(`document.getElementById("workspace")?.value ?? ""`);
+  void afterConsume;
+  // a consumed intent never preselects again: no selected attribute survives
+  const stillSelected = await evaluate(`document.querySelector("#workspace option[selected]") !== null`);
+  check("consumed intent never preselects again", !stillSelected);
 }
 
 const passed = results.filter((r) => r.ok).length;

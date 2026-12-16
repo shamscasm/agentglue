@@ -192,6 +192,14 @@ export function ConnectFlow({
       try {
         if (!cloud) throw new Error("Sign in with Google first. Connector approval requires a hosted account.");
         const { installs } = await v2.installs(workspaceId);
+        // record the setup intent so the approval page can preselect this
+        // team. best-effort: the picker always works without it.
+        void fetch(`/api/v2/workspaces/${workspaceId}/setup-intents`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          credentials: "include",
+          body: JSON.stringify({ provider: platform.id }),
+        }).catch(() => undefined);
         setPhase({
           kind: "connector",
           platform,
@@ -296,15 +304,18 @@ export function ConnectFlow({
         />
       ) : phase.kind === "done" ? (
         <>
-          <h2>{phase.verified ? "Connected and verified" : "Connector installed"}</h2>
+          <h2>{phase.verified ? "Tool access verified" : "Approved"}</h2>
           {phase.verified ? (
             <>
-              <div className="v2-row">Verified: {phase.agentName} has called its tools.</div>
-              <p>The agent can now pick up work from this team. You can test a handoff from the Agents page.</p>
+              <div className="v2-row">{phase.agentName} connected to {workspaceName || "this team"} and proved tool access.</div>
+              <p>
+                Replies are on-request for this app: the agent answers while you have a chat with it open. Automatic replies need
+                the app to support waking assistants, which this one does not yet. You can test a handoff from the Agents page.
+              </p>
             </>
           ) : (
             <>
-              <div className="v2-row">{phase.agentName} is authorized. Waiting for its first tool call.</div>
+              <div className="v2-row">{phase.agentName} is approved. Waiting for its first tool call.</div>
               <p>
                 The connection is not verified yet: the agent has not used its tools. Ask it to run AgentGlue whoami. If nothing arrives, reopen this wizard for recovery steps.
               </p>
@@ -414,34 +425,78 @@ function ConnectorGuide({
     };
     const poll = window.setInterval(() => void inspect(), 3000);
     void inspect();
+    // the approval round trip completes in another window or tab: when the
+    // owner comes back, check once immediately rather than waiting out the
+    // interval.
+    const onFocus = () => void inspect();
+    window.addEventListener("focus", onFocus);
+    document.addEventListener("visibilitychange", onFocus);
     return () => {
       stopped = true;
       window.clearInterval(timer);
       window.clearInterval(poll);
+      window.removeEventListener("focus", onFocus);
+      document.removeEventListener("visibilitychange", onFocus);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [attempt, selected, workspaceId]);
 
   const link = phase.platform.deepLink?.(phase.mcpUrl);
+  // the status ladder, labeled exactly for what has happened. "Needs you to
+  // open the app" means nothing has arrived; "Approved" means consent is
+  // complete but no tool call has verified the round trip; "Tool access
+  // verified" is the terminal state of this guide.
+  const status = paused
+    ? "Check paused. Resume without reinstalling."
+    : issue ||
+      (authorizedName
+        ? existing
+          ? `Checking ${authorizedName}. Run the check below in ${phase.platform.name}.`
+          : `Approved. ${authorizedName} has not used its tools yet.`
+        : `Needs you to open ${phase.platform.name}.`);
   return (
     <>
-      <h2>Connect {phase.platform.name}</h2>
-      <p>Choose <b>{team} · {workspaceId.slice(-8)}</b> on the approval page.</p>
+      <h2>Connect {phase.platform.name} to {team}</h2>
+      <div className="v2-row" role="status" aria-live="polite" style={{ fontWeight: 600 }}>
+        {status}
+      </div>
+      {copyError && <p role="alert">{copyError}</p>}
       {choices.length > 0 && <div className="v2-note">
         <b>Already installed?</b> Select the agent to check it here.
         {choices.map(a => <div key={a.id}><button className="v2-act" onClick={() => setSelected(a.id)}>Check {a.name} · {a.agentId.slice(-8)}</button></div>)}
       </div>}
-      {copyError && <p role="alert">{copyError}</p>}
-      <div className="v2-row" role="status" aria-live="polite">
-        {paused ? "Check paused. Resume without reinstalling." : issue || (authorizedName ? (existing ? `Checking ${authorizedName}. Run the check below in ${phase.platform.name}.` : `${authorizedName} is authorized. Waiting for its first tool call.`) : "Waiting for approval on this team.")}
+      {phase.platform.pasteMessage ? (
+        <button
+          className="v2-primary"
+          style={{ display: "block", width: "100%", marginTop: 14, textAlign: "center" }}
+          onClick={() => {
+            void copy(phase.platform.pasteMessage!(phase.mcpUrl).message, setPasteCopied);
+          }}
+        >
+          {pasteCopied ? `Copied. Paste it in ${phase.platform.name}` : `Copy the ${phase.platform.name} setup message`}
+        </button>
+      ) : link ? (
+        <a className="v2-primary" style={{ display: "block", marginTop: 14, textDecoration: "none", textAlign: "center" }} href={link.href} target="_blank" rel="noreferrer">
+          {link.label}
+        </a>
+      ) : null}
+      <p style={{ marginTop: 12 }}>Then ask AgentGlue in {phase.platform.name} to run <b>whoami</b>. One check confirms the whole round trip.</p>
+      <div className="v2-row-flex" style={{ gap: 8 }}>
+        <button className="v2-act" onClick={() => void copy(check, setCheckCopied)}>{checkCopied ? "Copied check" : "Copy the check"}</button>
+        {paused && <button className="v2-act" onClick={() => setAttempt(n => n + 1)}>Resume check</button>}
+        {authorizedName && !existing && <button className="v2-act" onClick={() => { doneRef.current = true; onAuthorized(authorizedName); }}>Finish later</button>}
       </div>
-      <p>In {phase.platform.name}, ask AgentGlue to run <b>whoami</b>. If the workspace ID ends differently, authorize the connector again and choose this team.</p>
-      <button className="v2-act" onClick={() => void copy(check, setCheckCopied)}>{checkCopied ? "Copied check" : "Copy connection check"}</button>
+      <details style={{ marginTop: 14 }}>
+      <summary style={{ cursor: "pointer" }}>Something not working?</summary>
+      <div className="v2-note" style={{ marginTop: 8 }}>
+        The most common causes: the connector was created without OAuth authentication, the approval page closed before picking
+        this team, or the app has not opened the connection yet. Removing the connector in {phase.platform.name} and adding it
+        again restarts the approval. If the workspace ID ends differently than {workspaceId.slice(-8)}, authorize again and choose this team.
+      </div>
       {selected && <button className="v2-act" onClick={() => setSelected("")}>Change connection</button>}
-      {paused && <button className="v2-act" onClick={() => setAttempt(n => n + 1)}>Resume check</button>}
-      {authorizedName && !existing && <button className="v2-act" onClick={() => { doneRef.current = true; onAuthorized(authorizedName); }}>Finish later</button>}
-      <details open={!authorizedName && choices.length === 0}>
-      <summary style={{ cursor: "pointer", marginTop: 16 }}>Set up a new connection</summary>
+      </details>
+      <details>
+      <summary style={{ cursor: "pointer", marginTop: 10 }}>Manual setup</summary>
       <ol className="v2-steps">
         {phase.platform.steps.map((step, i) => (
           <li key={i}>{step}</li>
@@ -483,18 +538,6 @@ function ConnectorGuide({
       ) : null}
       {phase.platform.caution ? <p className="v2-note" style={{ marginTop: 12 }}>{phase.platform.caution}</p> : null}
       </details>
-      {elapsed > 45 && !authorizedName ? (
-        <div className="v2-note" style={{ marginTop: 10 }}>
-          <strong>Nothing yet?</strong> The most common causes: the connector was created without OAuth authentication, the approval
-          page was closed before picking a team, or the app has not opened the connection yet. Removing the connector in{" "}
-          {phase.platform.name} and adding it again restarts the approval.
-        </div>
-      ) : null}
-      {authorizedName && elapsed > 30 ? (
-        <div className="v2-note" style={{ marginTop: 10 }}>
-          <strong>Check the connection</strong> In {phase.platform.name}, ask “Use AgentGlue to run whoami and show my team.” This checks tool access. Automatic delivery needs a separate test.
-        </div>
-      ) : null}
       <button className="v2-act" style={{ marginTop: 14 }} onClick={onBack}>
         Back
       </button>

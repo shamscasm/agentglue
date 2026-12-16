@@ -251,6 +251,7 @@ app.all("/api/v2/logout", authHandler);
 app.all("/api/v2/logout-all", authHandler);
 app.all("/api/v2/workspaces", authHandler);
 app.all("/api/v2/workspaces/claim", authHandler);
+app.all("/api/v2/workspaces/:wid/setup-intents", authHandler);
 app.all("/api/v2/workspaces/:wid/pair-intents", authHandler);
 app.all("/api/v2/workspaces/:wid/pair-intents/:id", authHandler);
 app.all("/api/v2/workspaces/:wid/connector-installs", authHandler);

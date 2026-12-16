@@ -383,6 +383,51 @@ export function createAuthRouter(deps: AuthRouteDeps): Hono<{ Bindings: Env }> {
 
   // --- OAuth-lite for agent MCP clients ---------------------------------------
 
+  // Setup intents: the dashboard records that this owner just started
+  // connecting a provider on a specific team. The consent page reads the
+  // same-browser cookie and preselects only when exactly one unexpired
+  // intent matches; anything conflicting or missing falls back to explicit
+  // selection. fifteen minutes is long enough for an install round trip and
+  // short enough that a stale tab never pre-fills a later approval.
+  app.post("/api/v2/workspaces/:wid/setup-intents", async (c) => {
+    const owner = await requireOwner(db, c.req.raw);
+    if (!owner) return err(401, "unauthorized", "not signed in");
+    const workspaceId = c.req.param("wid");
+    if (!(await requireMembership(db, owner.ownerId, workspaceId))) return err(403, "forbidden", "not your workspace");
+    let body: { provider?: string; agentId?: string };
+    try {
+      body = (await c.req.json()) as { provider?: string; agentId?: string };
+    } catch {
+      return err(400, "validation", "body must be JSON");
+    }
+    const provider = typeof body.provider === "string" && /^[a-z0-9-]{1,40}$/.test(body.provider) ? body.provider : null;
+    if (!provider) return err(400, "validation", "provider must be a lowercase platform id");
+    let agentId: string | null = null;
+    if (typeof body.agentId === "string" && body.agentId) {
+      const row = await db.prepare("SELECT id FROM agents WHERE id = ? AND workspace_id = ?").bind(body.agentId, workspaceId).first();
+      if (!row) return err(400, "validation", "agent is not on this team");
+      agentId = body.agentId;
+    }
+    const id = randomUUID();
+    const now = new Date();
+    const expires = new Date(now.getTime() + 15 * 60 * 1000);
+    await db
+      .prepare("INSERT INTO setup_intents (id, owner_id, workspace_id, provider, agent_id, expires_at, consumed_at, created_at) VALUES (?, ?, ?, ?, ?, ?, NULL, ?)")
+      .bind(id, owner.ownerId, workspaceId, provider, agentId, expires.toISOString(), now.toISOString())
+      .run();
+    // the cookie is what makes the intent same-browser: the consent page is
+    // same-origin with the dashboard, so it travels with the install redirect
+    // and never appears in a URL or a log.
+    const secure = new URL(c.req.url).protocol === "https:" ? "; Secure" : "";
+    return new Response(JSON.stringify({ id, expiresAt: expires.toISOString() }), {
+      status: 201,
+      headers: {
+        "content-type": "application/json",
+        "set-cookie": `ag_setup_intent=${id}; Path=/; HttpOnly; SameSite=Lax; Max-Age=900${secure}`,
+      },
+    });
+  });
+
   app.post("/oauth/register", async (c) => {
     let body: { client_name?: string; redirect_uris?: string[] };
     try {
@@ -426,7 +471,33 @@ export function createAuthRouter(deps: AuthRouteDeps): Hono<{ Bindings: Env }> {
       .prepare("SELECT m.workspace_id, w.name FROM memberships m JOIN workspaces w ON w.id = m.workspace_id WHERE m.owner_id = ? AND m.status = 'active' AND w.archived=0 ORDER BY m.created_at ASC")
       .bind(owner.ownerId)
       .all<{ workspace_id: string; name: string }>();
-    const workspaces = (memberships.results ?? []).map((m) => `<option value="${m.workspace_id}">${escapeHtml(m.name)} · ${escapeHtml(m.workspace_id.slice(-8))}</option>`).join("");
+    // setup intent preselection: the cookie names at most one intent, which
+    // is the only same-browser signal that survives the provider redirect.
+    // it must belong to this owner, match this provider, be unexpired and
+    // unconsumed. anything less falls back to explicit selection.
+    const clientRowEarly = await db.prepare("SELECT client_name FROM oauth_clients WHERE id = ?").bind(parsed.clientId).first<{ client_name: string }>();
+    const consentPlatform = clientSurface(clientRowEarly?.client_name ?? "");
+    const cookieHeader = c.req.header("cookie") ?? "";
+    const intentCookie = cookieHeader.split(";").map((part) => part.trim()).find((part) => part.startsWith("ag_setup_intent="))?.slice("ag_setup_intent=".length) ?? null;
+    let preselectWorkspace: string | null = null;
+    let preselectAgent: string | null = null;
+    if (intentCookie) {
+      const intent = await db
+        .prepare("SELECT workspace_id, agent_id, provider, expires_at, consumed_at FROM setup_intents WHERE id = ? AND owner_id = ?")
+        .bind(intentCookie, owner.ownerId)
+        .first<{ workspace_id: string; agent_id: string | null; provider: string; expires_at: string; consumed_at: string | null }>();
+      if (
+        intent &&
+        !intent.consumed_at &&
+        intent.expires_at > new Date().toISOString() &&
+        (intent.provider === consentPlatform || consentPlatform === "custom") &&
+        (memberships.results ?? []).some((m) => m.workspace_id === intent.workspace_id)
+      ) {
+        preselectWorkspace = intent.workspace_id;
+        preselectAgent = intent.agent_id;
+      }
+    }
+    const workspaces = (memberships.results ?? []).map((m) => `<option value="${m.workspace_id}"${m.workspace_id === preselectWorkspace ? " selected" : ""}>${escapeHtml(m.name)} · ${escapeHtml(m.workspace_id.slice(-8))}</option>`).join("");
     const hidden = (name: string, value: string) => `<input type="hidden" name="${name}" value="${escapeHtml(value)}">`;
     // the client name becomes the platform hint and the default agent name,
     // so a connector installed from ChatGPT reads as ChatGPT on the roster
@@ -460,7 +531,7 @@ button:hover{background:#253256}
 <h1>Connect an agent</h1>
 <p class="note">${clientName ? escapeHtml(clientName) : "An application"} is asking to join one of your AgentGlue teams as an agent. It will see only the team you choose and can be disconnected any time.</p>
 <form method="POST" action="/oauth/authorize/approve">
-${hidden("client_id", parsed.clientId)}${hidden("redirect_uri", parsed.redirectUri)}${hidden("state", parsed.state)}${hidden("scope", parsed.scope)}${parsed.codeChallenge ? hidden("code_challenge", parsed.codeChallenge) : ""}${hidden("platform_hint", platformHint)}
+${hidden("client_id", parsed.clientId)}${hidden("redirect_uri", parsed.redirectUri)}${hidden("state", parsed.state)}${hidden("scope", parsed.scope)}${parsed.codeChallenge ? hidden("code_challenge", parsed.codeChallenge) : ""}${hidden("platform_hint", platformHint)}${preselectAgent ? hidden("intent_agent_id", preselectAgent) : ""}
 <label for="workspace">Team</label><select id="workspace" name="workspace_id">${workspaces}</select>
 <div id="existing-wrap"><label for="existing_agent">Reconnect an existing agent</label><select id="existing_agent" name="existing_agent_id"><option value="">Create a new agent</option></select></div>
 <div id="name-wrap"><label for="agent_name">Agent name</label><input id="agent_name" name="agent_name" required minlength="1" maxlength="60" value="${escapeHtml(defaultName)}" placeholder="e.g. Doggie"></div>
@@ -494,6 +565,17 @@ async function loadAgents() {
       sel.appendChild(opt);
     }
     if (sel.options.length > 1) wrap.style.display = "block";
+    var intentAgent = document.querySelector('input[name="intent_agent_id"]');
+    if (intentAgent && intentAgent.value) {
+      for (var j = 0; j < sel.options.length; j++) {
+        if (sel.options[j].value === intentAgent.value) {
+          sel.value = intentAgent.value;
+          sel.dispatchEvent(new Event("change"));
+          break;
+        }
+      }
+      intentAgent.value = "";
+    }
   } catch (e) { /* the create-new path always works without the list */ }
 }
 sel.addEventListener("change", function() {
@@ -538,6 +620,13 @@ loadAgents();
     } else {
       const agent = await store.createAgent(workspaceId, { name: agentName, platform: platformHint });
       agentId = agent.agent.id;
+    }
+    // the intent did its job: consume it so a later install never inherits
+    // this approval's preselection.
+    const approveCookie = c.req.header("cookie") ?? "";
+    const approveIntent = approveCookie.split(";").map((part) => part.trim()).find((part) => part.startsWith("ag_setup_intent="))?.slice("ag_setup_intent=".length) ?? null;
+    if (approveIntent) {
+      await db.prepare("UPDATE setup_intents SET consumed_at = ? WHERE id = ? AND owner_id = ? AND consumed_at IS NULL").bind(new Date().toISOString(), approveIntent, owner.ownerId).run();
     }
     const code = await issueCode(db, {
       clientId,
