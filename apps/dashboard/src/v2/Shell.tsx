@@ -6,9 +6,10 @@ import { Reviews } from "./Reviews.js";
 import { ConnectFlow } from "./Connect.js";
 import { WorkspaceMenu } from "./WorkspaceMenu.js";
 import { Rooms } from "./Rooms.js";
+import { Activity } from "./Activity.js";
 import { OnboardingPanel, useOnboardingState } from "./Onboarding.js";
 
-export type Page = "overview" | "missions" | "rooms" | "reviews" | "agents";
+export type Page = "overview" | "missions" | "rooms" | "reviews" | "agents" | "activity";
 
 export type WorkspaceData = {
   agents: import("./api.js").AgentSummary[];
@@ -77,6 +78,7 @@ const ICONS = {
   rooms: "M4 4h16v12H4z M9 20h6",
   reviews: "M9 11l3 3 8-8M20 12v6a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h9",
   agents: "M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75",
+  activity: "M3 12h4l2-7 4 14 2-7h6",
 };
 
 export function Shell({ session, legacyKey, initialWorkspaceId, onSignOut }: ShellProps) {
@@ -180,6 +182,7 @@ export function Shell({ session, legacyKey, initialWorkspaceId, onSignOut }: She
     { id: "rooms", label: "Rooms", icon: ICONS.rooms },
     { id: "reviews", label: "Reviews", icon: ICONS.reviews, count: openCount },
     { id: "agents", label: "Agents", icon: ICONS.agents },
+    { id: "activity", label: "Activity", icon: ICONS.activity },
   ];
 
   return (
@@ -240,6 +243,8 @@ export function Shell({ session, legacyKey, initialWorkspaceId, onSignOut }: She
             <Agents workspaceId={workspaceId} data={data} legacyKey={legacyKey} cloud={!!session} onConnect={(platform) => { setConnectPreset(platform ?? null); setConnectOpen(true); }} onChanged={() => void refresh()} />
           ) : page === "reviews" ? (
             <Reviews workspaceId={workspaceId} data={data} legacyKey={legacyKey} onChanged={() => void refresh()} />
+          ) : page === "activity" ? (
+            <Activity workspaceId={workspaceId} />
           ) : (
             <Overview
               workspaceId={workspaceId}

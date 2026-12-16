@@ -257,6 +257,8 @@ app.all("/api/v2/workspaces/:wid/connector-installs", authHandler);
 app.all("/api/v2/workspaces/:wid/onboarding", authHandler);
 app.all("/api/v2/workspaces/:wid/last-opened", authHandler);
 app.all("/api/v2/workspaces/:wid/drafts/objective", authHandler);
+app.all("/api/v2/workspaces/:wid", authHandler);
+app.all("/api/v2/workspaces/:wid/events", authHandler);
 app.all("/api/v2/*", v2ApiHandler);
 app.all("/api/*", apiHandler);
 app.get("/w/:slug/teamplay.md", apiHandler);

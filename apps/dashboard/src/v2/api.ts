@@ -85,6 +85,10 @@ export const v2 = {
       method: "PATCH",
       body: JSON.stringify(patch),
     }),
+  workspaceEvents: (wid: string, afterSeq = 0) =>
+    request<{ events: { eventId: string; seq: number; roomId: string | null; roomName: string | null; type: string; actorKind: string | null; actorId: string | null; actorName: string | null; objectId: string | null; payload: Record<string, unknown>; at: string }[]; cursor: number }>(
+      `/api/v2/workspaces/${wid}/events?afterSeq=${afterSeq}`,
+    ),
   installs: (wid: string) => request<{ installs: { id: string; name: string; surface: string; verified: number }[] }>(`/api/v2/workspaces/${wid}/connector-installs`),
   connections: (wid: string, key?: string | null) => request<{ connections: ConnectionStatus[] }>(`/api/v2/workspaces/${wid}/connections`, {}, key),
   probe: (wid: string, fromConnectionId: string, toConnectionId: string) =>

@@ -86,8 +86,7 @@ not a hook failure. Nothing to fix.
 
 - [ ] Durable Object live room coordination.
 - [x] Allocation scoring: deterministic explained candidate ranking by
-      capability match and workload before any arbitration (107e66b).
-      Observed reliability scoring remains open below.
+      capability match, live workload and observed completion records.
 - [x] Always-on coordinator, first rules: unclaimed work surfacing,
       stalled-assignment nudges targeted to assignees, council window
       completion notices, all idempotent through object markers. 3/3

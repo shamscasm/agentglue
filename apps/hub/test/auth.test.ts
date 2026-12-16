@@ -499,4 +499,43 @@ describe("oauth-lite agent grants", () => {
     const body = (await list.json()) as { workspaces: { id: string; maxDelegationDepth?: number }[] };
     expect(body.workspaces.find((w) => w.id === workspace.id)?.maxDelegationDepth).toBe(3);
   });
+
+  it("the owner event feed is incremental, ordered and member-scoped", async () => {
+    const { router, env, store, db } = setup();
+    const { cookie } = await signIn(router, env);
+    const created = await call(router, env, "/api/v2/workspaces", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ name: "feed test" }),
+    }, cookie);
+    const { workspace } = (await created.json()) as { workspace: { id: string } };
+
+    // no events yet: empty page with a cursor
+    const empty = await call(router, env, `/api/v2/workspaces/${workspace.id}/events`, {}, cookie);
+    expect(empty.status).toBe(200);
+    const emptyBody = (await empty.json()) as { events: unknown[]; cursor: number };
+    expect(emptyBody.events).toEqual([]);
+
+    // produce real events through the store's emission path
+    const agent = await store.createAgent(workspace.id, { name: "feeder", platform: "openai" });
+    await store.createTask({ workspaceId: workspace.id, title: "feed me", brief: "b", createdBy: agent.agent.id });
+
+    const page = await call(router, env, `/api/v2/workspaces/${workspace.id}/events`, {}, cookie);
+    const body = (await page.json()) as { events: { seq: number; type: string; actorName: string | null }[]; cursor: number };
+    expect(body.events.length).toBeGreaterThan(0);
+    const seqs = body.events.map((e) => e.seq);
+    expect([...seqs].sort((a, b) => a - b)).toEqual(seqs);
+    expect(body.events.some((e) => e.type === "task.created")).toBe(true);
+
+    // incremental: afterSeq returns strictly newer events
+    const last = seqs[seqs.length - 1]!;
+    const incremental = await call(router, env, `/api/v2/workspaces/${workspace.id}/events?afterSeq=${last}`, {}, cookie);
+    const incBody = (await incremental.json()) as { events: { seq: number }[] };
+    expect(incBody.events.every((e) => e.seq > last)).toBe(true);
+
+    // a foreign owner sees nothing because membership is required
+    const { cookie: otherCookie } = await signIn(router, env, "other-owner");
+    const foreign = await call(router, env, `/api/v2/workspaces/${workspace.id}/events`, {}, otherCookie);
+    expect(foreign.status).toBe(404);
+  });
 });

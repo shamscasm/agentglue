@@ -593,6 +593,75 @@ loadAgents();
     return Response.json({ installs: rows.results }, { headers: { "Cache-Control": "no-store" } });
   });
 
+  // The owner-facing live event feed: the same durable log agents replay
+  // through get_events, read with owner authority. Cursor-based so the
+  // dashboard tails it incrementally and a refresh never replays what the
+  // owner already saw.
+  app.get("/api/v2/workspaces/:wid/events", async (c) => {
+    const owner = await requireOwner(db, c.req.raw);
+    if (!owner) return err(401, "unauthorized", "not signed in");
+    const wid = c.req.param("wid");
+    if (!(await requireMembership(db, owner.ownerId, wid))) return err(404, "not_found", "workspace not found");
+    const afterSeq = Number(c.req.query("afterSeq") ?? "0") || 0;
+    const limit = Math.min(Number(c.req.query("limit") ?? "100") || 100, 200);
+    const rows = await db.prepare(
+      `SELECT event_id, seq, room_id, event_type, actor_kind, actor_id, object_id, payload_json, created_at
+       FROM event_log WHERE workspace_id = ? AND seq > ? ORDER BY seq ASC LIMIT ?`,
+    ).bind(wid, afterSeq, limit).all<Record<string, unknown>>();
+    const head = await db.prepare("SELECT MAX(seq) AS head FROM event_log WHERE workspace_id = ?").bind(wid).first<{ head: number | null }>();
+    // actor and room names resolve server-side: raw ids never render in the
+    // dashboard, and the client stays free of per-row lookups.
+    const agentIds = new Set<string>();
+    const roomIds = new Set<string>();
+    for (const row of rows.results ?? []) {
+      if (row.actor_kind === "agent" && row.actor_id) agentIds.add(row.actor_id as string);
+      if (row.room_id) roomIds.add(row.room_id as string);
+    }
+    const agentNames = new Map<string, string>();
+    for (const id of agentIds) {
+      const agent = await db.prepare("SELECT name FROM agents WHERE id = ?").bind(id).first<{ name: string }>();
+      if (agent) agentNames.set(id, agent.name);
+    }
+    const roomNames = new Map<string, string>();
+    for (const id of roomIds) {
+      const room = await db.prepare("SELECT name FROM rooms WHERE id = ?").bind(id).first<{ name: string }>();
+      if (room) roomNames.set(id, room.name);
+    }
+    // room entries carry their content in the entries table, not the event
+    // payload: the log stays lean, and the owner feed enriches at read time.
+    const entryBodies = new Map<string, { body: string; kind: string }>();
+    for (const row of rows.results ?? []) {
+      if (row.event_type !== "room.entry") continue;
+      const entryId = (JSON.parse((row.payload_json as string) ?? "{}") as { roomEntryId?: string }).roomEntryId;
+      if (!entryId || entryBodies.has(entryId)) continue;
+      const entry = await db.prepare("SELECT body, kind FROM room_entries WHERE id = ?").bind(entryId).first<{ body: string; kind: string }>();
+      if (entry) entryBodies.set(entryId, entry);
+    }
+    return json(200, {
+      events: (rows.results ?? []).map((row) => ({
+        eventId: row.event_id as string,
+        seq: row.seq as number,
+        roomId: (row.room_id as string | null) ?? null,
+        roomName: row.room_id ? roomNames.get(row.room_id as string) ?? null : null,
+        type: row.event_type as string,
+        actorKind: (row.actor_kind as string | null) ?? null,
+        actorId: (row.actor_id as string | null) ?? null,
+        actorName: row.actor_kind === "agent" && row.actor_id ? agentNames.get(row.actor_id as string) ?? null : (row.actor_kind as string | null),
+        objectId: (row.object_id as string | null) ?? null,
+        payload: (() => {
+          const payload = JSON.parse((row.payload_json as string) ?? "{}") as Record<string, unknown>;
+          if (row.event_type === "room.entry" && typeof payload.roomEntryId === "string") {
+            const entry = entryBodies.get(payload.roomEntryId);
+            if (entry) return { ...payload, body: entry.body, entryKind: entry.kind };
+          }
+          return payload;
+        })(),
+        at: row.created_at as string,
+      })),
+      cursor: head?.head ?? afterSeq,
+    });
+  });
+
   // --- onboarding state, last-opened, objective drafts -------------------------
 
   // Onboarding progress is server-side per owner per workspace per flow
