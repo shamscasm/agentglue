@@ -224,5 +224,13 @@ export async function onboardingStats(db: D1Database): Promise<Record<string, un
     .all<{ state: string; n: number }>();
   const byState: Record<string, number> = {};
   for (const row of rows.results ?? []) byState[row.state] = row.n;
-  return { onboarding: byState };
+  // connection failures grouped by platform: which integrations are hard to
+  // connect is the signal that decides where reliability work goes
+  const failures = await db
+    .prepare("SELECT json_extract(meta_json, '$.platform') as platform, COUNT(*) as n FROM analytics_events WHERE event = 'connection_failed' GROUP BY platform ORDER BY n DESC")
+    .all<{ platform: string | null; n: number }>();
+  return {
+    onboarding: byState,
+    connectionFailures: (failures.results ?? []).map((r) => ({ platform: r.platform ?? "unknown", count: r.n })),
+  };
 }

@@ -3,6 +3,7 @@ import { v2, type CloudSession } from "./v2/api.js";
 import { Shell } from "./v2/Shell.js";
 import { Landing2 } from "./components/Landing2.js";
 import { Integrations } from "./components/Integrations.js";
+import { Admin } from "./admin/Admin.js";
 import { SignIn } from "./components/SignIn.js";
 import { CreateWorkspace } from "./components/CreateWorkspace.js";
 import "./shell.css";
@@ -108,6 +109,12 @@ export default function App() {
   // the integration directory is public for everyone, signed in or not
   if (directory.directory) {
     return <Integrations detailId={directory.detailId} />;
+  }
+
+  // platform admin: authorization is decided server-side; the shell probes
+  // and renders a not-found for everyone else
+  if (window.location.pathname === "/admin" || window.location.pathname.startsWith("/admin/")) {
+    return <Admin />;
   }
 
   switch (boot.kind) {

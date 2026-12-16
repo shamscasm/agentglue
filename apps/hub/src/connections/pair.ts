@@ -62,6 +62,18 @@ export async function createPairIntent(
   return { intentId: id, code, expiresAt };
 }
 
+// Connection failure telemetry: which integrations fail to connect is a
+// product-health signal the admin overview reads. The event carries the
+// surface (platform) when known and never carries the code or challenge.
+async function emitPairingFailure(db: D1Database, workspaceId: string, surface: string | null, reason: string): Promise<void> {
+  try {
+    const { emitAnalytics } = await import("../auth/analytics.js");
+    await emitAnalytics(db, { event: "connection_failed", workspaceId, meta: { platform: surface ?? "unknown", reason } });
+  } catch {
+    // telemetry never breaks pairing
+  }
+}
+
 // Step one: the authenticated agent quotes the display code. Verifies the
 // intent exists in the caller's own workspace, is pending and unexpired, and
 // when the intent is bound to an identity, matches the caller. Returns a
@@ -80,6 +92,7 @@ export async function beginPairingConfirmation(
   if (intent.state !== "pending" && intent.state !== "challenged") return { ok: false, error: "this code was already used or cancelled; start again" };
   if (intent.expires_at <= now) {
     await db.prepare("UPDATE pair_intents SET state = 'expired' WHERE id = ? AND state IN ('pending', 'challenged')").bind(intent.id).run();
+    await emitPairingFailure(db, input.workspaceId, intent.surface, "code_expired");
     return { ok: false, error: "this code expired; generate a fresh one" };
   }
   if (intent.agent_id && intent.agent_id !== input.agentId) {
@@ -112,7 +125,10 @@ export async function finishPairingConfirmation(
     )
     .bind(now, input.challengeId, now, hashCode(input.echo), input.workspaceId)
     .run();
-  if (consumed.meta.changes !== 1) return { ok: false, error: "challenge expired, already used or mismatched; start the confirmation again" };
+  if (consumed.meta.changes !== 1) {
+    await emitPairingFailure(db, input.workspaceId, null, "challenge_mismatch");
+    return { ok: false, error: "challenge expired, already used or mismatched; start the confirmation again" };
+  }
   const challenge = await db.prepare("SELECT intent_id FROM pair_challenges WHERE id = ?").bind(input.challengeId).first<{ intent_id: string }>();
   if (!challenge) return { ok: false, error: "challenge unknown" };
   const bound = await db
