@@ -23,8 +23,10 @@ not a hook failure. Nothing to fix.
 - [x] Room-to-execution bridge: board task objects spawn real assignments
 - [x] Owner room participation: REST endpoints for create, read, write,
       incremental changes
-- [x] Signature demonstration: 19/19 checks with independent MCP clients
-      and no dashboard open (proves infrastructure, not model intelligence)
+- [x] Signature demonstration: 24/24 checks with independent MCP clients
+      and no dashboard open, now including mid-project disconnect with
+      immediate credential death, reconnect and incremental recovery
+      (proves infrastructure, not model intelligence)
 - [x] Workspace-aware connection management: cross-workspace inventory in
       session and workspace APIs, workspace menu surfacing, rename and
       pause controls, reconnect workflow, terminal removal at the token
