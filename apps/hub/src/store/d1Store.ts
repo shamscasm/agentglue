@@ -424,32 +424,120 @@ export function createD1Store(db: D1Database, hooks?: StoreHooks): Store & impor
     async deleteWorkspace(id) {
       const existing = await getWorkspaceRow(id);
       if (!existing) return false;
-      // Ordered explicit deletes rather than ON DELETE CASCADE: D1 does not
-      // guarantee foreign key enforcement, and rate_limits has no workspace
-      // column at all, so correctness here cannot ride on the schema.
+      // Strict child-to-parent ordering with correct scope chains: several
+      // tables reach the workspace only through missions, work items or
+      // connections, so they delete through subqueries on their parent
+      // scope. leaves never outlive the rows they reference within a batch.
       const agentRows = await all<{ id: string }>("SELECT id FROM agents WHERE workspace_id = ?", [id]);
       const agentIds = agentRows.map((row) => row.id);
       const taskRows = await all<{ id: string }>("SELECT id FROM tasks WHERE workspace_id = ?", [id]);
       const taskIds = taskRows.map((row) => row.id);
-      const statements = [
-        db.prepare("DELETE FROM event_deliveries WHERE workspace_id = ?").bind(id),
-        db.prepare("DELETE FROM event_subscriptions WHERE workspace_id = ?").bind(id),
-        db.prepare("DELETE FROM outbox WHERE workspace_id = ?").bind(id),
-        db.prepare("DELETE FROM questions WHERE workspace_id = ?").bind(id),
-        db.prepare("DELETE FROM activity WHERE workspace_id = ?").bind(id),
-        db.prepare("DELETE FROM messages WHERE workspace_id = ?").bind(id),
-        db.prepare("DELETE FROM threads WHERE workspace_id = ?").bind(id),
-        db.prepare("DELETE FROM agents WHERE workspace_id = ?").bind(id),
-      ];
+      const roomRows = await all<{ id: string }>("SELECT id FROM rooms WHERE workspace_id = ?", [id]);
+      const roomIds = roomRows.map((row) => row.id);
+      const connectionRows = await all<{ id: string }>("SELECT id FROM connections WHERE workspace_id = ?", [id]);
+      const connectionIds = connectionRows.map((row) => row.id);
+
+      const statements: ReturnType<typeof db.prepare>[] = [];
+      const tableNames = new Set(
+        (await all<{ name: string }>("SELECT name FROM sqlite_master WHERE type = 'table'")).map((row) => row.name),
+      );
+      const sqlByStatement = new Map<unknown, string>();
+      const wipe = (sql: string, ...params: unknown[]) => {
+        // schema tolerance: a delete written against a table this
+        // environment never grew is a no-op, not a failure.
+        const match = /DELETE FROM ([a-z_0-9]+)/i.exec(sql);
+        if (match && !tableNames.has(match[1]!)) return;
+        const statement = db.prepare(sql).bind(...params);
+        sqlByStatement.set(statement, sql);
+        statements.push(statement);
+      };
+      const missionScope = "(SELECT id FROM missions WHERE workspace_id = ?)";
+      const workScope = "(SELECT id FROM work_items WHERE workspace_id = ?)";
+
+      // layer 1: leaves
+      for (const roomId of roomIds) {
+        wipe("DELETE FROM room_edges WHERE room_id = ?", roomId);
+        wipe("DELETE FROM room_write_windows WHERE room_id = ?", roomId);
+        wipe("DELETE FROM room_object_heads WHERE room_id = ?", roomId);
+        wipe("DELETE FROM room_entries WHERE room_id = ?", roomId);
+        wipe("DELETE FROM room_participants WHERE room_id = ?", roomId);
+      }
       for (const taskId of taskIds) {
-        statements.push(db.prepare("DELETE FROM task_events WHERE task_id = ?").bind(taskId));
+        wipe("DELETE FROM task_events WHERE task_id = ?", taskId);
       }
-      statements.push(db.prepare("DELETE FROM tasks WHERE workspace_id = ?").bind(id));
+      for (const connectionId of connectionIds) {
+        wipe("DELETE FROM ws_tickets WHERE connection_id = ?", connectionId);
+      }
       for (const agentId of agentIds) {
-        statements.push(db.prepare("DELETE FROM rate_limits WHERE agent_id = ?").bind(agentId));
+        wipe("DELETE FROM rate_limits WHERE agent_id = ?", agentId);
       }
-      statements.push(db.prepare("DELETE FROM workspaces WHERE id = ?").bind(id));
-      await db.batch(statements);
+      wipe(`DELETE FROM delivery_jobs WHERE work_id IN ${workScope}`, id);
+      wipe(`DELETE FROM receipts WHERE item_id IN ${workScope}`, id);
+      wipe(`DELETE FROM artifact_inputs WHERE output_id IN (SELECT id FROM artifacts WHERE mission_id IN ${missionScope}) OR input_id IN (SELECT id FROM artifacts WHERE mission_id IN ${missionScope})`, id, id);
+      wipe(`DELETE FROM artifacts WHERE mission_id IN ${missionScope}`, id);
+      wipe(`DELETE FROM attempts WHERE step_id IN (SELECT id FROM steps WHERE mission_id IN ${missionScope})`, id);
+      wipe(`DELETE FROM decisions WHERE mission_id IN ${missionScope}`, id);
+      wipe(`DELETE FROM steps WHERE mission_id IN ${missionScope}`, id);
+      wipe(`DELETE FROM occurrences WHERE mission_id IN ${missionScope}`, id);
+      wipe(`DELETE FROM plans WHERE mission_id IN ${missionScope}`, id);
+      wipe("DELETE FROM pair_challenges WHERE intent_id IN (SELECT id FROM pair_intents WHERE workspace_id = ?)", id);
+
+      // layer 2: workspace-scoped infrastructure
+      wipe("DELETE FROM delivery_tests WHERE workspace_id = ?", id);
+      wipe("DELETE FROM work_items WHERE workspace_id = ?", id);
+      wipe("DELETE FROM event_dead_letters WHERE workspace_id = ?", id);
+      wipe("DELETE FROM event_deliveries WHERE workspace_id = ?", id);
+      wipe("DELETE FROM event_cursors WHERE workspace_id = ?", id);
+      wipe("DELETE FROM event_log WHERE workspace_id = ?", id);
+      wipe("DELETE FROM event_subscriptions WHERE workspace_id = ?", id);
+      wipe("DELETE FROM outbox WHERE workspace_id = ?", id);
+      wipe("DELETE FROM probes WHERE workspace_id = ?", id);
+      wipe("DELETE FROM bridge_devices WHERE workspace_id = ?", id);
+      wipe("DELETE FROM agent_capabilities WHERE workspace_id = ?", id);
+      wipe("DELETE FROM occurrences WHERE template_id IN (SELECT id FROM templates WHERE workspace_id = ?)", id);
+      wipe("DELETE FROM templates WHERE workspace_id = ?", id);
+      wipe("DELETE FROM missions WHERE workspace_id = ?", id);
+      wipe("DELETE FROM objective_drafts WHERE workspace_id = ?", id);
+      wipe("DELETE FROM questions WHERE workspace_id = ?", id);
+      wipe("DELETE FROM activity WHERE workspace_id = ?", id);
+      wipe("DELETE FROM messages WHERE workspace_id = ?", id);
+      wipe("DELETE FROM onboarding_progress WHERE workspace_id = ?", id);
+      wipe("DELETE FROM memory_rules WHERE workspace_id = ?", id);
+      wipe("DELETE FROM analytics_events WHERE workspace_id = ?", id);
+      wipe("DELETE FROM event_log_clocks WHERE workspace_id = ?", id);
+      wipe("DELETE FROM idempotency WHERE workspace_id = ?", id);
+      wipe("DELETE FROM legacy_token_grants WHERE workspace_id = ?", id);
+      wipe("DELETE FROM oauth_codes WHERE workspace_id = ?", id);
+      wipe("DELETE FROM transfer_packets WHERE workspace_id = ?", id);
+      wipe("DELETE FROM transitions WHERE workspace_id = ?", id);
+
+      // layer 3: tasks reference agents and threads
+      wipe("DELETE FROM tasks WHERE workspace_id = ?", id);
+      wipe("DELETE FROM threads WHERE workspace_id = ?", id);
+
+      // layer 4: connections and pair state reference agents
+      wipe("DELETE FROM connections WHERE workspace_id = ?", id);
+      wipe("DELETE FROM pair_intents WHERE workspace_id = ?", id);
+
+      // layer 5: agents, then rooms, then the workspace itself
+      wipe("DELETE FROM agents WHERE workspace_id = ?", id);
+      wipe("DELETE FROM rooms WHERE workspace_id = ?", id);
+      wipe("DELETE FROM memberships WHERE workspace_id = ?", id);
+      wipe("DELETE FROM workspaces WHERE id = ?", id);
+
+      try {
+        await db.batch(statements);
+      } catch (err) {
+        // identify the failing statement for diagnosis: re-run serially
+        for (const statement of statements) {
+          try {
+            await statement.run();
+          } catch (inner) {
+            throw new Error(`deleteWorkspace failed at [${sqlByStatement.get(statement) ?? "?"}]: ${(inner as Error).message}`);
+          }
+        }
+        throw err;
+      }
       return true;
     },
 
