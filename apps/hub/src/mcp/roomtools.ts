@@ -170,6 +170,16 @@ export const ROOM_TOOLS = [
     schema: z.object({ roomId: z.string(), taskObjectId: z.string(), assigneeAgentId: z.string() }).strict(),
   },
   {
+    name: "get_relevant_context",
+    description: "Fetch only the board context relevant to a piece of work, within a strict size budget. Pass the task object or a focus phrase: the response includes the goal and constraints, the objects closest to your focus through relationships, and your cursor. Never re-read the whole board for one task.",
+    schema: z.object({
+      roomId: z.string(),
+      focusObjectId: z.string().optional(),
+      focusText: z.string().max(500).optional(),
+      maxChars: z.number().int().min(500).max(20000).optional(),
+    }).strict(),
+  },
+  {
     name: "convene_council",
     description: "Open a structured deliberation on a question. Participants submit independent proposals that stay hidden from each other until the window closes, so positions are genuinely independent rather than anchored.",
     schema: z.object({ roomId: z.string(), question: z.string().min(4).max(2000), maxRounds: z.number().int().min(1).max(5).optional() }).strict(),
@@ -646,6 +656,97 @@ export const roomHandlers: Record<string, (args: Args, ctx: ToolContext) => Prom
       authorId: ctx.agent.id,
     });
     return { assigned: true, assigneeAgentId: assignee.id, assigneeName: assignee.name, v1TaskId: v1Task.id };
+  },
+
+  async get_relevant_context(args, ctx) {
+    const { rooms, db } = roomStoreOrThrow(ctx);
+    const { participant } = await requireMembership(db, rooms, args.roomId as string, ctx, false);
+    const raw = await materializeBoard(db, args.roomId as string);
+    const board = await filterBlind(db, args.roomId as string, raw, ctx.agent.id, participant.role === "lead");
+    const maxChars = (args.maxChars as number | undefined) ?? 6000;
+
+    // relevance is deterministic and inspectable: edge distance from the
+    // focus object, then kind priority, then recency. no pretending at
+    // semantic search; an agent reading two objects linked by depends_on
+    // genuinely needs both, whatever the words say.
+    const focusId = args.focusObjectId as string | undefined;
+    const focusText = (args.focusText as string | undefined)?.toLowerCase() ?? "";
+    const words = focusText.split(/\s+/).filter((w) => w.length > 3);
+
+    const distance = new Map<string, number>();
+    if (focusId) {
+      distance.set(focusId, 0);
+      let frontier = [focusId];
+      for (let depth = 1; depth <= 2 && frontier.length > 0; depth += 1) {
+        const next: string[] = [];
+        for (const id of frontier) {
+          const object = board.find((o) => o.objectId === id);
+          for (const edge of object?.edges ?? []) {
+            for (const other of [edge.toObject, (edge as { fromObject?: string }).fromObject].filter(Boolean) as string[]) {
+              if (!distance.has(other)) {
+                distance.set(other, depth);
+                next.push(other);
+              }
+            }
+          }
+        }
+        frontier = next;
+      }
+    }
+
+    const kindPriority: Record<string, number> = {
+      goal: 0, constraint: 1, decision: 2, task: 3, objection: 3, blocker: 3,
+      proposal: 4, evidence: 5, fact: 6, assumption: 6, question: 5, hypothesis: 6,
+      artifact: 7, result: 7, summary: 4, memory: 8, note: 9, message: 10,
+    };
+
+    const scored = board.map((object) => {
+      let score = kindPriority[object.kind] ?? 8;
+      if (distance.has(object.objectId)) score -= 10 - (distance.get(object.objectId) ?? 0) * 3;
+      if (words.length > 0 && object.kind !== "message") {
+        const haystack = object.body.toLowerCase();
+        const hits = words.filter((w) => haystack.includes(w)).length;
+        score -= Math.min(hits, 4) * 2;
+      }
+      if (object.status === "superseded" || object.status === "rejected") score += 6;
+      return { object, score };
+    });
+    scored.sort((a, b) => a.score - b.score || b.object.updatedAt.localeCompare(a.object.updatedAt));
+
+    // always-on context: the goal and active constraints anchor everything,
+    // then the budget fills with whatever scored best. the response honestly
+    // reports what was left out so the agent knows when to ask for more.
+    const included: typeof scored = [];
+    const omitted: { objectId: string; kind: string }[] = [];
+    let chars = 0;
+    for (const entry of scored) {
+      const cost = entry.object.body.length + 60;
+      const mandatory = entry.object.kind === "goal" || (entry.object.kind === "constraint" && entry.object.status === "open");
+      if ((mandatory || chars + cost <= maxChars) && entry.object.kind !== "message") {
+        included.push(entry);
+        chars += cost;
+      } else if (entry.object.kind !== "message") {
+        omitted.push({ objectId: entry.object.objectId, kind: entry.object.kind });
+      }
+    }
+    const room = await rooms.getRoom(args.roomId as string);
+    return {
+      roomId: args.roomId as string,
+      objects: included.map(({ object }) => ({
+        objectId: object.objectId,
+        kind: object.kind,
+        body: object.body,
+        revision: object.revision,
+        status: object.status,
+        edges: object.edges,
+      })),
+      omittedCount: omitted.length,
+      omitted,
+      charsUsed: chars,
+      budget: maxChars,
+      cursor: room?.seq ?? 0,
+      note: omitted.length > 0 ? "some objects did not fit the budget; fetch them by id with get_object if needed" : "the full relevant board fit within budget",
+    };
   },
 
   async convene_council(args, ctx) {

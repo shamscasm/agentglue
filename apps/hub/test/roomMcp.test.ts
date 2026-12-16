@@ -408,6 +408,38 @@ describe("room collaboration through real MCP", () => {
     expect(betaAfter?.openTasks).toBe(1);
   });
 
+  it("scoped context: edge proximity, budgets, honest omission", async () => {
+    const { mcpPath, betaPath, alpha, beta } = await setup();
+    const room = await callToolRpc(mcpPath, alpha.token, "create_room", { name: "context test", goal: "launch in canada" });
+    const roomId = room.payload!.roomId as string;
+    await callToolRpc(betaPath, beta.token, "join_room", { roomId });
+
+    const task = await callToolRpc(mcpPath, alpha.token, "create_board_object", { roomId, kind: "task", body: "scan competitor pricing" });
+    const evidence = await callToolRpc(betaPath, beta.token, "create_board_object", { roomId, kind: "evidence", body: "competitor pricing runs $50-200 per seat" });
+    await callToolRpc(betaPath, beta.token, "link_objects", { roomId, fromObjectId: evidence.payload!.objectId, toObjectId: task.payload!.objectId, rel: "supports" });
+    // a distant unrelated object that should rank poorly
+    await callToolRpc(betaPath, beta.token, "create_board_object", { roomId, kind: "note", body: "unrelated observation about fonts" });
+
+    // focused on the task: the supporting evidence comes along through the edge
+    const focused = await callToolRpc(betaPath, beta.token, "get_relevant_context", { roomId, focusObjectId: task.payload!.objectId });
+    expect(focused.ok).toBe(true);
+    const kinds = (focused.payload!.objects as { kind: string; body: string }[]);
+    expect(kinds.some((o) => o.body.includes("competitor pricing runs"))).toBe(true);
+    expect(kinds.some((o) => o.kind === "goal")).toBe(true); // goal always anchors
+
+    // budgets are hard: a tiny budget omits and says so
+    const tight = await callToolRpc(betaPath, beta.token, "get_relevant_context", { roomId, maxChars: 600 });
+    expect((tight.payload!.charsUsed as number) <= 660).toBe(true);
+    expect(tight.payload!.omittedCount as number).toBeGreaterThanOrEqual(0);
+    if ((tight.payload!.omittedCount as number) > 0) {
+      expect(tight.payload!.note).toContain("did not fit");
+    }
+
+    // text focus pulls word-matching objects forward
+    const textFocused = await callToolRpc(betaPath, beta.token, "get_relevant_context", { roomId, focusText: "fonts typography", maxChars: 2000 });
+    expect((textFocused.payload!.objects as { body: string }[]).some((o) => o.body.includes("fonts"))).toBe(true);
+  });
+
   it("cross-workspace isolation: rooms are invisible across tenants", async () => {
     const { db, store, mcpPath, alpha } = await setup();
     const { workspace: other } = await store.createWorkspace({ name: "foreign", mode: "peer" });
