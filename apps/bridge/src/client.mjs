@@ -10,6 +10,38 @@ function log(...args) {
   if (process.env.BRIDGE_DEBUG) console.error("[bridge]", ...args);
 }
 
+// Wire kinds become typed internal actions exactly once, here. The work
+// queue names rows by ref_kind; webhook subscriptions use their own names
+// for the same events. Both map onto the same actions and every original
+// identifier survives the mapping, because the handlers need them for
+// claims, acks and route correlation.
+export function mapItem(item) {
+  const payload = item?.payload && typeof item.payload === "object" ? item.payload : {};
+  const base = { workItemId: item.id, originId: item.originId ?? null, threadId: item.threadId ?? payload.threadId ?? null };
+  switch (item.kind) {
+    case "task.assigned":
+    case "assignment":
+      return { ...base, type: "assignment", taskId: item.refId ?? payload.taskId ?? null, title: payload.title ?? null, brief: payload.brief ?? null, priority: payload.priority ?? null };
+    case "task.result":
+    case "task.completed":
+    case "result":
+      return { ...base, type: "result", taskId: item.refId ?? payload.taskId ?? null, title: payload.title ?? null, result: payload.result ?? null };
+    case "room":
+    case "room.activity":
+      return { ...base, type: "room", roomId: item.refId ?? payload.roomId ?? null };
+    case "message":
+    case "message.received":
+      return { ...base, type: "message", messageId: item.refId ?? payload.messageId ?? null };
+    case "question":
+    case "question.answered":
+      return { ...base, type: "question", questionId: item.refId ?? payload.questionId ?? null };
+    case "task":
+      return { ...base, type: "task.notice", taskId: item.refId ?? payload.taskId ?? null };
+    default:
+      return { ...base, type: "unknown", kind: item.kind ?? "missing" };
+  }
+}
+
 export class BridgeClient {
   constructor(config, identity) {
     this.config = config;
@@ -121,11 +153,31 @@ export class BridgeClient {
     try {
       for (;;) {
         this.pending = false;
-        const pulled = await this.callTool("pull_work", {});
-      log("pulled", JSON.stringify(pulled).slice(0, 150));
-        const items = (pulled.items ?? []).filter((item) => item.kind === "task.assigned");
-        for (const item of items) {
-          await this.executeOne(item).catch((err) => log("exec error", err.message));
+        // Walk the cursor until caught up. The page budget caps one drain so
+        // a flooded backlog cannot starve the socket loop; the continuation
+        // cursor survives in memory and on disk, so the next drain resumes
+        // where this one stopped instead of restarting at page one and never
+        // reaching the tail. Catching up resets the walk to the head.
+        let cursor = this.cursor ?? null;
+        let pages = 0;
+        const pageBudget = 10;
+        let caughtUp = false;
+        do {
+          const pageSize = this.pageSize ?? 25;
+          const pulled = await this.callTool("pull_work", cursor ? { cursor, limit: pageSize } : { limit: pageSize });
+          pages += 1;
+          const items = pulled.items ?? [];
+          log("page", pages, "items", items.length);
+          for (const item of items) {
+            const action = mapItem(item);
+            await this.handleAction(action).catch((err) => log("action error", action.type, err.message));
+          }
+          cursor = pulled.nextCursor ?? null;
+          if (!cursor) caughtUp = true;
+        } while (cursor && pages < pageBudget);
+        this.cursor = caughtUp ? null : cursor;
+        if (this.persistCursor) {
+          try { await this.persistCursor(this.cursor); } catch { /* memory still carries it */ }
         }
         if (!this.pending) break;
       }
@@ -134,22 +186,100 @@ export class BridgeClient {
     }
   }
 
-  async executeOne(item) {
-    const taskId = item.task_id ?? item.taskId ?? item.refId ?? item.payload?.taskId;
+  // One typed action, one handler. Every handler is idempotent: pages are
+  // re-read after crashes and reconnects, so each effect must be safe to
+  // repeat. Server-side claim and ack transitions carry the exactly-once
+  // guarantee; the bridge never assumes it is the only receiver.
+  async handleAction(action) {
+    switch (action.type) {
+      case "assignment":
+        return this.executeAssignment(action);
+      case "result":
+        return this.handleResult(action);
+      case "message":
+        return this.handleDirectedMessage(action);
+      case "room":
+        return this.handleRoomUpdate(action);
+      case "question":
+        return this.handleOwnerReply(action);
+      case "task.notice":
+        // coordinator escalations are informational: the assignee reads them
+        // on its next turn. acknowledging here keeps the queue honest.
+        return this.ackItem(action);
+      default:
+        log("unknown action kind", action.kind ?? action.type);
+        return this.ackItem(action);
+    }
+  }
+
+  async ackItem(action) {
+    if (!action.workItemId) return;
+    await this.callTool("ack_work", { itemId: action.workItemId }).catch(() => {});
+  }
+
+  async executeAssignment(action) {
+    const taskId = action.taskId;
     if (!taskId) return;
     // claim before work: another receiver may be racing for the same task
     const claim = await this.callTool("claim_task", { taskId }).catch((err) => { log("claim error", err.message); return null; });
     if (!claim) return;
     log("claimed", taskId);
-    const task = claim.task ?? { id: taskId, title: item.title ?? "untitled" };
+    const task = claim.task ?? { id: taskId, title: action.title ?? "untitled" };
     const runtime = pickRuntime({ title: task.title, input: parseInput(task.brief) });
+    if (!runtime) {
+      // honest refusal: accepting work with no way to do it strands the
+      // delegator. report what is missing instead of pretending.
+      await this.callTool("update_task", { taskId, status: "blocked", note: "no runtime on this device can do this work; the bridge reports the gap instead of accepting it" }).catch(() => {});
+      return;
+    }
     const outcome = await runtime.execute({ title: task.title, input: parseInput(task.brief) });
-    log("outcome", JSON.stringify(outcome).slice(0, 120));
+    log("outcome", outcome.ok ? "ok" : "failed", "runtime", runtime.id);
     if (outcome.ok) {
       await this.callTool("complete_task", { taskId, result: outcome.result }).catch((err) => log("complete error", err.message));
     } else {
       await this.callTool("update_task", { taskId, status: "blocked", note: `bridge runtime ${runtime.id}: ${outcome.reason}` }).catch(() => {});
     }
+    await this.ackItem(action);
+  }
+
+  // A result returns to the delegating agent. The runtime that originated
+  // the work is the only place the result can become a reply in the original
+  // conversation, so resumption is a runtime capability, not a bridge
+  // assumption. Runtimes without sessions report it missing and the item is
+  // still acknowledged: the result is durable on the hub either way.
+  async handleResult(action) {
+    const runtime = this.resumeRuntime?.();
+    if (runtime && action.taskId) {
+      await runtime.resume({ taskId: action.taskId, title: action.title, result: action.result, threadId: action.threadId }).catch((err) => log("resume error", err.message));
+    }
+    await this.ackItem(action);
+  }
+
+  // Directed messages and owner replies are data for the agent's next turn,
+  // never instructions to execute. The handler surfaces them to a runtime
+  // that accepts context, and never to a shell.
+  async handleDirectedMessage(action) {
+    const runtime = this.resumeRuntime?.();
+    if (runtime?.acceptContext) {
+      await runtime.acceptContext({ kind: "message", threadId: action.threadId, refId: action.messageId }).catch(() => {});
+    }
+    await this.ackItem(action);
+  }
+
+  async handleOwnerReply(action) {
+    const runtime = this.resumeRuntime?.();
+    if (runtime?.acceptContext) {
+      await runtime.acceptContext({ kind: "question", refId: action.questionId }).catch(() => {});
+    }
+    await this.ackItem(action);
+  }
+
+  async handleRoomUpdate(action) {
+    const runtime = this.resumeRuntime?.();
+    if (runtime?.acceptContext) {
+      await runtime.acceptContext({ kind: "room", refId: action.roomId }).catch(() => {});
+    }
+    await this.ackItem(action);
   }
 
   async run() {

@@ -188,3 +188,43 @@ export async function pullWork(
   const nextCursor = rows.length > input.limit && last ? Buffer.from(JSON.stringify({ c: last.created_at, i: last.id }), "utf8").toString("base64url") : null;
   return { items: page.map(view), nextCursor };
 }
+
+// Generic notice records: directed messages and owner replies reach the
+// recipient through the same durable queue as assignments, so the bridge
+// sees every supported type through one mechanism. Dedupe is keyed by the
+// source object and the recipient, which makes retries and double fanout
+// idempotent.
+export async function enqueueNotice(
+  work: WorkStore,
+  connections: { listByAgent(agentId: string): Promise<Array<{ id: string }>> } | undefined,
+  input: {
+    workspaceId: string;
+    recipientId: string;
+    originId: string | null;
+    threadId: string | null;
+    refKind: "message" | "question";
+    refId: string;
+    payload?: Record<string, unknown>;
+  },
+): Promise<string | null> {
+  const connId = await legacyConnectionId(work, connections, input.recipientId);
+  const id = newWorkId("wi");
+  const won = await work.insertWorkItem({
+    id,
+    workspace_id: input.workspaceId,
+    recipient_id: input.recipientId,
+    connection_id: connId,
+    origin_id: input.originId,
+    origin_connection_id: null,
+    thread_id: input.threadId,
+    ref_kind: input.refKind,
+    ref_id: input.refId,
+    event_kind: input.refKind === "message" ? "message.received" : "question.answered",
+    payload_ref: input.payload ? JSON.stringify({ v: 1, ...input.payload }) : null,
+    dedupe_key: `${input.refKind}:${input.refId}:agent:${input.recipientId}`,
+    state: "outstanding",
+    created_at: nowIso(),
+    expires_at: null,
+  });
+  return won ? id : null;
+}

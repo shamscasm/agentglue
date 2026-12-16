@@ -82,6 +82,17 @@ switch (command) {
       process.exit(2);
     }
     const client = new BridgeClient(config, deviceIdentity());
+    // durable continuation: the pagination cursor survives process restarts,
+    // so a flooded backlog never strands page two when the bridge relaunches.
+    const statePath = join(configDir, "bridge-state.json");
+    try {
+      const state = JSON.parse(await readFile(statePath, "utf8"));
+      if (typeof state.cursor === "string") client.cursor = state.cursor;
+    } catch { /* first run starts at the head */ }
+    client.persistCursor = async (cursor) => {
+      await mkdir(configDir, { recursive: true });
+      await writeFile(statePath, JSON.stringify({ cursor }), { mode: 0o600 });
+    };
     console.log(`bridge running as ${config.agentId} on ${hostname()}. ctrl-c to stop.`);
     process.on("SIGINT", () => {
       console.log("\nstopping.");

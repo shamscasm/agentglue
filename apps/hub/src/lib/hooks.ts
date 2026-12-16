@@ -111,6 +111,27 @@ export function createHubHooks(getStore: () => Store, env: Env, opts: HubHooksOp
           },
           { argument: "thread_id", value: msg.threadId },
         );
+        // durable notice records: the bridge receives directed messages
+        // through the same exactly-once queue as assignments. mirrors the
+        // recipient set above; the dedupe key makes retries no-ops.
+        if (opts.workStore) {
+          const { enqueueNotice } = await import("../work/commands.js");
+          for (const agentId of recipients) {
+            const itemId = await enqueueNotice(opts.workStore, opts.connections, {
+              workspaceId: event.workspaceId,
+              recipientId: agentId,
+              originId: msg.fromAgentId ?? null,
+              threadId: msg.threadId,
+              refKind: "message",
+              refId: msg.id,
+              payload: { kind: msg.toAgentId ? "direct" : "thread" },
+            });
+            if (itemId && opts.routeWork) {
+              const rows = opts.connections ? await opts.connections.listByAgent(agentId) : [];
+              void Promise.resolve(opts.routeWork({ workspaceId: event.workspaceId, itemId, connectionId: rows[0]?.id ?? null, expiresAt: null })).catch(() => undefined);
+            }
+          }
+        }
       } else if (event.type === "task") {
         const task = event.data;
         if (task.assignedTo && task.status !== "done" && task.status !== "cancelled") {

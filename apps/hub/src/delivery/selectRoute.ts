@@ -83,6 +83,27 @@ export async function routeWorkItem(
   input: { workspaceId: string; itemId: string; connectionId: string | null; expiresAt: string | null },
 ): Promise<RouteKind> {
   if (input.connectionId) {
+    // route generation comes from storage, never a constant: revoking and
+    // re-pairing a connection moves the generation forward, and frames keyed
+    // to the old generation are stale by construction. a revoked or missing
+    // connection is never routed at all: no valid route means the item waits
+    // for the poll path or a repair, which is the honest outcome.
+    const connection = await env.DB.prepare("SELECT generation, state, agent_id FROM connections WHERE id = ?")
+      .bind(input.connectionId)
+      .first<{ generation: number; state: string; agent_id: string }>();
+    if (!connection || connection.state === "revoked") {
+      return "poll";
+    }
+    // lifecycle recheck at send time: disconnected and removed agents never
+    // receive fresh pushes even when their connection row still looks live.
+    const agent = await env.DB.prepare("SELECT lifecycle, status FROM agents WHERE id = ?")
+      .bind(connection.agent_id)
+      .first<{ lifecycle: string | null; status: string }>();
+    const lifecycle = agent?.lifecycle ?? (agent?.status === "active" ? "active" : "paused");
+    if (!agent || lifecycle === "disconnected" || lifecycle === "removed") {
+      return "poll";
+    }
+    const generation = connection.generation;
     // the frame carries what the item is, not just that it exists. fetching
     // the row here is one read per activation, which is nothing next to the
     // reasoning turn it unlocks.
@@ -94,7 +115,7 @@ export async function routeWorkItem(
           workspaceId: input.workspaceId,
           connectionId: input.connectionId,
           itemId: input.itemId,
-          generation: 1,
+          generation,
           expiresAt: input.expiresAt,
           kind: item.ref_kind,
           refId: item.ref_id,
@@ -106,7 +127,7 @@ export async function routeWorkItem(
           workspaceId: input.workspaceId,
           connectionId: input.connectionId,
           itemId: input.itemId,
-          generation: 1,
+          generation,
           expiresAt: input.expiresAt,
         });
     if (delivered > 0) {
