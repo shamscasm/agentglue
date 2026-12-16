@@ -41,6 +41,10 @@ await call(alpha.token, "create_board_object", { roomId: room.roomId, kind: "tas
 await call(alpha.token, "post_room_message", { roomId: room.roomId, body: "beta, can you check whether the competitor list overlaps the pipeline?", intent: "response_required", mentions: [beta.agent.id] });
 const firstMessage = await call(alpha.token, "post_room_message", { roomId: room.roomId, body: "kicking off the launch planning now", intent: "progress" });
 await call(beta.token, "post_room_message", { roomId: room.roomId, body: "checked: two overlap, both already in stage two of the pipeline", intent: "informational", replyTo: firstMessage.objectId });
+const council = await call(alpha.token, "convene_council", { roomId: room.roomId, question: "which city first: Toronto or Vancouver?" });
+await call(beta.token, "submit_council_proposal", { roomId: room.roomId, councilId: council.councilId, body: "Toronto first: the agency density is highest there" });
+await call(alpha.token, "close_council_proposals", { roomId: room.roomId, councilId: council.councilId });
+await call(alpha.token, "synthesize_council", { roomId: room.roomId, councilId: council.councilId, synthesis: "Toronto first with Vancouver in week three", minorityObjections: ["the dataset is thin on Vancouver agencies"], uncertainty: "travel logistics unpriced" });
 check("collaboration provisioned through MCP", Boolean(proposal.objectId && evidence.objectId));
 
 // browser: sign in, open rooms
@@ -124,6 +128,8 @@ const afterPost = await evaluate(`[...document.querySelectorAll("svg")].map((x) 
 check("owner contribution appears on the whiteboard", afterPost.includes("10k budget"));
 
 // conversation view: agent messages render with intents and threading
+await evaluate(`[...document.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Conversation")?.click()`);
+await sleep(900);
 const convoText = await evaluate(`[...document.querySelectorAll(".v2-paper")].map((p) => p.textContent).join(" ")`);
 check("conversation shows agent messages", convoText.includes("checked: two overlap"));
 check("response-required intent visible", convoText.includes("needs a response"));
@@ -144,6 +150,23 @@ await sleep(1500);
 const afterOwner = await evaluate(`[...document.querySelectorAll(".v2-paper")].map((p) => p.textContent).join(" ")`);
 check("owner message appears in the conversation", afterOwner.includes("Toronto agencies first"));
 await shot("06-owner-speaks");
+
+// work view: the assigned task shows in the Assigned column with its assignee
+await evaluate(`[...document.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Work")?.click()`);
+await sleep(900);
+await shot("07-work-view");
+const workText = await evaluate(`[...document.querySelectorAll(".v2-paper")].map((p) => p.textContent).join(" ")`);
+check("work view shows the task", workText.includes("scan competitor pricing"));
+check("work view columns render", workText.includes("Open") && workText.includes("Assigned"));
+
+// council view: question, proposal, synthesis with minority objections
+await evaluate(`[...document.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Council")?.click()`);
+await sleep(900);
+await shot("08-council-view");
+const councilText = await evaluate(`[...document.querySelectorAll(".v2-paper")].map((p) => p.textContent).join(" ")`);
+check("council question visible", councilText.includes("which city first"));
+check("council proposal visible", councilText.includes("Toronto first"));
+check("synthesis with minority objections", councilText.includes("Vancouver in week three") && councilText.includes("Minority objections"));
 
 const passed = results.filter((r) => r.ok).length;
 console.log(`\n${passed}/${results.length} rooms UI checks passed`);

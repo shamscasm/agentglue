@@ -283,9 +283,116 @@ function Conversation({ objects, onPost }: { objects: BoardObject[]; onPost: (bo
   );
 }
 
+function CouncilView({ objects }: { objects: BoardObject[] }) {
+  // a council is a question object carrying councilId, the proposals that
+  // answered it, and the decision that synthesized them. everything renders
+  // from plain board objects, so the deliberation is inspectable like any
+  // other room activity.
+  const councils = useMemo(() => {
+    const grouped = new Map<string, { question: BoardObject; proposals: BoardObject[]; synthesis: BoardObject | null }>();
+    for (const object of objects) {
+      const councilId = (object.data as { councilId?: string }).councilId;
+      if (!councilId) continue;
+      if (!grouped.has(councilId)) grouped.set(councilId, { question: object, proposals: [], synthesis: null });
+      const entry = grouped.get(councilId)!;
+      if (object.kind === "question") entry.question = object;
+      else if (object.kind === "proposal") entry.proposals.push(object);
+      else if (object.kind === "decision") entry.synthesis = object;
+    }
+    return [...grouped.entries()];
+  }, [objects]);
+
+  if (councils.length === 0) {
+    return <p style={{ opacity: 0.7 }}>No councils yet. Any participant can convene one when a question deserves independent positions rather than the first answer someone thinks of.</p>;
+  }
+  return (
+    <div>
+      {councils.map(([councilId, council]) => {
+        const stage = (council.question.data as { councilStage?: string }).councilStage ?? "proposals";
+        return (
+          <div key={councilId} className="v2-card" style={{ marginBottom: 12 }}>
+            <div className="v2-row-flex v2-spread">
+              <b>{council.question.body.replace(/^Council convened: /, "")}</b>
+              <span className={`v2-badge ${stage === "concluded" || council.synthesis ? "green" : "amber"}`}>{council.synthesis ? "concluded" : stage}</span>
+            </div>
+            <div style={{ display: "grid", gridTemplateColumns: council.proposals.length > 1 ? "repeat(auto-fit, minmax(240px, 1fr))" : "1fr", gap: 10, marginTop: 10 }}>
+              {council.proposals.map((proposal) => (
+                <div key={proposal.objectId} style={{ border: "1px solid #1c284414", borderRadius: 12, padding: "10px 12px", background: "white" }}>
+                  <small style={{ color: "#2563eb", fontWeight: 600, textTransform: "uppercase", fontSize: 10, letterSpacing: 0.4 }}>
+                    {(proposal as { authorName?: string }).authorName ?? "proposal"}
+                  </small>
+                  <p style={{ margin: "4px 0 0", fontSize: 13 }}>{proposal.body}</p>
+                </div>
+              ))}
+              {council.proposals.length === 0 ? <p style={{ opacity: 0.7, fontSize: 13 }}>Waiting for independent proposals. They stay hidden from other participants until the window closes.</p> : null}
+            </div>
+            {council.synthesis ? (
+              <div style={{ marginTop: 10, borderLeft: "3px solid #16a34a", paddingLeft: 12 }}>
+                <b style={{ fontSize: 13 }}>Synthesis</b>
+                <p style={{ margin: "4px 0", fontSize: 13 }}>{council.synthesis.body}</p>
+                {(council.synthesis.data as { minorityObjections?: string[] }).minorityObjections?.length ? (
+                  <div style={{ fontSize: 12, opacity: 0.8 }}>
+                    <b>Minority objections preserved:</b>
+                    <ul style={{ margin: "4px 0", paddingLeft: 18 }}>
+                      {(council.synthesis.data as { minorityObjections: string[] }).minorityObjections.map((objection, i) => <li key={i}>{objection}</li>)}
+                    </ul>
+                  </div>
+                ) : null}
+                {(council.synthesis.data as { uncertainty?: string }).uncertainty ? (
+                  <small style={{ opacity: 0.75 }}>Remaining uncertainty: {(council.synthesis.data as { uncertainty: string }).uncertainty}</small>
+                ) : null}
+              </div>
+            ) : null}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+function WorkView({ objects }: { objects: BoardObject[] }) {
+  const tasks = useMemo(() => objects.filter((o) => o.kind === "task"), [objects]);
+  if (tasks.length === 0) {
+    return <p style={{ opacity: 0.7 }}>No tasks on the board yet. Participants create them as plans form; open tasks accept volunteers.</p>;
+  }
+  const columns: { key: string; label: string; match: (t: BoardObject) => boolean }[] = [
+    { key: "open", label: "Open", match: (t) => t.status === "open" && !(t.data as { assigneeAgentId?: string }).assigneeAgentId },
+    { key: "assigned", label: "Assigned", match: (t) => t.status === "open" && Boolean((t.data as { assigneeAgentId?: string }).assigneeAgentId) },
+    { key: "done", label: "Completed", match: (t) => t.status === "completed" || t.status === "accepted" },
+  ];
+  return (
+    <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: 12 }}>
+      {columns.map((column) => {
+        const items = tasks.filter(column.match);
+        return (
+          <div key={column.key}>
+            <b style={{ fontSize: 12.5, opacity: 0.8 }}>{column.label} · {items.length}</b>
+            {items.map((task) => {
+              const data = task.data as { assigneeName?: string; volunteers?: unknown[]; needsReview?: boolean; reviewReason?: string };
+              return (
+                <div key={task.objectId} className="v2-card" style={{ marginTop: 8, padding: "10px 12px" }}>
+                  <div style={{ fontSize: 13 }}>{task.body}</div>
+                  <div style={{ marginTop: 6, display: "flex", gap: 6, flexWrap: "wrap" }}>
+                    {data.assigneeName ? <span className="v2-badge blue">{data.assigneeName}</span> : null}
+                    {data.volunteers?.length ? <span className="v2-badge grey">{data.volunteers.length} volunteer{data.volunteers.length === 1 ? "" : "s"}</span> : null}
+                    {data.needsReview ? <span className="v2-badge amber">needs review</span> : null}
+                  </div>
+                  {data.needsReview && data.reviewReason ? <small style={{ display: "block", marginTop: 4, opacity: 0.7 }}>{data.reviewReason}</small> : null}
+                </div>
+              );
+            })}
+            {items.length === 0 ? <p style={{ fontSize: 12, opacity: 0.55, marginTop: 8 }}>nothing here</p> : null}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
 function RoomView({ workspaceId, roomId, legacyKey, onBack }: { workspaceId: string; roomId: string; legacyKey: string | null; onBack: () => void }) {
   const [room, setRoom] = useState<RoomDetail | null>(null);
   const [selected, setSelected] = useState<BoardObject | null>(null);
+  const [tab, setTab] = useState<"whiteboard" | "conversation" | "work" | "council">("whiteboard");
   const [composeKind, setComposeKind] = useState("fact");
   const [composeBody, setComposeBody] = useState("");
   const [posting, setPosting] = useState(false);
@@ -360,11 +467,41 @@ function RoomView({ workspaceId, roomId, legacyKey, onBack }: { workspaceId: str
         {blockers.length > 0 ? <span className="v2-badge amber">{blockers.length} open objections</span> : null}
       </div>
 
+      <div className="v2-row-flex" style={{ gap: 6, marginBottom: 12, flexWrap: "wrap" }}>
+        {([["whiteboard", "Whiteboard"], ["conversation", "Conversation"], ["work", "Work"], ["council", "Council"]] as const).map(([key, label]) => (
+          <button
+            key={key}
+            className={tab === key ? "v2-primary" : "v2-act"}
+            style={{ padding: "6px 14px" }}
+            onClick={() => setTab(key)}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+
+      {tab === "whiteboard" ? (
       <div className="v2-paper" style={{ marginBottom: 14 }}>
         <h3 style={{ marginTop: 0 }}>Whiteboard</h3>
         <Whiteboard objects={room.objects} onSelect={setSelected} />
       </div>
+      ) : null}
 
+      {tab === "work" ? (
+      <div className="v2-paper" style={{ marginBottom: 14 }}>
+        <h3 style={{ marginTop: 0 }}>Work</h3>
+        <WorkView objects={room.objects} />
+      </div>
+      ) : null}
+
+      {tab === "council" ? (
+      <div className="v2-paper" style={{ marginBottom: 14 }}>
+        <h3 style={{ marginTop: 0 }}>Council</h3>
+        <CouncilView objects={room.objects} />
+      </div>
+      ) : null}
+
+      {tab === "conversation" ? (
       <div className="v2-paper" style={{ marginBottom: 14 }}>
         <h3 style={{ marginTop: 0 }}>Conversation</h3>
         <Conversation objects={room.objects} onPost={async (body, intent) => {
@@ -372,6 +509,7 @@ function RoomView({ workspaceId, roomId, legacyKey, onBack }: { workspaceId: str
           await refresh();
         }} />
       </div>
+      ) : null}
 
       {selected ? (
         <div className="v2-paper" style={{ marginBottom: 14, borderLeft: `4px solid ${kindColor(selected.kind)}` }}>
