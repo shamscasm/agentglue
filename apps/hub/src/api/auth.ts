@@ -36,6 +36,25 @@ async function requireOwner(db: D1Database, request: Request): Promise<OwnerCont
   return verifyOwnerSession(db, token);
 }
 
+// Cloud workspaces have no recoverable legacy key: the creation-time key is
+// immediately overwritten with a random unusable sentinel, so legacy bearer
+// verification can never succeed on cloud rows. Self-hosted and migrated
+// legacy rows keep working keys until explicitly rotated.
+async function disableLegacyKey(db: D1Database, workspaceId: string): Promise<void> {
+  const { randomBytes } = await import("node:crypto");
+  const sentinel = `sentinel:${randomBytes(24).toString("hex")}`;
+  const { createHash } = await import("node:crypto");
+  const hash = createHash("sha256").update(sentinel).digest("hex");
+  await db.prepare("UPDATE workspaces SET owner_key_hash = ? WHERE id = ?").bind(hash, workspaceId).run();
+}
+
+// Membership gate for workspace-scoped cloud endpoints. Foreign tenants get
+// the same 404 a missing workspace would produce, so existence never leaks.
+async function requireMembership(db: D1Database, ownerId: string, workspaceId: string): Promise<boolean> {
+  const row = await db.prepare("SELECT 1 as ok FROM memberships WHERE owner_id = ? AND workspace_id = ? AND status = 'active'").bind(ownerId, workspaceId).first();
+  return row !== null;
+}
+
 export function createAuthRouter(deps: AuthRouteDeps): Hono<{ Bindings: Env }> {
   const app = new Hono<{ Bindings: Env }>();
   const { db, store } = deps;
@@ -55,11 +74,13 @@ export function createAuthRouter(deps: AuthRouteDeps): Hono<{ Bindings: Env }> {
       return new Response(null, { status: 302, headers: { location: `${origin}/?signin=failed` } });
     }
     const ownerId = await resolveOwner(db, result.identity);
-    const provisioned = await ensureDefaultWorkspace(db, ownerId, (input) =>
-      store.createWorkspace(input).then((w) => ({ id: w.workspace.id })),
-    );
+    const provisioned = await ensureDefaultWorkspace(db, ownerId, async (input) => {
+      const created = await store.createWorkspace(input);
+      await disableLegacyKey(db, created.workspace.id);
+      return { id: created.workspace.id };
+    });
     if (!provisioned) {
-      return Response.redirect("/?signin=provisioning-timeout", 302);
+      return new Response(null, { status: 302, headers: { location: `${new URL(c.req.url).origin}/?signin=provisioning-timeout` } });
     }
     await db.prepare("UPDATE owners SET last_workspace_id = ? WHERE id = ?").bind(provisioned.workspaceId, ownerId).run();
     const session = await createOwnerSession(db, ownerId);
@@ -137,6 +158,7 @@ export function createAuthRouter(deps: AuthRouteDeps): Hono<{ Bindings: Env }> {
     const name = typeof body.name === "string" && body.name.trim() ? body.name.trim() : "My team";
     const mode = body.mode === "lead" ? "lead" : "peer";
     const created = await store.createWorkspace({ name, mode });
+    await disableLegacyKey(db, created.workspace.id);
     await db
       .prepare("INSERT INTO memberships (owner_id, workspace_id, role, status, version, created_at) VALUES (?, ?, 'owner', 'active', 1, ?)")
       .bind(owner.ownerId, created.workspace.id, new Date().toISOString())
@@ -279,14 +301,119 @@ ${hidden("client_id", parsed.clientId)}${hidden("redirect_uri", parsed.redirectU
     });
   });
 
+  // --- onboarding state, last-opened, objective drafts -------------------------
+
+  // Onboarding progress is server-side per owner per workspace per flow
+  // version. The next step is always computed from live evidence client-side;
+  // these rows only remember dismissals, completions and pending intents.
+  app.get("/api/v2/workspaces/:wid/onboarding", async (c) => {
+    const owner = await requireOwner(db, c.req.raw);
+    if (!owner) return err(401, "unauthorized", "not signed in");
+    if (!(await requireMembership(db, owner.ownerId, c.req.param("wid")))) return err(404, "not_found", "workspace not found");
+    const row = await db
+      .prepare("SELECT flow_version, pending_intent_id, dismissed_at, completed_at, updated_at FROM onboarding_progress WHERE user_id = ? AND workspace_id = ?")
+      .bind(owner.ownerId, c.req.param("wid"))
+      .first<{ flow_version: string; pending_intent_id: string | null; dismissed_at: string | null; completed_at: string | null; updated_at: string }>();
+    return json(200, { onboarding: row ?? null });
+  });
+
+  app.patch("/api/v2/workspaces/:wid/onboarding", async (c) => {
+    const owner = await requireOwner(db, c.req.raw);
+    if (!owner) return err(401, "unauthorized", "not signed in");
+    const wid = c.req.param("wid");
+    if (!(await requireMembership(db, owner.ownerId, wid))) return err(404, "not_found", "workspace not found");
+    let body: { flowVersion?: string; pendingIntentId?: string | null; dismissed?: boolean; completed?: boolean };
+    try {
+      body = (await c.req.json()) as typeof body;
+    } catch {
+      return err(400, "validation", "body must be JSON");
+    }
+    const flowVersion = typeof body.flowVersion === "string" && body.flowVersion ? body.flowVersion : "v2";
+    const now = new Date().toISOString();
+    await db
+      .prepare(
+        `INSERT INTO onboarding_progress (user_id, workspace_id, flow_version, pending_intent_id, dismissed_at, completed_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT (user_id, workspace_id, flow_version) DO UPDATE SET
+           pending_intent_id = COALESCE(excluded.pending_intent_id, onboarding_progress.pending_intent_id),
+           dismissed_at = COALESCE(excluded.dismissed_at, onboarding_progress.dismissed_at),
+           completed_at = COALESCE(excluded.completed_at, onboarding_progress.completed_at),
+           updated_at = excluded.updated_at`,
+      )
+      .bind(
+        owner.ownerId,
+        wid,
+        flowVersion,
+        body.pendingIntentId ?? null,
+        body.dismissed ? now : null,
+        body.completed ? now : null,
+        now,
+      )
+      .run();
+    return json(200, { ok: true });
+  });
+
+  // Last-opened is a navigation hint only, never an authorization decision.
+  app.put("/api/v2/workspaces/:wid/last-opened", async (c) => {
+    const owner = await requireOwner(db, c.req.raw);
+    if (!owner) return err(401, "unauthorized", "not signed in");
+    const wid = c.req.param("wid");
+    if (!(await requireMembership(db, owner.ownerId, wid))) return err(404, "not_found", "workspace not found");
+    await db.prepare("UPDATE owners SET last_workspace_id = ? WHERE id = ?").bind(wid, owner.ownerId).run();
+    return json(200, { ok: true });
+  });
+
+  // Objective drafts: versioned conditional writes. A stale revision
+  // conflicts instead of silently clobbering a newer draft.
+  app.get("/api/v2/workspaces/:wid/drafts/objective", async (c) => {
+    const owner = await requireOwner(db, c.req.raw);
+    if (!owner) return err(401, "unauthorized", "not signed in");
+    if (!(await requireMembership(db, owner.ownerId, c.req.param("wid")))) return err(404, "not_found", "workspace not found");
+    const row = await db
+      .prepare("SELECT revision, body, updated_at FROM objective_drafts WHERE user_id = ? AND workspace_id = ?")
+      .bind(owner.ownerId, c.req.param("wid"))
+      .first<{ revision: number; body: string; updated_at: string }>();
+    return json(200, { draft: row ?? { revision: 0, body: "", updated_at: null } });
+  });
+
+  app.put("/api/v2/workspaces/:wid/drafts/objective", async (c) => {
+    const owner = await requireOwner(db, c.req.raw);
+    if (!owner) return err(401, "unauthorized", "not signed in");
+    const wid = c.req.param("wid");
+    if (!(await requireMembership(db, owner.ownerId, wid))) return err(404, "not_found", "workspace not found");
+    let body: { revision?: number; body?: string };
+    try {
+      body = (await c.req.json()) as { revision?: number; body?: string };
+    } catch {
+      return err(400, "validation", "body must be JSON");
+    }
+    if (typeof body.body !== "string") return err(400, "validation", "body is required");
+    if (typeof body.revision !== "number") return err(400, "validation", "revision is required");
+    const now = new Date().toISOString();
+    if (body.revision === 0) {
+      // first write: insert only if no draft exists yet
+      const inserted = await db
+        .prepare("INSERT OR IGNORE INTO objective_drafts (user_id, workspace_id, revision, body, updated_at) VALUES (?, ?, 1, ?, ?)")
+        .bind(owner.ownerId, wid, body.body, now)
+        .run();
+      if (inserted.meta.changes === 1) return json(200, { revision: 1, saved: true });
+      return err(409, "conflict", "a newer draft exists; reload and merge before saving");
+    }
+    const updated = await db
+      .prepare("UPDATE objective_drafts SET revision = revision + 1, body = ?, updated_at = ? WHERE user_id = ? AND workspace_id = ? AND revision = ?")
+      .bind(body.body, now, owner.ownerId, wid, body.revision)
+      .run();
+    if (updated.meta.changes !== 1) return err(409, "conflict", "a newer draft exists; reload and merge before saving");
+    return json(200, { revision: body.revision + 1, saved: true });
+  });
+
   // --- pairing intents ----------------------------------------------------------
 
   app.post("/api/v2/workspaces/:wid/pair-intents", async (c) => {
     const owner = await requireOwner(db, c.req.raw);
     if (!owner) return err(401, "unauthorized", "not signed in");
     const wid = c.req.param("wid");
-    const membership = await db.prepare("SELECT 1 as ok FROM memberships WHERE owner_id = ? AND workspace_id = ? AND status = 'active'").bind(owner.ownerId, wid).first();
-    if (!membership) return err(404, "not_found", "workspace not found");
+    if (!(await requireMembership(db, owner.ownerId, wid))) return err(404, "not_found", "workspace not found");
     let body: { surface?: string; agentId?: string };
     try {
       body = (await c.req.json()) as { surface?: string; agentId?: string };

@@ -111,16 +111,13 @@ async function v2ApiHandler(c: Context<{ Bindings: Env }>) {
   const v2 = createV2Api({
     store,
     connections: createConnectionStore(c.env.DB),
-    requireOwnerWorkspace: async (workspaceId, authorization) => {
-      const { HubError } = await import("@agentglue/shared");
-      const header = authorization ?? "";
-      const match = /^Bearer\s+(.+)$/i.exec(header.trim());
-      const key = match?.[1]?.trim();
-      if (!key) throw HubError.unauthorized();
-      if (!(await store.verifyOwnerKey(workspaceId, key))) throw HubError.unauthorized();
-      const workspace = await store.getWorkspace(workspaceId);
-      if (!workspace) throw HubError.notFound("workspace");
-      return workspace;
+    requireOwnerWorkspace: async (workspaceId) => {
+      // Unified tenant boundary: owner sessions with membership, or the
+      // legacy workspace key. Foreign tenants and missing workspaces are
+      // indistinguishable.
+      const { requireWorkspaceContext } = await import("./auth/tenant.js");
+      const ctx = await requireWorkspaceContext(c.env.DB, store, c.req.raw, workspaceId);
+      return ctx.workspace;
     },
     insertTicket: async (row) => {
       await c.env.DB.prepare("INSERT INTO ws_tickets (hash, workspace_id, session_ref, expires_at, consumed_at) VALUES (?, ?, ?, ?, NULL)")
@@ -152,6 +149,9 @@ app.all("/api/v2/workspaces", authHandler);
 app.all("/api/v2/workspaces/claim", authHandler);
 app.all("/api/v2/workspaces/:wid/pair-intents", authHandler);
 app.all("/api/v2/workspaces/:wid/pair-intents/:id", authHandler);
+app.all("/api/v2/workspaces/:wid/onboarding", authHandler);
+app.all("/api/v2/workspaces/:wid/last-opened", authHandler);
+app.all("/api/v2/workspaces/:wid/drafts/objective", authHandler);
 app.all("/api/v2/*", v2ApiHandler);
 app.all("/api/*", apiHandler);
 app.get("/w/:slug/teamplay.md", apiHandler);

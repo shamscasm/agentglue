@@ -14,7 +14,7 @@ Legend: DONE = implemented and locally verified, WIP = in progress, BLOCKED = ex
 | 03 Delivery | DONE | 217/217 tests; lease fencing proven: 50 concurrent dispatchers exactly one send, parallel cron+inline exactly one, crashed worker lease expiry recovered by cron, mid-send generation bump yields exactly one followup, 501 rows drain across bounded ticks, event deliveries lease-fenced with expiry stop; golden path passes live |
 | 03A Automatic transport | DONE | gate pass live on test worker: 10+10 bidirectional tasks over agent sockets with dashboard closed and zero idle pulls, exactly-once results both directions, offline recovery via reconcile-on-attach, two-tenant isolation (zero cross-tenant hints with identical agent names), paused workspace rejection, dedupe invariants; 216+5 tests with regression coverage for the scan-window routing bug and socket isolation leak |
 | 04 No-key onboarding | DONE | 241/241 tests; live smoke pass on test worker: test-IdP sign-in provisions owner+workspace+session, OAuth-lite register/approve/exchange mints working agent token, pairing code+challenge+echo verifies over real MCP, logout revokes; state single-use, concurrent provisioning converges, foreign workspace approval refused, wrong key never claims |
-| 04A Cloud accounts | PENDING | |
+| 04A Cloud accounts | DONE | 249/249 tests; live cloud smoke pass: session works on legacy API (migration bridge), foreign tenant 404 with no existence leak, anonymous creation guard verified both modes; cross-tenant suite covers connections, probes, onboarding, drafts, last-opened, lists, claims; cloud workspaces use sentinel hashes so legacy keys can never verify; drafts revision fencing proven |
 | 05 Dashboard | PENDING | |
 | 05A First run | PENDING | |
 | 06 Real clients | PENDING | |
@@ -95,3 +95,8 @@ Tracking rows for these appear inside tickets 03 through 09 rather than as separ
 - production safety: test IdP requires AGENTGLUE_TEST_IDP=local AND loopback hostname; production worker carries neither; Google OIDC path implemented with real JWKS verification but untested until staging (external dependency, tracked)
 - files: apps/hub/src/auth/{sessions,provision,oidc,oauth}.ts, apps/hub/src/connections/pair.ts, apps/hub/src/api/auth.ts, confirm_pairing MCP tool
 - risks: Google JWKS path unverified live; approval page is server-rendered minimal HTML pending ticket 05 SPA consent screens
+
+### ticket 04A, 16 Dec 2026
+- commands: `node /tmp/cloud-smoke.mjs`, `npx vitest run` (249/249)
+- evidence: tenant boundary centralized in requireWorkspaceContext and applied to v2 API plus all 19 legacy route handlers; hosted-mode guard on anonymous creation (AGENTGLUE_HOSTED); membership-gated cloud endpoints for onboarding, last-opened, drafts with revision fencing; real isolation hole found and fixed (read endpoints returned 200-empty to foreign tenants)
+- risks: tenant-level quota admission control is only partially addressed by bounded scans; deep per-tenant dispatch fairness lands with ticket 08 budgets

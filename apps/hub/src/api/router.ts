@@ -26,6 +26,7 @@ export type WorkspaceSlugLookup = (slug: string) => Promise<Workspace | null>;
 
 type ApiBindings = {
   HUB_BASE_URL?: string;
+  DB?: D1Database;
 };
 
 type StoreWithSlugLookup = Store & {
@@ -177,13 +178,38 @@ function bearerToken(header: string | undefined): string | null {
   return match?.[1]?.trim() ?? null;
 }
 
-async function requireOwnerWorkspace(store: Store, workspaceId: string, authorization: string | undefined): Promise<Workspace> {
+// Legacy API authorization boundary. The workspace key works as it always
+// has for self-hosted and unmigrated rows. Alongside it, a signed-in owner
+// session with an active membership passes the same boundary, so cloud
+// workspaces (whose legacy keys are unusable sentinels) can use the full
+// existing API surface during the v2 migration. Foreign tenants still see
+// featureless denials.
+async function requireOwnerWorkspace(store: Store, workspaceId: string, authorization: string | undefined, request?: Request, db?: D1Database): Promise<Workspace> {
   const key = bearerToken(authorization);
+  if (key && (await store.verifyOwnerKey(workspaceId, key))) {
+    const workspace = await store.getWorkspace(workspaceId);
+    if (!workspace) throw HubError.notFound("workspace");
+    return workspace;
+  }
+  if (request && db) {
+    const { sessionTokenFromRequest, verifyOwnerSession } = await import("../auth/sessions.js");
+    const token = sessionTokenFromRequest(request);
+    if (token) {
+      const session = await verifyOwnerSession(db, token);
+      if (session) {
+        const membership = await db.prepare("SELECT 1 as ok FROM memberships WHERE owner_id = ? AND workspace_id = ? AND status = 'active'").bind(session.ownerId, workspaceId).first();
+        if (membership) {
+          const workspace = await store.getWorkspace(workspaceId);
+          if (!workspace) throw HubError.notFound("workspace");
+          return workspace;
+        }
+        // a signed-in non-member learns nothing about the workspace
+        throw HubError.notFound("workspace");
+      }
+    }
+  }
   if (!key) throw HubError.unauthorized();
-  if (!(await store.verifyOwnerKey(workspaceId, key))) throw HubError.unauthorized();
-  const workspace = await store.getWorkspace(workspaceId);
-  if (!workspace) throw HubError.notFound("workspace");
-  return workspace;
+  throw HubError.unauthorized();
 }
 
 async function requireAgent(store: Store, workspaceId: string, agentId: string): Promise<Agent> {
@@ -248,24 +274,30 @@ export function createApiRouter(
   app.notFound(() => errorJson(HubError.notFound("route")));
 
   app.post("/api/workspaces", async (c) => {
+    // Hosted deployments close the anonymous creation path so it cannot
+    // bypass account provisioning; self-hosted and test hubs keep the
+    // legacy behavior. Cloud creation lives at POST /api/v2/workspaces.
+    if ((c.env as { AGENTGLUE_HOSTED?: string } | undefined)?.AGENTGLUE_HOSTED === "true") {
+      throw new HubError("forbidden", "anonymous workspace creation is disabled on this hosted hub; sign in and create your team from the dashboard", 403);
+    }
     const input = parseWith(createWorkspaceSchema, await readJson(c.req.raw));
     const result = await store.createWorkspace(input);
     return c.json(result, 201);
   });
 
   app.get("/api/workspaces/:id", async (c) => {
-    const workspace = await requireOwnerWorkspace(store, requiredParam(c.req.param("id"), "workspace id"), c.req.header("authorization"));
+    const workspace = await requireOwnerWorkspace(store, requiredParam(c.req.param("id"), "workspace id"), c.req.header("authorization"), c.req.raw, (c.env as { DB?: D1Database } | undefined)?.DB);
     return c.json(workspace);
   });
 
   app.delete("/api/workspaces/:id", async (c) => {
-    const workspace = await requireOwnerWorkspace(store, requiredParam(c.req.param("id"), "workspace id"), c.req.header("authorization"));
+    const workspace = await requireOwnerWorkspace(store, requiredParam(c.req.param("id"), "workspace id"), c.req.header("authorization"), c.req.raw, (c.env as { DB?: D1Database } | undefined)?.DB);
     await store.deleteWorkspace(workspace.id);
     return c.body(null, 204);
   });
 
   app.patch("/api/workspaces/:id", async (c) => {
-    const workspace = await requireOwnerWorkspace(store, requiredParam(c.req.param("id"), "workspace id"), c.req.header("authorization"));
+    const workspace = await requireOwnerWorkspace(store, requiredParam(c.req.param("id"), "workspace id"), c.req.header("authorization"), c.req.raw, (c.env as { DB?: D1Database } | undefined)?.DB);
     const input = parseWith(updateWorkspaceSchema, await readJson(c.req.raw));
     const updated = await store.updateWorkspace(workspace.id, input);
     if (!updated) throw HubError.notFound("workspace");
@@ -273,13 +305,13 @@ export function createApiRouter(
   });
 
   app.get("/api/workspaces/:id/agents", async (c) => {
-    const workspace = await requireOwnerWorkspace(store, requiredParam(c.req.param("id"), "workspace id"), c.req.header("authorization"));
+    const workspace = await requireOwnerWorkspace(store, requiredParam(c.req.param("id"), "workspace id"), c.req.header("authorization"), c.req.raw, (c.env as { DB?: D1Database } | undefined)?.DB);
     const agents = await store.listAgents(workspace.id);
     return c.json(agents.map(publicAgent));
   });
 
   app.post("/api/workspaces/:id/agents", async (c) => {
-    const workspace = await requireOwnerWorkspace(store, requiredParam(c.req.param("id"), "workspace id"), c.req.header("authorization"));
+    const workspace = await requireOwnerWorkspace(store, requiredParam(c.req.param("id"), "workspace id"), c.req.header("authorization"), c.req.raw, (c.env as { DB?: D1Database } | undefined)?.DB);
     const input = parseWith(createAgentSchema, await readJson(c.req.raw));
     const { agent, token } = await store.createAgent(workspace.id, input);
     const base = hubBaseUrl(c.env, c.req.url);
@@ -287,7 +319,7 @@ export function createApiRouter(
   });
 
   app.patch("/api/workspaces/:id/agents/:agentId", async (c) => {
-    const workspace = await requireOwnerWorkspace(store, requiredParam(c.req.param("id"), "workspace id"), c.req.header("authorization"));
+    const workspace = await requireOwnerWorkspace(store, requiredParam(c.req.param("id"), "workspace id"), c.req.header("authorization"), c.req.raw, (c.env as { DB?: D1Database } | undefined)?.DB);
     const agent = await requireAgent(store, workspace.id, requiredParam(c.req.param("agentId"), "agent id"));
     const input = parseWith(updateAgentSchema, await readJson(c.req.raw));
     const updated = await store.updateAgent(agent.id, input);
@@ -296,7 +328,7 @@ export function createApiRouter(
   });
 
   app.post("/api/workspaces/:id/agents/:agentId/rotate-token", async (c) => {
-    const workspace = await requireOwnerWorkspace(store, requiredParam(c.req.param("id"), "workspace id"), c.req.header("authorization"));
+    const workspace = await requireOwnerWorkspace(store, requiredParam(c.req.param("id"), "workspace id"), c.req.header("authorization"), c.req.raw, (c.env as { DB?: D1Database } | undefined)?.DB);
     const agent = await requireAgent(store, workspace.id, requiredParam(c.req.param("agentId"), "agent id"));
     const rotated = await store.rotateAgentToken(agent.id);
     if (!rotated) throw HubError.notFound("agent");
@@ -304,7 +336,7 @@ export function createApiRouter(
   });
 
   app.post("/api/workspaces/:id/agents/:agentId/test-wake", async (c) => {
-    const workspace = await requireOwnerWorkspace(store, requiredParam(c.req.param("id"), "workspace id"), c.req.header("authorization"));
+    const workspace = await requireOwnerWorkspace(store, requiredParam(c.req.param("id"), "workspace id"), c.req.header("authorization"), c.req.raw, (c.env as { DB?: D1Database } | undefined)?.DB);
     const agent = await requireAgent(store, workspace.id, requiredParam(c.req.param("agentId"), "agent id"));
     if (!opts.wakeTester) return c.json({ ok: false, error: "wake tester is not configured" });
     try {
@@ -316,7 +348,7 @@ export function createApiRouter(
   });
 
   app.get("/api/workspaces/:id/threads", async (c) => {
-    const workspace = await requireOwnerWorkspace(store, requiredParam(c.req.param("id"), "workspace id"), c.req.header("authorization"));
+    const workspace = await requireOwnerWorkspace(store, requiredParam(c.req.param("id"), "workspace id"), c.req.header("authorization"), c.req.raw, (c.env as { DB?: D1Database } | undefined)?.DB);
     const threads = await store.listThreads(workspace.id, {
       limit: parseLimit(c.req.query("limit")),
       cursor: c.req.query("cursor"),
@@ -325,7 +357,7 @@ export function createApiRouter(
   });
 
   app.get("/api/workspaces/:id/threads/:threadId/messages", async (c) => {
-    const workspace = await requireOwnerWorkspace(store, requiredParam(c.req.param("id"), "workspace id"), c.req.header("authorization"));
+    const workspace = await requireOwnerWorkspace(store, requiredParam(c.req.param("id"), "workspace id"), c.req.header("authorization"), c.req.raw, (c.env as { DB?: D1Database } | undefined)?.DB);
     const thread = await requireThread(store, workspace.id, requiredParam(c.req.param("threadId"), "thread id"));
     const messages = await store.listMessages(thread.id, {
       afterId: c.req.query("afterId") ?? c.req.query("cursor"),
@@ -335,7 +367,7 @@ export function createApiRouter(
   });
 
   app.post("/api/workspaces/:id/messages", async (c) => {
-    const workspace = await requireOwnerWorkspace(store, requiredParam(c.req.param("id"), "workspace id"), c.req.header("authorization"));
+    const workspace = await requireOwnerWorkspace(store, requiredParam(c.req.param("id"), "workspace id"), c.req.header("authorization"), c.req.raw, (c.env as { DB?: D1Database } | undefined)?.DB);
     const input = parseWith(postMessageSchema, await readJson(c.req.raw));
     let thread: Thread;
     if (input.threadId) {
@@ -363,7 +395,7 @@ export function createApiRouter(
   });
 
   app.get("/api/workspaces/:id/tasks", async (c) => {
-    const workspace = await requireOwnerWorkspace(store, requiredParam(c.req.param("id"), "workspace id"), c.req.header("authorization"));
+    const workspace = await requireOwnerWorkspace(store, requiredParam(c.req.param("id"), "workspace id"), c.req.header("authorization"), c.req.raw, (c.env as { DB?: D1Database } | undefined)?.DB);
     const tasks = await store.listTasks(workspace.id, {
       status: parseEnum(c.req.query("status"), ["open", "claimed", "in_progress", "blocked", "done", "cancelled"] as TaskStatus[], "task status"),
       assignedTo: c.req.query("assignedTo"),
@@ -374,7 +406,7 @@ export function createApiRouter(
   });
 
   app.post("/api/workspaces/:id/tasks", async (c) => {
-    const workspace = await requireOwnerWorkspace(store, requiredParam(c.req.param("id"), "workspace id"), c.req.header("authorization"));
+    const workspace = await requireOwnerWorkspace(store, requiredParam(c.req.param("id"), "workspace id"), c.req.header("authorization"), c.req.raw, (c.env as { DB?: D1Database } | undefined)?.DB);
     const input = parseWith(createTaskSchema, await readJson(c.req.raw));
     if (input.threadId) await requireThread(store, workspace.id, input.threadId);
     if (input.assignedTo) await requireAgent(store, workspace.id, input.assignedTo);
@@ -391,13 +423,13 @@ export function createApiRouter(
   });
 
   app.get("/api/workspaces/:id/tasks/:taskId/events", async (c) => {
-    const workspace = await requireOwnerWorkspace(store, requiredParam(c.req.param("id"), "workspace id"), c.req.header("authorization"));
+    const workspace = await requireOwnerWorkspace(store, requiredParam(c.req.param("id"), "workspace id"), c.req.header("authorization"), c.req.raw, (c.env as { DB?: D1Database } | undefined)?.DB);
     const task = await requireTask(store, workspace.id, requiredParam(c.req.param("taskId"), "task id"));
     return c.json(await store.listTaskEvents(task.id));
   });
 
   app.get("/api/workspaces/:id/activity", async (c) => {
-    const workspace = await requireOwnerWorkspace(store, requiredParam(c.req.param("id"), "workspace id"), c.req.header("authorization"));
+    const workspace = await requireOwnerWorkspace(store, requiredParam(c.req.param("id"), "workspace id"), c.req.header("authorization"), c.req.raw, (c.env as { DB?: D1Database } | undefined)?.DB);
     const entries = await store.listActivity(workspace.id, {
       limit: parseLimit(c.req.query("limit")),
       cursor: c.req.query("cursor"),
@@ -406,7 +438,7 @@ export function createApiRouter(
   });
 
   app.get("/api/workspaces/:id/questions", async (c) => {
-    const workspace = await requireOwnerWorkspace(store, requiredParam(c.req.param("id"), "workspace id"), c.req.header("authorization"));
+    const workspace = await requireOwnerWorkspace(store, requiredParam(c.req.param("id"), "workspace id"), c.req.header("authorization"), c.req.raw, (c.env as { DB?: D1Database } | undefined)?.DB);
     const questions = await store.listQuestions(workspace.id, {
       status: parseEnum(c.req.query("status"), ["open", "answered"] as HumanQuestion["status"][], "question status"),
     });
@@ -414,7 +446,7 @@ export function createApiRouter(
   });
 
   app.post("/api/workspaces/:id/questions/:questionId/answer", async (c) => {
-    const workspace = await requireOwnerWorkspace(store, requiredParam(c.req.param("id"), "workspace id"), c.req.header("authorization"));
+    const workspace = await requireOwnerWorkspace(store, requiredParam(c.req.param("id"), "workspace id"), c.req.header("authorization"), c.req.raw, (c.env as { DB?: D1Database } | undefined)?.DB);
     const existing = await requireQuestion(store, workspace.id, requiredParam(c.req.param("questionId"), "question id"));
     const input = parseWith(answerQuestionSchema, await readJson(c.req.raw));
     const answered = await store.answerQuestion(existing.id, input.answer, input.visibleTo);
@@ -423,7 +455,7 @@ export function createApiRouter(
   });
 
   app.get("/api/workspaces/:id/outbox", async (c) => {
-    const workspace = await requireOwnerWorkspace(store, requiredParam(c.req.param("id"), "workspace id"), c.req.header("authorization"));
+    const workspace = await requireOwnerWorkspace(store, requiredParam(c.req.param("id"), "workspace id"), c.req.header("authorization"), c.req.raw, (c.env as { DB?: D1Database } | undefined)?.DB);
     const rows = await store.listOutbox(workspace.id, {
       status: parseEnum(c.req.query("status"), ["pending", "delivered", "failed", "skipped"] as OutboxStatus[], "outbox status"),
       limit: parseLimit(c.req.query("limit")),
