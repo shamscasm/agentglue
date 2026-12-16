@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { v2, type CloudSession } from "./v2/api.js";
 import { Shell } from "./v2/Shell.js";
-import { Landing } from "./components/Landing.js";
+import { Landing2 } from "./components/Landing2.js";
 import { SignIn } from "./components/SignIn.js";
 import { CreateWorkspace } from "./components/CreateWorkspace.js";
 import "./shell.css";
@@ -134,6 +134,6 @@ export default function App() {
         />
       );
     default:
-      return <Landing onCreateWorkspace={() => setBoot({ kind: "create" })} onSignIn={() => setBoot({ kind: "signin" })} />;
+      return <Landing2 onCreateWorkspace={() => setBoot({ kind: "create" })} onSignIn={() => setBoot({ kind: "signin" })} />;
   }
 }
