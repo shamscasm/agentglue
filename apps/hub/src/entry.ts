@@ -175,6 +175,10 @@ export default {
     const store = makeStore(env, (p) => ctx.waitUntil(p));
     ctx.waitUntil(flushOutbox(store, env, 100));
     ctx.waitUntil(flushEventDeliveries(createD1EventStore(env.DB)));
+    // expired mission attempts get their single inspection pass per tick
+    const { reconcileMissions } = await import("./missions/reconcile.js");
+    const { createMissionStore } = await import("./missions/reducer.js");
+    ctx.waitUntil(reconcileMissions(env.DB, store, createMissionStore(env.DB, store)));
   },
 };
 

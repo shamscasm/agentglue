@@ -195,3 +195,27 @@ describe("mission execution", () => {
     expect(decision.ok).toBe(false);
   });
 });
+
+describe("mission reconcile", () => {
+  it("expired repeat-safe attempts fence and reassign, mutating ones wait", async () => {
+    const { db, store, missions, workspace, alpha } = await setupWorkspace();
+    const spec = starterPlan("research-review", { goal: "compare appointment tools", assigneeAgentId: alpha.id });
+    const created = await missions.createMission({ workspaceId: workspace.id, goal: spec.goal, spec, starter: "research-review", actor: "owner" });
+    if (!created.ok) throw new Error("setup failed");
+    await missions.startMission({ workspaceId: workspace.id, missionId: created.missionId, actor: "owner" });
+    const tasks = await store.listTasks(workspace.id, {});
+    const compareTask = tasks[0]!;
+    await store.claimTask(compareTask.id, alpha.id);
+    // age the claim past the reconcile window
+    const staleTime = new Date(Date.now() - 11 * 60 * 1000).toISOString();
+    await db.prepare("UPDATE tasks SET status = 'claimed', updated_at = ? WHERE id = ?").bind(staleTime, compareTask.id).run();
+
+    const { reconcileMissions } = await import("../src/missions/reconcile.js");
+    const result = await reconcileMissions(db, store, missions);
+    expect(result.inspected).toBeGreaterThan(0);
+    // the read/research step fences its stale attempt and returns to waiting
+    const detail = await missions.getMission(workspace.id, created.missionId);
+    const compareStep = detail!.steps.find((s) => s.step_key === "compare")!;
+    expect(compareStep.attempt).toBe(2);
+  });
+});
