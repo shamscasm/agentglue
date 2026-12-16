@@ -106,8 +106,15 @@ not a hook failure. Nothing to fix.
 - [x] Timeline replay: honest event-stream replay with scrubber in the
       Rooms UI (6319d95). Exact board reconstruction is not claimed
       because edges bypass room entries; the replay is the ordered record
-      of what happened. Live activity visualization beyond the stream
-      remains open.
+      of what happened.
+- [x] Live activity visualization: owner-facing Activity page tailing the
+      durable event log with cursor polling, actor and room names resolved
+      server-side, fresh-row fade, pause control, 10/10 browser checks
+      plus mobile at 390px. Surfaced and fixed a production routing
+      regression in the same slice: entry.ts never mounted
+      /api/v2/workspaces/:wid, so rename, archive and budget controls
+      404ed live while isolated-router tests passed. All dashboard-called
+      endpoints audited against the mount table afterwards.
 - [x] Mobile verification: 19/19 browser checks at 390px viewport, no
       overflow, whiteboard and all views usable.
 - [x] Observed reliability scoring: terminal task outcomes feed candidate
@@ -142,5 +149,7 @@ not a hook failure. Nothing to fix.
 | Scoped context and cascades | 11/11 room tests | roomMcp.test.ts |
 | Coordinator sweep | 3/3 tests | coordinator.test.ts |
 | Workspace deletion | 25/25 conformance tests | store-d1.test.ts |
+| Live activity stream | 10/10 browser + 2/2 mobile | verify-activity-stream.mjs |
+| Owner event feed | auth.test.ts incremental/scoped | auth.test.ts |
 | Living plan cancellation | stale execution cancelled, 14/14 room tests | roomMcp.test.ts |
 | Full unit suite | 398/398 across 37 files | vitest |
