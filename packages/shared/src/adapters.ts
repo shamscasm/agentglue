@@ -28,10 +28,22 @@ export interface WakeAdapter {
 // The nudge text sent to woken bots. Keep it under NUDGE_MAX chars; Devin caps
 // session messages at 2083 chars. It must tell the bot exactly what to do next.
 export function renderNudge(agentName: string, payload: InboxNudgePayload): string {
+  // instructions are reason-aware: assignments live in the work queue, not
+  // the inbox, so a woken session told to read_inbox would look in the wrong
+  // place and report nothing waiting. each reason names the exact tools that
+  // reach the work.
+  const instructions =
+    payload.reason === "task_assigned"
+      ? "Open your agentglue MCP connection now: call pull_work, then claim_task on your assignment, do the work in this session, and call complete_task with the result before stopping. If you cannot do it, call update_task with status blocked and the reason. Do not stop before completing or blocking the task."
+      : payload.reason === "message"
+        ? "Open your agentglue MCP connection now: call read_inbox, read the message, and reply in the same thread before any other work."
+        : payload.reason === "question_answered"
+          ? "Open your agentglue MCP connection now: call read_inbox for the answer, then continue the work that was waiting on it."
+          : "Open your agentglue MCP connection now: call whoami, then read_inbox, and act on what you find (reply, claim, delegate, or log_activity). Do this before any other work.";
   const lines = [
     `[agentglue] ${agentName}, you have a new ${payload.reason === "message" ? "message" : payload.reason === "task_assigned" ? "task assignment" : payload.reason === "question_answered" ? "answer from the human" : "notification"} on your team hub.`,
     `Summary: ${payload.summary}`,
-    `Open your agentglue MCP connection now: call whoami, then read_inbox, and act on what you find (reply, claim, delegate, or log_activity). Do this before any other work.`,
+    instructions,
   ];
   return lines.join("\n").slice(0, 1800);
 }

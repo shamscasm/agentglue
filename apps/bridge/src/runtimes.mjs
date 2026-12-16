@@ -86,10 +86,20 @@ const devinRuntime = {
 
 
 
-export const runtimes = [echoRuntime, shellRuntime, devinRuntime];
+// the echo runtime is excluded outside explicit test mode: a bridge that
+// echoes is not an assistant, and presenting it as one would be exactly the
+// pretend recipient the relay contract forbids. test mode is opt-in through
+// the environment, never accidental.
+const testMode = process.env.AGENTGLUE_TEST_MODE === "1";
+
+export const runtimes = testMode ? [echoRuntime, shellRuntime, devinRuntime] : [shellRuntime, devinRuntime];
 
 export function pickRuntime(task) {
   const needs = task.input?.runtime;
   if (needs) return runtimes.find((rt) => rt.id === needs && rt.detect()) ?? null;
-  return runtimes.find((rt) => rt.kind !== "test" && rt.detect() && rt.capabilities().length > 0) ?? echoRuntime;
+  const real = runtimes.find((rt) => rt.kind !== "test" && rt.detect() && rt.capabilities().length > 0);
+  if (real) return real;
+  // outside test mode there is no fallback pretender: the caller reports the
+  // missing receiver instead of accepting work it cannot do.
+  return testMode ? echoRuntime : null;
 }

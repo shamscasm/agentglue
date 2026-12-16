@@ -433,3 +433,24 @@ describe("kimiAdapter", () => {
     expect(res.permanent).toBe(true);
   });
 });
+
+describe("reason-aware nudge instructions", () => {
+  it("a task assignment nudge names the work queue tools, never just the inbox", () => {
+    const text = renderNudge("beta", { reason: "task_assigned", summary: "Task: reverse a string", taskId: "task_1" });
+    expect(text).toContain("pull_work");
+    expect(text).toContain("claim_task");
+    expect(text).toContain("complete_task");
+    expect(text).not.toContain("read_inbox, and act on what you find");
+  });
+
+  it("a message nudge points at the inbox", () => {
+    const text = renderNudge("beta", { reason: "message", summary: "hello" });
+    expect(text).toContain("read_inbox");
+  });
+
+  it("an answer nudge continues the waiting work", () => {
+    const text = renderNudge("beta", { reason: "question_answered", summary: "yes" });
+    expect(text).toContain("read_inbox");
+    expect(text).toContain("continue");
+  });
+});
