@@ -68,6 +68,7 @@ function all<T>(db: D1Database, sql: string, params: unknown[]): Promise<T[]> {
 export interface WorkStore {
   insertWorkItem(row: WorkItemRow): Promise<boolean>;
   getWorkItem(id: string): Promise<WorkItemRow | null>;
+  findByDedupeKey(workspaceId: string, dedupeKey: string): Promise<WorkItemRow | null>;
   listOutstanding(recipientId: string, after: { createdAt: string; id: string } | null, limit: number): Promise<WorkItemRow[]>;
   setWorkItemState(id: string, state: string): Promise<void>;
   insertReceipt(row: ReceiptRow): Promise<boolean>;
@@ -111,6 +112,10 @@ export function createWorkStore(db: D1Database): WorkStore {
 
     async getWorkItem(id) {
       return first<WorkItemRow>(db, "SELECT * FROM work_items WHERE id = ?", [id]);
+    },
+
+    async findByDedupeKey(workspaceId, dedupeKey) {
+      return first<WorkItemRow>(db, "SELECT * FROM work_items WHERE workspace_id = ? AND dedupe_key = ?", [workspaceId, dedupeKey]);
     },
 
     // Keyset pagination over (created_at, id): stable under concurrent

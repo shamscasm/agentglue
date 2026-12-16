@@ -58,11 +58,12 @@ export async function enqueueAssignment(
   work: WorkStore,
   connections: { listByAgent(agentId: string): Promise<Array<{ id: string }>> } | undefined,
   input: { workspaceId: string; task: Task; assignee: Agent; origin: Agent },
-): Promise<boolean> {
+): Promise<string | null> {
   const connId = await legacyConnectionId(work, connections, input.assignee.id);
   const originConnId = await legacyConnectionId(work, connections, input.origin.id);
-  return work.insertWorkItem({
-    id: newWorkId("wi"),
+  const id = newWorkId("wi");
+  const won = await work.insertWorkItem({
+    id,
     workspace_id: input.workspaceId,
     recipient_id: input.assignee.id,
     connection_id: connId,
@@ -85,6 +86,7 @@ export async function enqueueAssignment(
     created_at: nowIso(),
     expires_at: null,
   });
+  return won ? id : null;
 }
 
 // Enqueue the completion result for the original delegator. Returns the

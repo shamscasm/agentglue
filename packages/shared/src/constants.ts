@@ -13,7 +13,10 @@ export const OWNER_KEY_PREFIX = "ago_";
 export const OUTBOX_RETRY_DELAYS_MS = [30_000, 120_000, 600_000, 3_600_000];
 export const OUTBOX_MAX_ATTEMPTS = 5;
 
-export const RATE_LIMIT_PER_MINUTE = 60;
+// Amended for v2 (see CONTRACT.md v2 amendments): 60/min blocked real agent
+// work, since one task lifecycle is several requests and bursts are normal.
+// 240/min still stops runaway loops while carrying legitimate bursts.
+export const RATE_LIMIT_PER_MINUTE = 240;
 
 // Devin API caps session messages at 2083 chars; keep nudges compact everywhere.
 export const NUDGE_MAX = 1800;

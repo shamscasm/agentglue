@@ -25,6 +25,7 @@ export interface ToolContext {
   eventStore?: import("../events/model.js").EventStore;
   connections?: import("../connections/store.js").ConnectionStore;
   work?: import("../work/store.js").WorkStore;
+  routeWork?: (input: { workspaceId: string; itemId: string; connectionId: string | null; expiresAt: string | null }) => Promise<void>;
 }
 
 // Tools that change hub state. Everything else (whoami, team_roster,
@@ -208,7 +209,14 @@ const handlers: Record<string, (args: Args, ctx: ToolContext) => Promise<unknown
     // task and never re-emitted by claims or progress updates.
     if (assignee && ctx.work) {
       const { enqueueAssignment } = await import("../work/commands.js");
-      await enqueueAssignment(ctx.work, ctx.connections, { workspaceId: ctx.workspace.id, task, assignee, origin: ctx.agent });
+      // The enqueue returns the item id directly: scanning outstanding items
+      // here would miss the new item whenever the assignee's queue is longer
+      // than the scan window, silently dropping the dispatch hint.
+      const itemId = await enqueueAssignment(ctx.work, ctx.connections, { workspaceId: ctx.workspace.id, task, assignee, origin: ctx.agent });
+      if (itemId && ctx.routeWork) {
+        const rows = ctx.connections ? await ctx.connections.listByAgent(assignee.id) : [];
+        await ctx.routeWork({ workspaceId: ctx.workspace.id, itemId, connectionId: rows[0]?.id ?? null, expiresAt: null });
+      }
     }
     return { task };
   },
@@ -252,6 +260,11 @@ const handlers: Record<string, (args: Args, ctx: ToolContext) => Promise<unknown
         delegatorId: updated.createdBy,
         result: args.result as string,
       });
+      // close the assignment item: completed work must never reappear in pull.
+      // Looked up by dedupe key, since scanning outstanding items silently
+      // misses whenever the worker's queue outgrows the scan window.
+      const assignment = await ctx.work.findByDedupeKey(ctx.workspace.id, `assigned:${task.id}`);
+      if (assignment && assignment.state !== "done") await ctx.work.setWorkItemState(assignment.id, "done");
       if (won) {
         await mirrorResultMessage(ctx.store, {
           workspaceId: ctx.workspace.id,
@@ -260,6 +273,9 @@ const handlers: Record<string, (args: Args, ctx: ToolContext) => Promise<unknown
           delegatorId: updated.createdBy,
           result: args.result as string,
         });
+        if (ctx.routeWork) {
+          await ctx.routeWork({ workspaceId: ctx.workspace.id, itemId: won.id, connectionId: won.connection_id, expiresAt: null });
+        }
       }
     }
     return { task: updated };

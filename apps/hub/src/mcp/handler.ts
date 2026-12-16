@@ -158,7 +158,7 @@ async function dispatchMessage(msg: Record<string, unknown>, ctx: ToolContext): 
   }
 }
 
-export async function handleMcpRequest(request: Request, store: Store, baseUrl: string, eventStore?: EventStore, connections?: import("../connections/store.js").ConnectionStore, work?: import("../work/store.js").WorkStore): Promise<Response> {
+export async function handleMcpRequest(request: Request, store: Store, baseUrl: string, eventStore?: EventStore, connections?: import("../connections/store.js").ConnectionStore, work?: import("../work/store.js").WorkStore, routeWork?: ToolContext["routeWork"]): Promise<Response> {
   if (request.method !== "POST") {
     // Stateless servers expose no standalone SSE stream and no session to delete.
     return httpError(405, "method_not_allowed", "POST only; this stateless MCP endpoint has no SSE stream or sessions");
@@ -201,7 +201,7 @@ export async function handleMcpRequest(request: Request, store: Store, baseUrl: 
 
   const workspace = await store.getWorkspace(agent.workspaceId);
   if (!workspace) return httpError(500, "internal", "workspace missing for agent");
-  const ctx: ToolContext = { store, agent, workspace, baseUrl, eventStore, connections, work };
+  const ctx: ToolContext = { store, agent, workspace, baseUrl, eventStore, connections, work, routeWork };
 
   // Contact evidence is accounted per RPC, not per HTTP request, and only
   // for signals that prove an alive client doing real work: a successful

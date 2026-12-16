@@ -1,4 +1,5 @@
 import { hashToken } from "@agentglue/shared";
+import { hashTicket } from "../delivery/agentSocket.js";
 import type { Env } from "../env.js";
 
 // WorkspaceFeed Durable Object: one instance per workspace (the integrator
@@ -49,6 +50,12 @@ export class WorkspaceFeed {
     if (request.method === "GET" && url.pathname.endsWith("/ws")) {
       return this.handleWs(url, request);
     }
+    if (request.method === "GET" && url.pathname.endsWith("/agent-ws")) {
+      return this.handleAgentWs(url, request);
+    }
+    if (request.method === "POST" && url.pathname.endsWith("/agent-hint")) {
+      return this.handleAgentHint(request);
+    }
     return jsonError(404, "not_found", "unknown feed route");
   }
 
@@ -75,9 +82,24 @@ export class WorkspaceFeed {
     });
   }
 
+  // Every socket is tagged at upgrade time. Owner feed events carry
+  // workspace-wide state, so they are owner-only: agent and future bridge
+  // sockets must never observe them (tenant and role isolation). A socket
+  // with no attachment is an owner socket from before tagging shipped, so it
+  // is treated as owner; agent sockets always carry their tag.
+  private socketRole(ws: WebSocket): string {
+    try {
+      const meta = ws.deserializeAttachment() as { role?: string } | null;
+      return typeof meta?.role === "string" ? meta.role : "owner";
+    } catch {
+      return "owner";
+    }
+  }
+
   private broadcast(message: string): number {
     let delivered = 0;
     for (const ws of this.ctx.getWebSockets()) {
+      if (this.socketRole(ws) !== "owner") continue;
       try {
         ws.send(message);
         delivered += 1;
@@ -94,6 +116,105 @@ export class WorkspaceFeed {
     return delivered;
   }
 
+  // Agent channel sockets carry a serialized attachment describing which
+  // connection they serve. Attachments survive hibernation, so this is the
+  // only state the object needs for targeted delivery.
+  private agentConnection(ws: WebSocket): string | null {
+    try {
+      const meta = ws.deserializeAttachment() as { role?: string; connectionId?: string } | null;
+      if (meta && meta.role === "agent" && typeof meta.connectionId === "string") return meta.connectionId;
+      return null;
+    } catch {
+      return null;
+    }
+  }
+
+  private async handleAgentHint(request: Request): Promise<Response> {
+    let body: { connectionId?: unknown; frame?: unknown };
+    try {
+      body = (await request.json()) as { connectionId?: unknown; frame?: unknown };
+    } catch {
+      return jsonError(400, "validation", "hint body must be JSON");
+    }
+    if (typeof body.connectionId !== "string" || typeof body.frame !== "string") {
+      return jsonError(400, "validation", "hint requires connectionId and frame");
+    }
+    let delivered = 0;
+    for (const ws of this.ctx.getWebSockets()) {
+      if (this.agentConnection(ws) !== body.connectionId) continue;
+      try {
+        ws.send(body.frame);
+        delivered += 1;
+      } catch {
+        try {
+          ws.close(1011, "send failed");
+        } catch {
+          // already closing
+        }
+      }
+    }
+    return new Response(JSON.stringify({ ok: true, delivered }), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    });
+  }
+
+  // Agent socket upgrade. The ticket is single-use and 30-second lived,
+  // bound to one workspace and one connection generation. Consumption is
+  // atomic: a replayed or stale ticket never attaches.
+  private async handleAgentWs(url: URL, request: Request): Promise<Response> {
+    if ((request.headers.get("upgrade") ?? "").toLowerCase() !== "websocket") {
+      return jsonError(400, "validation", "expected a websocket upgrade request");
+    }
+    const ticket = url.searchParams.get("ticket") ?? "";
+    const binding = await this.consumeAgentTicket(ticket);
+
+    const pair = new WebSocketPair();
+    const [client, server] = Object.values(pair) as [WebSocket, WebSocket];
+    if (!binding) {
+      server.accept();
+      server.close(CLOSE_UNAUTHORIZED, "unauthorized");
+    } else {
+      server.serializeAttachment({ role: "agent", connectionId: binding.connectionId, agentId: binding.agentId });
+      this.ctx.acceptWebSocket(server);
+      server.send(JSON.stringify({ type: "hello", role: "agent", connectionId: binding.connectionId }));
+    }
+    return new Response(null, { status: 101, webSocket: client });
+  }
+
+  private async consumeAgentTicket(ticket: string): Promise<{ connectionId: string; agentId: string } | null> {
+    if (!ticket) return null;
+    try {
+      const hash = hashTicket(ticket);
+      const now = new Date().toISOString();
+      const consumed = await this.env.DB.prepare("UPDATE ws_tickets SET consumed_at = ? WHERE hash = ? AND consumed_at IS NULL AND expires_at > ?")
+        .bind(now, hash, now)
+        .run();
+      if (consumed.meta.changes !== 1) return null;
+      const row = await this.env.DB.prepare("SELECT workspace_id, session_ref FROM ws_tickets WHERE hash = ?").bind(hash).first<{ workspace_id: string; session_ref: string }>();
+      if (!row) return null;
+      // the ticket must belong to this object's workspace
+      if (this.env.WORKSPACE_FEED) {
+        try {
+          const expected = this.env.WORKSPACE_FEED.idFromName(row.workspace_id).toString();
+          if (expected !== this.ctx.id.toString()) return null;
+        } catch {
+          return null;
+        }
+      }
+      // session_ref shape: agent:<id>:conn:<id>:gen:<n>
+      const match = /^agent:([^:]+):conn:([^:]+):gen:(\d+)$/.exec(row.session_ref);
+      if (!match) return null;
+      // reject stale generations: the connection must still be at the
+      // generation the ticket was issued for
+      const conn = await this.env.DB.prepare("SELECT generation, state FROM connections WHERE id = ?").bind(match[2]).first<{ generation: number; state: string }>();
+      if (!conn || conn.state === "revoked" || conn.generation !== Number(match[3])) return null;
+      return { agentId: match[1]!, connectionId: match[2]! };
+    } catch {
+      return null;
+    }
+  }
+
   private async handleWs(url: URL, request: Request): Promise<Response> {
     if ((request.headers.get("upgrade") ?? "").toLowerCase() !== "websocket") {
       return jsonError(400, "validation", "expected a websocket upgrade request");
@@ -107,6 +228,7 @@ export class WorkspaceFeed {
       server.accept();
       server.close(CLOSE_UNAUTHORIZED, "unauthorized");
     } else {
+      server.serializeAttachment({ role: "owner" });
       this.ctx.acceptWebSocket(server);
       server.send(JSON.stringify({ type: "hello" }));
     }
@@ -150,6 +272,32 @@ export class WorkspaceFeed {
       } catch {
         // socket is going away; hibernation reaps it
       }
+      return;
+    }
+    if (typeof message !== "string") return;
+    let frame: { type?: unknown; itemId?: unknown };
+    try {
+      frame = JSON.parse(message) as { type?: unknown; itemId?: unknown };
+    } catch {
+      return;
+    }
+    if (frame.type !== "hint.received" || typeof frame.itemId !== "string") return;
+    const connectionId = this.agentConnection(ws);
+    if (!connectionId) return;
+    // Socket-level receipt: evidence that the hint frame arrived at a live
+    // client. This is transport receipt only; it never marks pickup, since
+    // pickup requires an authenticated pull or claim through MCP.
+    try {
+      const conn = await this.env.DB.prepare("SELECT workspace_id FROM connections WHERE id = ?").bind(connectionId).first<{ workspace_id: string }>();
+      if (!conn) return;
+      const item = await this.env.DB.prepare("SELECT id FROM work_items WHERE id = ? AND workspace_id = ?").bind(frame.itemId, conn.workspace_id).first();
+      if (!item) return;
+      await this.env.DB.prepare("INSERT OR IGNORE INTO receipts (item_id, connection_id, phase, at, proof_ref) VALUES (?, ?, ?, ?, NULL)")
+        .bind(frame.itemId, connectionId, "hint", new Date().toISOString())
+        .run();
+      ws.send(JSON.stringify({ type: "hint.recorded", itemId: frame.itemId }));
+    } catch {
+      // receipt recording is best-effort; the work item itself is durable
     }
   }
 

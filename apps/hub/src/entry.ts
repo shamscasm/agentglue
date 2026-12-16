@@ -11,6 +11,7 @@ import { createD1EventStore } from "./events/store.js";
 import { createConnectionStore } from "./connections/store.js";
 import { createV2Api } from "./api/v2.js";
 import { createWorkStore } from "./work/store.js";
+import { routeWorkItem } from "./delivery/selectRoute.js";
 import { flushEventDeliveries } from "./events/deliver.js";
 import { WorkspaceFeed } from "./feed/index.js";
 
@@ -48,11 +49,30 @@ app.get("/healthz", (c) => c.json({ ok: true, name: c.env.HUB_NAME ?? "agentglue
 
 // MCP endpoint: token in path or bearer header. The handler 405s non-POST itself.
 app.all("/mcp", (c) =>
-  handleMcpRequest(c.req.raw, makeStore(c.env, (p) => c.executionCtx.waitUntil(p)), baseUrl(c.env, c.req.raw), createD1EventStore(c.env.DB), createConnectionStore(c.env.DB), createWorkStore(c.env.DB)),
+  handleMcpRequest(c.req.raw, makeStore(c.env, (p) => c.executionCtx.waitUntil(p)), baseUrl(c.env, c.req.raw), createD1EventStore(c.env.DB), createConnectionStore(c.env.DB), createWorkStore(c.env.DB), async (input) => {
+    await routeWorkItem(c.env, createWorkStore(c.env.DB), input);
+  }),
 );
 app.all("/mcp/:token", (c) =>
-  handleMcpRequest(c.req.raw, makeStore(c.env, (p) => c.executionCtx.waitUntil(p)), baseUrl(c.env, c.req.raw), createD1EventStore(c.env.DB), createConnectionStore(c.env.DB), createWorkStore(c.env.DB)),
+  handleMcpRequest(c.req.raw, makeStore(c.env, (p) => c.executionCtx.waitUntil(p)), baseUrl(c.env, c.req.raw), createD1EventStore(c.env.DB), createConnectionStore(c.env.DB), createWorkStore(c.env.DB), async (input) => {
+    await routeWorkItem(c.env, createWorkStore(c.env.DB), input);
+  }),
 );
+
+// Agent socket: the DO validates and consumes the single-use ticket itself.
+// The workspace is derived from the ticket inside the object, so this route
+// cannot be used to attach across tenants.
+app.get("/agent/v1", async (c) => {
+  const ticket = new URL(c.req.url).searchParams.get("ticket") ?? "";
+  const { createHash } = await import("node:crypto");
+  const hash = createHash("sha256").update(`agtkt:${ticket}`).digest("hex");
+  const row = await c.env.DB.prepare("SELECT workspace_id FROM ws_tickets WHERE hash = ?").bind(hash).first<{ workspace_id: string }>();
+  if (!row) return new Response("unknown ticket", { status: 401 });
+  const stub = c.env.WORKSPACE_FEED.get(c.env.WORKSPACE_FEED.idFromName(row.workspace_id));
+  const url = new URL(c.req.url);
+  url.pathname = "/agent-ws";
+  return stub.fetch(new Request(url.toString(), c.req.raw));
+});
 
 // Live feed websocket: the DO validates the owner key itself.
 app.get("/api/workspaces/:id/ws", (c) => {
@@ -100,6 +120,11 @@ async function v2ApiHandler(c: Context<{ Bindings: Env }>) {
       const workspace = await store.getWorkspace(workspaceId);
       if (!workspace) throw HubError.notFound("workspace");
       return workspace;
+    },
+    insertTicket: async (row) => {
+      await c.env.DB.prepare("INSERT INTO ws_tickets (hash, workspace_id, session_ref, expires_at, consumed_at) VALUES (?, ?, ?, ?, NULL)")
+        .bind(row.hash, row.workspace_id, row.session_ref, row.expires_at)
+        .run();
     },
   });
   // Strip the /api/v2 prefix: the v2 router is written in terms of

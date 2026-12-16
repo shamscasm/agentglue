@@ -24,10 +24,21 @@ interface Ctx {
   store: ReturnType<typeof createD1Store>;
   connections: ReturnType<typeof createConnectionStore>;
   work: ReturnType<typeof createWorkStore>;
+  routed: { itemId: string; connectionId: string | null }[];
 }
 
 async function rpc(ctx: Ctx, token: string, method: string, params?: unknown) {
-  const res = await handleMcpRequest(post(`/mcp/${token}`, { jsonrpc: "2.0", id: ++nextId, method, params }), ctx.store, BASE, undefined, ctx.connections, ctx.work);
+  const res = await handleMcpRequest(
+    post(`/mcp/${token}`, { jsonrpc: "2.0", id: ++nextId, method, params }),
+    ctx.store,
+    BASE,
+    undefined,
+    ctx.connections,
+    ctx.work,
+    async (input) => {
+      ctx.routed.push({ itemId: input.itemId, connectionId: input.connectionId ?? null });
+    },
+  );
   const text = await res.text();
   return { status: res.status, json: text ? JSON.parse(text) : null };
 }
@@ -36,6 +47,7 @@ async function call(ctx: Ctx, token: string, name: string, args: Record<string, 
   const reply = await rpc(ctx, token, "tools/call", { name, arguments: args });
   expect(reply.status).toBe(200);
   const result = reply.json.result;
+  if (!result) throw new Error(`rpc error reply: ${JSON.stringify(reply.json)}`);
   if (result.isError) throw new Error(`tool error: ${result.content[0].text}`);
   return JSON.parse(result.content[0].text);
 }
@@ -50,7 +62,7 @@ async function setup() {
   const b = await store.createAgent(workspace.id, { name: "beta", platform: "muse" });
   const c = await store.createAgent(workspace.id, { name: "gamma", platform: "grok" });
   await connections.backfillLegacyConnections(workspace.id);
-  const ctx: Ctx = { store, connections, work };
+  const ctx: Ctx = { store, connections, work, routed: [] };
   return { ctx, workspace, a, b, c };
 }
 
@@ -174,5 +186,75 @@ describe("pull pagination", () => {
     expect(page2.items).toHaveLength(1);
     const ids = new Set([...page1.items, ...page2.items].map((i: { id: string }) => i.id));
     expect(ids.size).toBe(3);
+  });
+});
+
+describe("long-queue routing regressions", () => {
+  it("assignment hints fire even when the assignee's queue is full of older items", async () => {
+    // Ticket 03A bug: the route lookup scanned outstanding items with a small
+    // limit and missed the fresh assignment whenever older results filled the
+    // window, silently dropping the hint. Reproduce the exact shape: ten
+    // result items for beta first, then a new assignment for beta.
+    const { ctx, a, b } = await setup();
+    for (let i = 0; i < 10; i++) {
+      const { task } = await call(ctx, b.token, "delegate_task", { to: "alpha", title: `seed-${i}`, brief: "x" });
+      await call(ctx, a.token, "claim_task", { taskId: task.id });
+      await call(ctx, a.token, "complete_task", { taskId: task.id, result: `r${i}` });
+    }
+    // beta now has ten outstanding result items
+    const before = await call(ctx, b.token, "pull_work", {});
+    expect(before.items.filter((i: { kind: string }) => i.kind === "task.result")).toHaveLength(10);
+
+    ctx.routed.length = 0;
+    const { task } = await call(ctx, a.token, "delegate_task", { to: "beta", title: "fresh", brief: "must route" });
+    const assignmentHints = ctx.routed.filter((r) => r.connectionId !== null);
+    expect(assignmentHints.length).toBeGreaterThan(0);
+    // and the item must be visible in beta's pull
+    const after = await call(ctx, b.token, "pull_work", {});
+    expect(after.items.some((i: { refId: string; kind: string }) => i.refId === task.id && i.kind === "task.assigned")).toBe(true);
+  });
+
+  it("completion closes the assignment even when the worker's queue exceeds fifty items", async () => {
+    // Same bug class in the closure path: the scan window of 50 silently
+    // skipped closing when the worker's queue was longer, leaving finished
+    // work pullable forever.
+    const { ctx, workspace, a, b } = await setup();
+    // seed 55 outstanding filler items for beta directly: the test is about
+    // queue length at closure time, not about how the queue got long
+    for (let i = 0; i < 55; i++) {
+      await ctx.work.insertWorkItem({
+        id: `wi_fill_${i}`,
+        workspace_id: workspace.id,
+        recipient_id: b.agent.id,
+        connection_id: null,
+        origin_id: a.agent.id,
+        origin_connection_id: null,
+        thread_id: null,
+        ref_kind: "task.result",
+        ref_id: `task_fill_${i}`,
+        event_kind: "work.available",
+        payload_ref: null,
+        dedupe_key: `result:task_fill_${i}`,
+        state: "outstanding",
+        created_at: new Date(Date.now() - (60 - i) * 1000).toISOString(),
+        expires_at: null,
+      });
+    }
+    const { task } = await call(ctx, a.token, "delegate_task", { to: "beta", title: "closure-check", brief: "x" });
+    await call(ctx, b.token, "claim_task", { taskId: task.id });
+    await call(ctx, b.token, "complete_task", { taskId: task.id, result: "done" });
+    // the assignment must be closed even though beta's queue held 55+ items
+    const rows = await ctx.work.findByDedupeKey((await ctx.store.getTask(task.id))!.workspaceId, `assigned:${task.id}`);
+    expect(rows?.state).toBe("done");
+    // paginate the whole queue: the finished assignment must never reappear
+    let cursor: string | undefined;
+    const seen: { refId: string; kind: string }[] = [];
+    do {
+      const page = await call(ctx, b.token, "pull_work", cursor ? { cursor } : {});
+      seen.push(...page.items);
+      cursor = page.nextCursor ?? undefined;
+    } while (cursor);
+    expect(seen.length).toBeGreaterThanOrEqual(55);
+    expect(seen.some((i) => i.refId === task.id && i.kind === "task.assigned")).toBe(false);
   });
 });

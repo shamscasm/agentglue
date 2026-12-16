@@ -35,6 +35,7 @@ export interface V2ApiDeps {
   store: Store;
   connections: ConnectionStore;
   requireOwnerWorkspace: (workspaceId: string, authorization: string | undefined) => Promise<Workspace>;
+  insertTicket: (row: { hash: string; workspace_id: string; session_ref: string; expires_at: string }) => Promise<void>;
 }
 
 const createProbeSchema = z
@@ -80,6 +81,35 @@ export function createV2Api(deps: V2ApiDeps) {
     if (from.id === to.id) throw HubError.validation("a probe needs two distinct connections");
     const { probe } = await createProbe(deps.connections, workspace.id, from.id, to.id);
     return c.json({ probeId: probe.id, deadline: probe.expires_at, nextAction: "Have the initiator call test_handoff with phase start" }, 202);
+  });
+
+  // Agent-facing: issue a single-use 30-second socket ticket. The agent
+  // authenticates with its own bearer token, never the owner key. Only the
+  // ticket hash is stored, bound to workspace, connection and generation.
+  app.post("/agent/socket-ticket", async (c) => {
+    const header = c.req.header("authorization") ?? "";
+    const match = /^Bearer\s+(.+)$/i.exec(header.trim());
+    const token = match?.[1]?.trim();
+    if (!token) throw HubError.unauthorized();
+    const agent = await deps.store.getAgentByToken(token);
+    if (!agent) throw HubError.unauthorized();
+    // the lazy backfill guarantees every agent has a connection row, created
+    // agents included, without recreating identities
+    await deps.connections.backfillLegacyConnections(agent.workspaceId);
+    const connections = await deps.connections.listByAgent(agent.id);
+    const connection = connections.find((row) => row.state !== "revoked") ?? connections[0];
+    if (!connection) throw HubError.validation("this agent has no connection record yet");
+
+    const { newTicket, hashTicket } = await import("../delivery/agentSocket.js");
+    const ticket = newTicket();
+    const expiresAt = new Date(Date.now() + 30_000).toISOString();
+    await deps.insertTicket({
+      hash: hashTicket(ticket),
+      workspace_id: agent.workspaceId,
+      session_ref: `agent:${agent.id}:conn:${connection.id}:gen:${connection.generation}`,
+      expires_at: expiresAt,
+    });
+    return c.json({ ticket, expiresAt, socketUrl: `/agent/v1?ticket=${ticket}` }, 201);
   });
 
   app.get("/workspaces/:wid/probes/:id", async (c) => {

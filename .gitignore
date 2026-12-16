@@ -8,3 +8,4 @@ dist/
 .DS_Store
 docs/research/
 npm-cache/
+*.tsbuildinfo

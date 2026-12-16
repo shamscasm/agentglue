@@ -14,15 +14,25 @@ interface FakeSocket {
   sent: string[];
   closed: { code: number; reason: string }[];
   throws: boolean;
+  attachment: unknown;
+  serializeAttachment(a: unknown): void;
+  deserializeAttachment(): unknown;
   send(m: string): void;
   close(code?: number, reason?: string): void;
 }
 
-function fakeSocket(throws = false): FakeSocket {
+function fakeSocket(throws = false, attachment: unknown = null): FakeSocket {
   const sock: FakeSocket = {
     sent: [],
     closed: [],
     throws,
+    attachment,
+    serializeAttachment(a: unknown) {
+      sock.attachment = a;
+    },
+    deserializeAttachment() {
+      return sock.attachment;
+    },
     send(m: string) {
       if (sock.throws) throw new Error("socket dead");
       sock.sent.push(m);
@@ -116,6 +126,41 @@ describe("WorkspaceFeed publish route", () => {
     expect(json.delivered).toBe(1);
     expect(alive.sent).toEqual([body]);
     expect(dead.closed.length).toBeGreaterThan(0);
+  });
+
+  it("never broadcasts owner feed events to agent sockets (isolation regression)", async () => {
+    // Ticket 03A leak: feed events used to reach every socket, so an agent
+    // connection could observe workspace-wide owner state. Tagged agent
+    // sockets must be excluded while owner sockets still receive events.
+    const owner = fakeSocket(false, { role: "owner" });
+    const untagged = fakeSocket(false, null); // pre-tagging owner socket, treated as owner
+    const agent = fakeSocket(false, { role: "agent", connectionId: "cn_legacy_1" });
+    const { feed } = makeHarness({ sockets: [owner as never, untagged as never, agent as never] });
+    const body = JSON.stringify(sampleEvent);
+
+    const res = await feed.fetch(new Request("https://feed/publish", { method: "POST", body }));
+    const json = (await res.json()) as { delivered: number };
+    expect(json.delivered).toBe(2);
+    expect(owner.sent).toEqual([body]);
+    expect(untagged.sent).toEqual([body]);
+    expect(agent.sent).toEqual([]);
+  });
+
+  it("targeted hints reach only the matching agent connection", async () => {
+    const owner = fakeSocket(false, { role: "owner" });
+    const agentA = fakeSocket(false, { role: "agent", connectionId: "cn_a" });
+    const agentB = fakeSocket(false, { role: "agent", connectionId: "cn_b" });
+    const { feed } = makeHarness({ sockets: [owner as never, agentA as never, agentB as never] });
+    const frame = JSON.stringify({ v: 1, type: "work.available", itemId: "wi_1", connectionId: "cn_a", generation: 1, expiresAt: null });
+
+    const res = await feed.fetch(
+      new Request("https://feed/agent-hint", { method: "POST", body: JSON.stringify({ connectionId: "cn_a", frame }) }),
+    );
+    const json = (await res.json()) as { delivered: number };
+    expect(json.delivered).toBe(1);
+    expect(agentA.sent).toEqual([frame]);
+    expect(agentB.sent).toEqual([]);
+    expect(owner.sent).toEqual([]);
   });
 
   it("rejects invalid JSON with the hub error shape", async () => {

@@ -12,7 +12,7 @@ Legend: DONE = implemented and locally verified, WIP = in progress, BLOCKED = ex
 | 01 Evidence | DONE | 203/203 tests, typecheck clean; smoke pass live on test worker: backfill of 2 legacy identities without recreation, no verified capability inherited, tools/list does not move last_seen, echo probe confirmed exactly once over real MCP (start/sent/echo/confirm, 3 receipts), wrong actor/marker/replay all rejected; harness golden path passes 0.2s |
 | 02 Return path | DONE | 209/209 tests; live on test worker: assignment item exactly once, completion return exactly once (pull + v1 mirror), strict claim rejects wrong claimant, pull never consumes, keyset pagination lossless, work items survive real worker restart (D1 proof) |
 | 03 Delivery | DONE | 217/217 tests; lease fencing proven: 50 concurrent dispatchers exactly one send, parallel cron+inline exactly one, crashed worker lease expiry recovered by cron, mid-send generation bump yields exactly one followup, 501 rows drain across bounded ticks, event deliveries lease-fenced with expiry stop; golden path passes live |
-| 03A Automatic transport | PENDING | |
+| 03A Automatic transport | DONE | gate pass live on test worker: 10+10 bidirectional tasks over agent sockets with dashboard closed and zero idle pulls, exactly-once results both directions, offline recovery via reconcile-on-attach, two-tenant isolation (zero cross-tenant hints with identical agent names), paused workspace rejection, dedupe invariants; 216+5 tests with regression coverage for the scan-window routing bug and socket isolation leak |
 | 04 No-key onboarding | PENDING | |
 | 04A Cloud accounts | PENDING | |
 | 05 Dashboard | PENDING | |
@@ -74,3 +74,15 @@ Tracking rows for these appear inside tickets 03 through 09 rather than as separ
 - files: src/wake/dispatcher.ts rewrite, src/wake/leases.ts, StoreLeases additive interface in shared, events/{model,store,deliver}.ts lease treatment, test/dispatch-leases.test.ts
 - test updates: backoff walk test now advances time honestly (the new due-aware lease correctly refuses early redispatch); attempts counter reflects claim-time semantics
 - risks: wake retry after ambiguous timeout can cost one extra wake on paid platforms; mitigated by server-side work dedupe and documented in decisions
+
+### ticket 03A, 16 Dec 2026
+- commands: `node examples/harness/gate-03a.mjs http://localhost:8788` against the isolated test worker
+- evidence: GATE PASS with all scenarios; bugs found and fixed along the way:
+  - scan-window routing bug: delegate_task located the fresh assignment by scanning outstanding items with limit 10, so any assignee with 10+ older items (results accumulate) silently lost the dispatch hint. enqueueAssignment now returns the item id directly; regression test seeds exactly this shape.
+  - same bug class in complete_task closure scan (limit 50); both paths now use findByDedupeKey.
+  - owner feed events leaked onto agent sockets (DO broadcast sent to every socket); sockets are now role-tagged at upgrade and broadcast is owner-only; regression tests cover both directions.
+  - reference client drained once per hint, exhausting the 60/min rate budget at gate scale; client now serializes and debounces drains like a real receiver. RATE_LIMIT_PER_MINUTE amended 60 to 240 (contract amendment, mechanism unchanged; 60/min cannot carry real agent work at all: one task lifecycle is 4+ requests).
+  - client never reconciled on first attach, so a restarted process missed offline work; reconcile now runs on every socket open.
+- reference client is a test application only; zero real provider integration claimed
+- files: apps/hub/src/delivery/{selectRoute,agentSocket}.ts, apps/hub/src/feed/workspaceFeed.ts agent channel, examples/harness/{push-client,gate-03a}.mjs, packages/shared constants amendment
+- risks: generation bump/takeover semantics for second receivers land with ticket 04 connection lifecycle; result items never close (design question recorded in decisions)
