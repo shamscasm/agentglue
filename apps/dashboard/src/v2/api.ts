@@ -241,4 +241,62 @@ export const legacy = {
     request<DeliveryTestResult>(`/api/workspaces/${wid}/agents/${agentId}/test-delivery/${testId}`, {}, key),
   postObjective: (wid: string, input: { subject: string; body: string; toAgentId?: string }, key?: string | null) =>
     request<{ thread: { id: string } }>(`/api/workspaces/${wid}/messages`, { method: "POST", body: JSON.stringify(input) }, key),
+
+  rooms: (wid: string, key?: string | null) =>
+    request<{ rooms: RoomSummary[] }>(`/api/workspaces/${wid}/rooms`, {}, key),
+  createRoom: (wid: string, input: { name: string; goal: string; constraints?: string[] }, key?: string | null) =>
+    request<{ roomId: string; name: string }>(`/api/workspaces/${wid}/rooms`, { method: "POST", body: JSON.stringify(input) }, key),
+  room: (wid: string, roomId: string, key?: string | null) =>
+    request<RoomDetail>(`/api/workspaces/${wid}/rooms/${roomId}`, {}, key),
+  roomChanges: (wid: string, roomId: string, sinceSeq: number, key?: string | null) =>
+    request<{ entries: RoomChangeEntry[]; cursor: number }>(`/api/workspaces/${wid}/rooms/${roomId}/changes?since=${sinceSeq}`, {}, key),
+  postRoomObject: (wid: string, roomId: string, input: { kind: string; body: string; data?: Record<string, unknown> }, key?: string | null) =>
+    request<{ objectId: string; revision: number }>(`/api/workspaces/${wid}/rooms/${roomId}/objects`, { method: "POST", body: JSON.stringify(input) }, key),
 };
+
+export interface RoomSummary {
+  roomId: string;
+  name: string;
+  goal: string;
+  status: string;
+  seq: number;
+  revision: number;
+  createdAt: string;
+  participants: { kind: string; role: string }[];
+}
+
+export interface BoardObject {
+  objectId: string;
+  kind: string;
+  body: string;
+  revision: number;
+  status: string;
+  authorKind: string;
+  authorId: string;
+  createdAt: string;
+  updatedAt: string;
+  data: Record<string, unknown>;
+  edges: { rel: string; fromObject?: string; toObject: string; retracted?: boolean }[];
+}
+
+export interface RoomDetail {
+  roomId: string;
+  name: string;
+  goal: string;
+  status: string;
+  seq: number;
+  revision: number;
+  createdAt: string;
+  objects: BoardObject[];
+  participants: { kind: string; id: string; role: string }[];
+}
+
+export interface RoomChangeEntry {
+  seq: number;
+  kind: string;
+  objectId: string | null;
+  body: string;
+  authorKind: string;
+  status: string;
+  at: string;
+}

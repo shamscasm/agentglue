@@ -5,9 +5,10 @@ import { Agents } from "./Agents.js";
 import { Reviews } from "./Reviews.js";
 import { ConnectFlow } from "./Connect.js";
 import { WorkspaceMenu } from "./WorkspaceMenu.js";
+import { Rooms } from "./Rooms.js";
 import { OnboardingPanel, useOnboardingState } from "./Onboarding.js";
 
-export type Page = "overview" | "missions" | "reviews" | "agents";
+export type Page = "overview" | "missions" | "rooms" | "reviews" | "agents";
 
 export type WorkspaceData = {
   agents: import("./api.js").AgentSummary[];
@@ -73,6 +74,7 @@ function Icon({ d }: { d: string }) {
 const ICONS = {
   overview: "M3 12l9-8 9 8M5 10v10h5v-6h4v6h5V10",
   missions: "M4 6h16M4 12h16M4 18h10",
+  rooms: "M4 4h16v12H4z M9 20h6",
   reviews: "M9 11l3 3 8-8M20 12v6a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h9",
   agents: "M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75",
 };
@@ -175,6 +177,7 @@ export function Shell({ session, legacyKey, initialWorkspaceId, onSignOut }: She
   const nav: { id: Page; label: string; icon: string; count?: number }[] = [
     { id: "overview", label: "Overview", icon: ICONS.overview },
     { id: "missions", label: "Missions", icon: ICONS.missions },
+    { id: "rooms", label: "Rooms", icon: ICONS.rooms },
     { id: "reviews", label: "Reviews", icon: ICONS.reviews, count: openCount },
     { id: "agents", label: "Agents", icon: ICONS.agents },
   ];
@@ -231,6 +234,8 @@ export function Shell({ session, legacyKey, initialWorkspaceId, onSignOut }: She
               <h2>{workspaceName}</h2>
               <p>Loading your workspace...</p>
             </div>
+          ) : page === "rooms" ? (
+            <Rooms workspaceId={workspaceId} legacyKey={legacyKey} />
           ) : page === "agents" ? (
             <Agents workspaceId={workspaceId} data={data} legacyKey={legacyKey} cloud={!!session} onConnect={(platform) => { setConnectPreset(platform ?? null); setConnectOpen(true); }} onChanged={() => void refresh()} />
           ) : page === "reviews" ? (
