@@ -137,6 +137,30 @@ const run = async () => {
   const resultMsg = messages.find((m) => typeof m.body === "string" && m.body.includes(reversed));
   check("correct result back in the delegator's original thread", Boolean(resultMsg), resultMsg ? "result present" : "missing");
 
+  // the reverse direction: B delegates to A, same unattended shape
+  capA.arrivals.length = 0;
+  capB.arrivals.length = 0;
+  const probe2 = `reverse-${randomBytes(5).toString("hex")}`;
+  const back = await mcp(agentB.token, "delegate_task", {
+    to: agentA.id ?? agentA.agent?.id,
+    title: `reverse this string exactly: ${probe2}`,
+    brief: `Reverse the string "${probe2}" character by character and report the reversed string as the result.`,
+  });
+  const taskId2 = back.task?.id ?? back.id;
+  const wakeA = await waitFor(() => capA.arrivals[0], 5000, "A wake for reverse direction").catch(() => null);
+  check("reverse direction: A woken by push", Boolean(wakeA));
+  const pulledA = await mcp(agentA.token, "pull_work", {});
+  const item2 = (pulledA.items ?? []).find((i) => i.refId === taskId2);
+  check("reverse direction: assignment in A's queue", Boolean(item2));
+  await mcp(agentA.token, "claim_task", { taskId: taskId2 });
+  const reversed2 = probe2.split("").reverse().join("");
+  await mcp(agentA.token, "complete_task", { taskId: taskId2, result: reversed2 });
+  const wakeB2 = await waitFor(() => capB.arrivals[0], 5000, "B woken with result").catch(() => null);
+  check("reverse direction: B woken on completion", Boolean(wakeB2));
+  const inboxB = await mcp(agentB.token, "read_inbox", {});
+  const msgsB = inboxB.messages ?? inboxB.items ?? [];
+  check("reverse direction: correct result back", msgsB.some((m) => typeof m.body === "string" && m.body.includes(reversed2)));
+
   // latency distribution over repeated controlled delegations
   const samples = [];
   for (let i = 0; i < 10; i += 1) {
