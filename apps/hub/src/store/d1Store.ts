@@ -487,9 +487,6 @@ export function createD1Store(db: D1Database, hooks?: StoreHooks): Store & impor
       for (const taskId of taskIds) {
         wipe("DELETE FROM task_events WHERE task_id = ?", taskId);
       }
-      for (const connectionId of connectionIds) {
-        wipe("DELETE FROM ws_tickets WHERE connection_id = ?", connectionId);
-      }
       for (const agentId of agentIds) {
         wipe("DELETE FROM rate_limits WHERE agent_id = ?", agentId);
       }
@@ -505,6 +502,7 @@ export function createD1Store(db: D1Database, hooks?: StoreHooks): Store & impor
       wipe("DELETE FROM pair_challenges WHERE intent_id IN (SELECT id FROM pair_intents WHERE workspace_id = ?)", id);
 
       // layer 2: workspace-scoped infrastructure
+      wipe("DELETE FROM ws_tickets WHERE workspace_id = ?", id);
       wipe("DELETE FROM delivery_tests WHERE workspace_id = ?", id);
       wipe("DELETE FROM work_items WHERE workspace_id = ?", id);
       wipe("DELETE FROM event_dead_letters WHERE workspace_id = ?", id);
@@ -555,6 +553,7 @@ export function createD1Store(db: D1Database, hooks?: StoreHooks): Store & impor
           try {
             await statement.run();
           } catch (inner) {
+            console.error(`DELETE-WORKSPACE-FAILURE [${sqlByStatement.get(statement) ?? "?"}]: ${(inner as Error).message}`);
             throw new Error(`deleteWorkspace failed at [${sqlByStatement.get(statement) ?? "?"}]: ${(inner as Error).message}`);
           }
         }

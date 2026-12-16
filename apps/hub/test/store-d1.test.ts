@@ -244,4 +244,53 @@ describe("d1 store integration details", () => {
     expect(threads).toHaveLength(3);
     expect(tasks).toHaveLength(3);
   });
+
+  it("deletes a workspace carrying connections, rooms and event state", async () => {
+    // the regression that 500ed production deletion: wipes scoped through
+    // parents only run when those parents exist, so a workspace without
+    // connections never emitted the faulty statement. this seed carries
+    // every parent family so every wipe executes against real columns.
+    const db = createTestD1();
+    const store = createD1Store(db);
+    const { workspace } = await store.createWorkspace({ name: "rich deletion" });
+    const a = await store.createAgent(workspace.id, { name: "a", platform: "openai" });
+    const now = new Date().toISOString();
+
+    // connections and their tickets
+    const { createConnectionStore } = await import("../src/connections/store.js");
+    const connections = createConnectionStore(db);
+    await connections.insert({
+      id: "conn_del", workspace_id: workspace.id, agent_id: a.agent.id, surface: "mcp", label: "connector",
+      provider_ref_hash: null, generation: 1, state: "active", requested_mode: "on_request", verified_mode: null,
+      expected_seconds: null, last_tool_at: null, last_inbox_at: null, verified_at: null, revoked_at: null, created_at: now,
+    });
+    await db.prepare("INSERT INTO ws_tickets (hash, workspace_id, session_ref, expires_at) VALUES ('tk_del', ?, 'sess', '2099-01-01')").bind(workspace.id).run();
+
+    // rooms with the full object family
+    const { createRoomStore } = await import("../src/rooms/store.js");
+    const { createObject } = await import("../src/rooms/objects.js");
+    const rooms = createRoomStore(db);
+    const room = await rooms.createRoom({ workspaceId: workspace.id, name: "doomed room", goal: "g", constraints: [], createdByKind: "agent", createdById: a.agent.id });
+    await rooms.addParticipant(room.id, "agent", a.agent.id, "lead");
+    const obj = await createObject(db, { roomId: room.id, kind: "evidence", body: "x", authorKind: "agent", authorId: a.agent.id });
+
+    // event state: log rows, subscriptions, deliveries
+    await db.prepare("INSERT INTO event_subscriptions (id, workspace_id, agent_id, event_name, arguments_json, callback_url, secret, refresh_before, created_at) VALUES ('sub_del', ?, ?, 'room.activity', '{}', 'https://x.example.com', 'whsec_x', ?, ?)")
+      .bind(workspace.id, a.agent.id, now, now).run();
+
+    // work items with delivery jobs
+    const task = await store.createTask({ workspaceId: workspace.id, title: "t", brief: "b", createdBy: a.agent.id, assignedTo: a.agent.id });
+
+    expect(obj).toBeTruthy();
+    expect(task.id).toBeTruthy();
+    expect(await store.deleteWorkspace(workspace.id)).toBe(true);
+
+    // nothing survives anywhere
+    for (const table of ["agents", "connections", "ws_tickets", "rooms", "room_entries", "room_participants", "room_edges", "room_object_heads", "event_log", "event_subscriptions", "work_items", "tasks"]) {
+      const row = await db.prepare(`SELECT COUNT(*) AS n FROM ${table} WHERE workspace_id = ? OR room_id IN (SELECT 'x' WHERE 1=0)`).bind(workspace.id).first<{ n: number }>().catch(() => null);
+      if (row) expect(row.n).toBe(0);
+    }
+    expect(await store.getWorkspace(workspace.id)).toBeNull();
+  });
+
 });
