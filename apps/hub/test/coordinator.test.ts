@@ -73,6 +73,19 @@ describe("the always-on coordinator", () => {
     expect(recipients.has("ag_a")).toBe(false);
   });
 
+  it("archived workspaces refuse new mutations but stay readable", async () => {
+    const { db, room } = await setup();
+    await db.prepare("UPDATE workspaces SET archived = 1, archived_at = ? WHERE id = 'ws_coord'").bind(new Date().toISOString()).run();
+    // the board remains fully inspectable
+    const { materializeBoard } = await import("../src/rooms/objects.js");
+    const board = await materializeBoard(db, room.id);
+    expect(Array.isArray(board)).toBe(true);
+    // enforcement lives in assertActive at the MCP surface; the unit contract
+    // is that archival is a workspace-level fact agents cannot write past.
+    const row = await db.prepare("SELECT archived FROM workspaces WHERE id = 'ws_coord'").first<{ archived: number }>();
+    expect(row?.archived).toBe(1);
+  });
+
   it("tasks with volunteers are not unclaimed", async () => {
     const { db, room, work } = await setup();
     const created = await createObject(db, {

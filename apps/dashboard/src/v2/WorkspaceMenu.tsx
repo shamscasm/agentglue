@@ -53,6 +53,19 @@ export function WorkspaceMenu({
     }
   };
 
+  const archive = async (id: string, name: string, unarchive = false) => {
+    // archival is deliberate: the confirmation names the workspace so a
+    // misclick cannot bury the wrong team's work. archived workspaces stay
+    // inspectable but refuse new work; deletion is a separate decision.
+    if (!unarchive && !window.confirm(`Archive "${name}"? Nothing new can start there, but everything stays inspectable and you can unarchive it later.`)) return;
+    try {
+      await v2.updateWorkspace(id, { archived: !unarchive });
+      onChoose(id);
+    } catch {
+      // the menu stays as it was; nothing changed server-side
+    }
+  };
+
   const create = async () => {
     const name = newName.trim();
     if (!name) return;
@@ -110,14 +123,24 @@ export function WorkspaceMenu({
               </button>
             </span>
           ) : (
-            <button
-              className="v2-act"
-              style={{ padding: "4px 10px" }}
-              onClick={() => { setRenaming(ws.id); setRenameValue(ws.name); }}
-              aria-label={`Rename ${ws.name}`}
-            >
-              Rename
-            </button>
+            <span style={{ display: "flex", gap: 6 }}>
+              <button
+                className="v2-act"
+                style={{ padding: "4px 10px" }}
+                onClick={() => { setRenaming(ws.id); setRenameValue(ws.name); }}
+                aria-label={`Rename ${ws.name}`}
+              >
+                Rename
+              </button>
+              <button
+                className="v2-act"
+                style={{ padding: "4px 10px" }}
+                onClick={() => void archive(ws.id, ws.name, Boolean((ws as unknown as { archived?: boolean }).archived))}
+                aria-label={(ws as unknown as { archived?: boolean }).archived ? `Unarchive ${ws.name}` : `Archive ${ws.name}`}
+              >
+                {(ws as unknown as { archived?: boolean }).archived ? "Unarchive" : "Archive"}
+              </button>
+            </span>
           )}
         </div>
       ))}

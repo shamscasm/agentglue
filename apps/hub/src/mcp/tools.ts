@@ -54,6 +54,9 @@ export function isMutatingTool(name: string): boolean {
 
 function assertActive(ctx: ToolContext): void {
   if (ctx.workspace.paused) throw HubError.workspacePaused();
+  if ((ctx.workspace as unknown as { archived?: number }).archived) {
+    throw HubError.conflict("this workspace is archived: nothing new can start, though everything remains inspectable");
+  }
   if (ctx.agent.status !== "active") throw HubError.agentPaused();
 }
 
@@ -214,7 +217,9 @@ const handlers: Record<string, (args: Args, ctx: ToolContext) => Promise<unknown
       const parent = await ctx.store.getTask(parentTaskId);
       if (parent) depth = ((parent as unknown as { depth?: number }).depth ?? 0) + 1;
     }
-    const MAX_DELEGATION_DEPTH = 5;
+    const MAX_DELEGATION_DEPTH = (ctx.workspace as unknown as { max_delegation_depth?: number; maxDelegationDepth?: number }).maxDelegationDepth
+      ?? (ctx.workspace as unknown as { max_delegation_depth?: number }).max_delegation_depth
+      ?? 5;
     if (depth > MAX_DELEGATION_DEPTH) {
       throw HubError.validation(`delegation depth ${depth} exceeds the budget of ${MAX_DELEGATION_DEPTH}; bring the result back instead of re-delegating`);
     }

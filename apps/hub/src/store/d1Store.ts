@@ -395,6 +395,22 @@ export function createD1Store(db: D1Database, hooks?: StoreHooks): Store & impor
         sets.push("paused = ?");
         params.push(patch.paused ? 1 : 0);
       }
+      if ((patch as { archived?: boolean }).archived !== undefined) {
+        sets.push("archived = ?", "archived_at = ?");
+        params.push((patch as { archived?: boolean }).archived ? 1 : 0, (patch as { archived?: boolean }).archived ? new Date().toISOString() : null);
+      }
+      if ((patch as { maxDelegationDepth?: number }).maxDelegationDepth !== undefined) {
+        sets.push("max_delegation_depth = ?");
+        params.push((patch as { maxDelegationDepth?: number }).maxDelegationDepth);
+      }
+      if ((patch as { maxConcurrentTasks?: number }).maxConcurrentTasks !== undefined) {
+        sets.push("max_concurrent_tasks = ?");
+        params.push((patch as { maxConcurrentTasks?: number }).maxConcurrentTasks);
+      }
+      if ((patch as { maxRoomWritesPerMinute?: number }).maxRoomWritesPerMinute !== undefined) {
+        sets.push("max_room_writes_per_minute = ?");
+        params.push((patch as { maxRoomWritesPerMinute?: number }).maxRoomWritesPerMinute);
+      }
       if (sets.length) {
         params.push(id);
         await run(`UPDATE workspaces SET ${sets.join(", ")} WHERE id = ?`, params);

@@ -81,6 +81,11 @@ export const V2_TOOLS = [
     schema: ackWorkShape,
   },
   {
+    name: "get_execution_budget",
+    description: "Read the workspace's execution budgets and your current usage against them: delegation depth ceiling, concurrent task ceiling, room write throttle, hop limit. Knowing the ceilings is how you plan work that fits instead of hitting walls.",
+    schema: z.object({}).strict(),
+  },
+  {
     name: "acknowledge_delivery",
     description:
       "Echo a delivery test challenge you received through a pushed delivery.test frame. This is the only correct use of a challenge value: never request one, never invent one. A correct echo proves your delivery transport works unattended and upgrades your connection's verified delivery mode.",
@@ -257,6 +262,41 @@ export const v2Handlers: Record<string, (args: Args, ctx: V2ToolContext) => Prom
       phase: args.phase,
       recorded: inserted,
       note: inserted ? "evidence recorded" : "this phase was already recorded; acknowledging twice changes nothing",
+    };
+  },
+
+  async get_execution_budget(_args, ctx) {
+    const ws = ctx.workspace as unknown as {
+      hopLimit: number; max_delegation_depth?: number; max_concurrent_tasks?: number; max_room_writes_per_minute?: number;
+      maxDelegationDepth?: number; maxConcurrentTasks?: number; maxRoomWritesPerMinute?: number;
+    };
+    // usage is live truth from the tables, not a cached guess: an agent
+    // planning a fan-out needs to know what is actually in flight now.
+    let openTasks = 0;
+    if (ctx.db) {
+      const row = await ctx.db.prepare("SELECT COUNT(*) AS n FROM tasks WHERE workspace_id = ? AND status IN ('open', 'in_progress')").bind(ctx.workspace.id).first<{ n: number }>();
+      openTasks = row?.n ?? 0;
+    }
+    const depthCeiling = ws.maxDelegationDepth ?? ws.max_delegation_depth ?? 5;
+    const concurrentCeiling = ws.maxConcurrentTasks ?? ws.max_concurrent_tasks ?? 25;
+    const writeCeiling = ws.maxRoomWritesPerMinute ?? ws.max_room_writes_per_minute ?? 30;
+    return {
+      budgets: {
+        delegationDepth: depthCeiling,
+        concurrentTasks: concurrentCeiling,
+        roomWritesPerMinute: writeCeiling,
+        hopLimit: ws.hopLimit,
+      },
+      usage: {
+        openTasks,
+        remainingConcurrentCapacity: Math.max(0, concurrentCeiling - openTasks),
+      },
+      rules: [
+        `delegation chains deeper than ${depthCeiling} are refused`,
+        "self-delegation is always refused",
+        `room writes throttle at ${writeCeiling} per minute per agent`,
+        `threads die at ${ws.hopLimit} hops`,
+      ],
     };
   },
 

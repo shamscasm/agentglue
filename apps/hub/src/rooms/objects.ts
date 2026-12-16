@@ -98,7 +98,13 @@ export async function createObject(
       .prepare("SELECT writes FROM room_write_windows WHERE room_id = ? AND agent_id = ? AND window_start = ?")
       .bind(input.roomId, input.authorId, windowStart)
       .first<{ writes: number }>();
-    const ROOM_WRITE_BUDGET_PER_MINUTE = 30;
+    // the ceiling is workspace policy, not a hub constant: owners tune it
+    // per workspace within the schema bounds.
+    const roomRow = await db.prepare("SELECT workspace_id FROM rooms WHERE id = ?").bind(input.roomId).first<{ workspace_id: string }>();
+    const wsRow = roomRow
+      ? await db.prepare("SELECT max_room_writes_per_minute FROM workspaces WHERE id = ?").bind(roomRow.workspace_id).first<{ max_room_writes_per_minute: number | null }>()
+      : null;
+    const ROOM_WRITE_BUDGET_PER_MINUTE = wsRow?.max_room_writes_per_minute ?? 30;
     if ((count?.writes ?? 0) > ROOM_WRITE_BUDGET_PER_MINUTE) {
       throw new ObjectError("rate_limited", `room write budget exhausted (${ROOM_WRITE_BUDGET_PER_MINUTE}/minute); slow down and consolidate instead of streaming`);
     }

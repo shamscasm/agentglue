@@ -91,6 +91,10 @@ const updateWorkspaceSchema = z
     mode: z.enum(["lead", "peer"]),
     hopLimit: z.number().int().min(1).max(MAX_HOP_LIMIT),
     paused: z.boolean(),
+    archived: z.boolean(),
+    maxDelegationDepth: z.number().int().min(1).max(10),
+    maxConcurrentTasks: z.number().int().min(1).max(200),
+    maxRoomWritesPerMinute: z.number().int().min(5).max(200),
   })
   .partial()
   .refine((value) => Object.values(value).some((item) => item !== undefined), {

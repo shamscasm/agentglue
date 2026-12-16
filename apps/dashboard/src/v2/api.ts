@@ -80,7 +80,7 @@ export const v2 = {
     }),
   lastOpened: (wid: string) =>
     request(`/api/v2/workspaces/${wid}/last-opened`, { method: "PUT" }),
-  updateWorkspace: (wid: string, patch: { name?: string; paused?: boolean }) =>
+  updateWorkspace: (wid: string, patch: { name?: string; paused?: boolean; archived?: boolean }) =>
     request<{ workspace: { id: string; name: string; mode: string; paused: boolean } }>(`/api/v2/workspaces/${wid}`, {
       method: "PATCH",
       body: JSON.stringify(patch),

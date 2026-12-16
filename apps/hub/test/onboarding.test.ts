@@ -70,7 +70,7 @@ describe("teammate instructions coverage", () => {
     const toolNames = new Set([...TOOLS_LIST.map((t) => t.name), ...ROOM_TOOLS.map((t) => t.name)]);
     const mentioned = new Set<string>();
     for (const match of TEAMMATE_INSTRUCTIONS.matchAll(/\b([a-z][a-z0-9]*(?:_[a-z0-9]+)+)\b/g)) {
-      if (match[1].includes("_") && /^[a-z0-9_]+$/.test(match[1])) mentioned.add(match[1]);
+      const name = match[1]!; if (name.includes("_") && /^[a-z0-9_]+$/.test(name)) mentioned.add(name);
     }
     const orphans = [...mentioned].filter((name) =>
       // filter to things that look like tool calls: snake_case verbs we teach

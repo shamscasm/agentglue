@@ -241,9 +241,9 @@ export function createAuthRouter(deps: AuthRouteDeps): Hono<{ Bindings: Env }> {
       .bind(new Date().toISOString(), owner.ownerId, new Date(Date.now() - 3600_000).toISOString())
       .run();
     const memberships = await db
-      .prepare("SELECT m.workspace_id, w.name, w.mode, w.paused, m.role, w.slug FROM memberships m JOIN workspaces w ON w.id = m.workspace_id WHERE m.owner_id = ? AND m.status = 'active' ORDER BY m.created_at ASC")
+      .prepare("SELECT m.workspace_id, w.name, w.mode, w.paused, w.archived, m.role, w.slug FROM memberships m JOIN workspaces w ON w.id = m.workspace_id WHERE m.owner_id = ? AND m.status = 'active' ORDER BY m.created_at ASC")
       .bind(owner.ownerId)
-      .all<{ workspace_id: string; name: string; mode: string; paused: number; role: string; slug: string }>();
+      .all<{ workspace_id: string; name: string; mode: string; paused: number; archived: number | null; role: string; slug: string }>();
     const inventory = await connectionInventory(db, (memberships.results ?? []).map((m) => m.workspace_id));
     return json(200, {
       workspaces: (memberships.results ?? []).map((m) => ({
@@ -252,6 +252,7 @@ export function createAuthRouter(deps: AuthRouteDeps): Hono<{ Bindings: Env }> {
         slug: m.slug,
         mode: m.mode,
         paused: m.paused === 1,
+        archived: m.archived === 1,
         role: m.role,
         inventory: inventory.get(m.workspace_id) ?? { agents: 0, active: 0, live: 0, offline: 0, lastContact: null },
       })),
