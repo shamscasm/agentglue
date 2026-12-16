@@ -416,8 +416,20 @@ export const roomHandlers: Record<string, (args: Args, ctx: ToolContext) => Prom
         authorId: ctx.agent.id,
         status: outcome,
       });
+      // the decision is itself a first-class board object: decision history
+      // must survive even if the proposal is later superseded, and the link
+      // back records exactly what was decided and why.
+      const decisionObject = await createObject(db, {
+        roomId: args.roomId as string,
+        kind: "decision",
+        body: `${outcome === "accepted" ? "Accepted" : "Rejected"}: ${object.body.slice(0, 300)}${args.rationale ? `. Rationale: ${args.rationale as string}` : ""}`,
+        data: { outcome, decidedBy: ctx.agent.id, proposalRevision: object.revision },
+        authorKind: "agent",
+        authorId: ctx.agent.id,
+        edges: [{ rel: "resolves", toObject: args.objectId as string }],
+      });
       const notified = await notifyRoomParticipants(ctx, { roomId: args.roomId as string, excludeAgentId: ctx.agent.id, activity: `proposal ${outcome}` }).catch(() => 0);
-      return { objectId: args.objectId, outcome, revision: updated.revision, participantsNotified: notified };
+      return { objectId: args.objectId, outcome, revision: updated.revision, decisionObjectId: decisionObject.objectId, participantsNotified: notified };
     } catch (err) {
       objectErrorResult(err);
     }
