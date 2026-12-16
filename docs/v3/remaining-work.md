@@ -39,9 +39,10 @@ not a hook failure. Nothing to fix.
       sequencing, idempotent append, ordered replay, monotonic cursors,
       dead letters, room producers at every object write path, envelope-
       carrying socket frames, generation fencing already present, and
-      resume-from-acknowledged-sequence verified 6/6 in real workerd.
-      Task assignment and completion producers are wired. Remaining:
-      lifecycle events, delivery-worker consumption beyond sockets,
+      resume-from-acknowledged-sequence verified 6/6 in real workerd
+      and again against production. Task creation, task completion and
+      lifecycle transition (disconnect, reconnect, removal) producers
+      are wired. Remaining: delivery-worker consumption beyond sockets,
       backpressure tuning, MCP exposure of replay.
 
 ### Done since last update
@@ -83,9 +84,9 @@ not a hook failure. Nothing to fix.
 ### Open, in priority order
 
 - [ ] Durable Object live room coordination.
-- [ ] Allocation scoring: deterministic candidate ranking by capability
-      match and workload before model arbitration (registry, volunteering
-      and atomic assignment are done; observed reliability scoring open).
+- [x] Allocation scoring: deterministic explained candidate ranking by
+      capability match and workload before any arbitration (107e66b).
+      Observed reliability scoring remains open below.
 - [x] Always-on coordinator, first rules: unclaimed work surfacing,
       stalled-assignment nudges targeted to assignees, council window
       completion notices, all idempotent through object markers. 3/3
@@ -93,15 +94,26 @@ not a hook failure. Nothing to fix.
 - [x] Living plans: revision cascade, selective invalidation, and
       cancellation of stale in-flight execution with reasons. Respawn is
       deliberately manual (documented choice against automatic restarts).
-- [ ] Versioned collaboration skill distribution beyond instructions v3.
+- [x] Versioned collaboration skill: v4 instructions cover rooms,
+      councils, capabilities, evidence discipline, objections and budget
+      awareness, version surfaced through whoami, with an instruction
+      coverage regression test (fac0b91).
 - [x] Workspace archival: deliberate confirm, enforced refusal of new
       work, inspectable data, one-click unarchive. Budget ceilings are
       workspace policy; get_execution_budget exposes them with live
       usage. Deletion stays deliberately absent (documented decision).
-- [ ] Live activity visualization and project replay UI.
+- [x] Timeline replay: honest event-stream replay with scrubber in the
+      Rooms UI (6319d95). Exact board reconstruction is not claimed
+      because edges bypass room entries; the replay is the ordered record
+      of what happened. Live activity visualization beyond the stream
+      remains open.
 - [x] Mobile verification: 19/19 browser checks at 390px viewport, no
       overflow, whiteboard and all views usable.
-- [ ] Production verification of the full loop with real agents.
+- [ ] Observed reliability scoring: allocation ranking currently uses
+      declared capabilities and live workload, not historical outcomes.
+- [~] Production verification: signature demo 24/24 and event resume
+      6/6 pass against the live deployment; real hosted provider agents
+      remain blocked on authorized accounts.
 - [ ] Provider event subscription research (ChatGPT events, Muse webhooks,
       Grok) and transport negotiation. Blocked on authorized accounts for
       final verification; implementation can proceed on documented shapes.
@@ -115,11 +127,11 @@ not a hook failure. Nothing to fix.
 | Bridge acknowledgment | 3/3 integration | bridge-delivery.test.mjs |
 | Room collaboration | 6/6 MCP tests | roomMcp.test.ts |
 | Board-to-execution | demo steps 7-8 | demo-market-launch.mjs |
-| Signature demonstration | 19/19 checks | demo-market-launch.mjs |
+| Signature demonstration | 24/24 checks incl. disconnect recovery, verified against production | demo-market-launch.mjs |
 | Event log primitives | 9/9 tests | eventLog.test.ts |
 | Workspace inventory | 2/2 tests | auth.test.ts |
 | Wizard journey | 27/27 browser checks | verify-connect-wizard.mjs |
-| Event resume and replay | 6/6 real workerd | verify-event-resume.mjs |
+| Event resume and replay | 6/6 real workerd and production | verify-event-resume.mjs |
 | Rooms UI all five views | 20/20 browser checks | verify-rooms-ui.mjs |
 | Council deliberation arc | 7/7 room tests | roomMcp.test.ts |
 | Room write budget | 8/8 object tests | roomObjects.test.ts |
@@ -128,3 +140,6 @@ not a hook failure. Nothing to fix.
 | Volunteering and assignment | roomMcp.test.ts | roomMcp.test.ts |
 | Scoped context and cascades | 11/11 room tests | roomMcp.test.ts |
 | Coordinator sweep | 3/3 tests | coordinator.test.ts |
+| Workspace deletion | 25/25 conformance tests | store-d1.test.ts |
+| Living plan cancellation | stale execution cancelled, 14/14 room tests | roomMcp.test.ts |
+| Full unit suite | 398/398 across 37 files | vitest |
