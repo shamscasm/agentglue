@@ -24,3 +24,38 @@ the worker deploy. No production data touched; secrets untouched.
 **Process lesson recorded:** the local wrangler CLI and the dev server can
 hash to different D1 state files. Verify which sqlite file is active before
 trusting `wrangler d1 execute --local` output.
+
+## Phase 1: connections (complete)
+
+**Provider research corrected against current documentation.** ChatGPT:
+Plugins flow with no developer mode; Pro surfaces read-only tools only,
+Business/Enterprise read+write; tools are discovered once at plugin creation
+with no documented refresh; dots are always-on plugin users on Plus and up.
+Muse: native custom connectors with OAuth, chat-bootstrapped or settings.
+Grok: grok.com/connectors custom MCP with OAuth. All four support the OAuth
+install AgentGlue already implements.
+
+**The stale toolset mystery solved and addressed.** Tools are annotated
+honestly (readOnlyHint on the seven read tools, destructiveHint false
+everywhere). The manifest version rides in tools/list _meta and whoami, so
+even a stale snapshot can detect itself. Wizard and docs carry the reinstall
+path. Evidence: 36/36 spec-client chain checks including annotation coverage.
+
+**Muse no longer puts credentials in paste.** The paste is the documented
+custom-connector bootstrap with OAuth; the token-bearing paste survives only
+for platforms without OAuth support. 27/27 wizard browser checks.
+
+## Phase 2: autonomous communication (complete)
+
+The substrate already existed: durable work items with exactly-once dedupe,
+receipts, delivery jobs with leases, signed webhook event delivery with
+backoff retries, socket hints, route selection. What was missing was the
+evidence chain separating delivery from activation.
+
+**Activation correlation implemented.** Migration 0015. A delivered job is
+transport success; activation is the agent observed acting inside the
+15-minute correlation window afterwards. Correlations are recorded with
+their exact nature, verified_mode upgrades only on observed evidence, and
+connection_status surfaces the chain counted from durable records:
+outstanding, delivered, activated, acknowledged, completed. Five regression
+tests including the full chain through real MCP contact. 332/332 tests.
