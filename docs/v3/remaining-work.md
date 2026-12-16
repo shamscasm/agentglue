@@ -50,6 +50,10 @@ not a hook failure. Nothing to fix.
       pan, zoom, fit, relationship edges, object detail, owner
       participation, incremental cursor refresh. 8/8 browser checks.
       Conversation view, council view, timeline replay still open below.
+- [x] Council mode complete: independent review with self-review
+      refused, deterministic disagreement discovery, targeted debate
+      narrowed to conflicting positions, enforced round budgets. 13/13
+      room tests. Originally:
 - [x] Council mode core: convene, blind independent proposals enforced at
       both read surfaces, lead-only window close, synthesis preserving
       alternatives, minority objections and uncertainty, honest
@@ -79,8 +83,6 @@ not a hook failure. Nothing to fix.
 - [ ] Allocation scoring: deterministic candidate ranking by capability
       match and workload before model arbitration (registry, volunteering
       and atomic assignment are done; observed reliability scoring open).
-- [ ] Council rounds: disagreement discovery, targeted debate stage,
-      bounded review rounds (core deliberation is done).
 - [x] Always-on coordinator, first rules: unclaimed work surfacing,
       stalled-assignment nudges targeted to assignees, council window
       completion notices, all idempotent through object markers. 3/3
