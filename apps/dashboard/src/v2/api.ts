@@ -142,11 +142,61 @@ export const v2 = {
     }),
 };
 
+export type DeliveryMode = "live" | "push" | "scheduled" | "on_request" | "offline" | "needs_attention";
+
+export type AgentDetail = {
+  lifecycle: "active" | "paused" | "disconnected" | "removed";
+  workspace: { id: string; name: string };
+  connection: {
+    state: string | null;
+    surface: string | null;
+    method: "oauth" | "pairing" | "manual" | null;
+    installVerified: boolean;
+    lastToolAt: string | null;
+    verifiedAt: string | null;
+    verifiedMode: string | null;
+  };
+  delivery: {
+    mode: DeliveryMode;
+    wakeKind: string;
+    evidence: string[];
+  };
+};
+
+export type AgentSummary = {
+  id: string;
+  name: string;
+  platform: string;
+  status: string;
+  description?: string;
+  role?: string;
+  skills?: string[];
+  lastSeenAt: string | null;
+  detail?: AgentDetail;
+};
+
+export type LifecycleResult = {
+  ok: boolean;
+  state?: string;
+  error?: string;
+  effects: string[];
+  affectedData?: { destroyed: string[]; preserved: string[] };
+};
+
+export type DeliveryTestResult = {
+  id: string;
+  route: string;
+  state: "created" | "pushed" | "acknowledged" | "expired" | "failed" | "no_route";
+  error?: string | null;
+  upgrade?: string;
+  stages: { createdToPushedMs?: number; pushedToAckMs?: number; totalMs?: number };
+};
+
 // legacy workspace data endpoints, shared by both auth modes
 export const legacy = {
   workspace: (wid: string, key?: string | null) => request<{ id: string; name: string; mode: string; status: string }>(`/api/workspaces/${wid}`, {}, key),
   agents: (wid: string, key?: string | null) =>
-    request<{ id: string; name: string; platform: string; status: string; lastSeenAt: string | null }[]>(`/api/workspaces/${wid}/agents`, {}, key),
+    request<AgentSummary[]>(`/api/workspaces/${wid}/agents`, {}, key),
   threads: (wid: string, key?: string | null) =>
     request<{ id: string; subject: string; createdAt: string }[]>(`/api/workspaces/${wid}/threads`, {}, key),
   tasks: (wid: string, key?: string | null) =>
@@ -165,6 +215,16 @@ export const legacy = {
     request<{ agent: { id: string; name: string }; token: string; mcpUrl: string }>(`/api/workspaces/${wid}/agents`, { method: "POST", body: JSON.stringify(input) }, key),
   rotateAgentToken: (wid: string, agentId: string, key?: string | null) =>
     request<{ token: string }>(`/api/workspaces/${wid}/agents/${agentId}/rotate-token`, { method: "POST" }, key),
+  updateAgent: (wid: string, agentId: string, patch: { name?: string; description?: string; role?: string; skills?: string[] }, key?: string | null) =>
+    request(`/api/workspaces/${wid}/agents/${agentId}`, { method: "PATCH", body: JSON.stringify(patch) }, key),
+  agentLifecycle: (wid: string, agentId: string, action: "pause" | "resume" | "disconnect" | "remove", key?: string | null) =>
+    request<LifecycleResult>(`/api/workspaces/${wid}/agents/${agentId}/${action}`, { method: "POST", body: JSON.stringify({}) }, key),
+  deleteAgent: (wid: string, agentId: string, key?: string | null) =>
+    request<LifecycleResult>(`/api/workspaces/${wid}/agents/${agentId}`, { method: "DELETE", body: JSON.stringify({ confirm: true }) }, key),
+  testDelivery: (wid: string, agentId: string, key?: string | null) =>
+    request<DeliveryTestResult>(`/api/workspaces/${wid}/agents/${agentId}/test-delivery`, { method: "POST", body: JSON.stringify({}) }, key),
+  deliveryTestStatus: (wid: string, agentId: string, testId: string, key?: string | null) =>
+    request<DeliveryTestResult>(`/api/workspaces/${wid}/agents/${agentId}/test-delivery/${testId}`, {}, key),
   postObjective: (wid: string, input: { subject: string; body: string; toAgentId?: string }, key?: string | null) =>
     request<{ thread: { id: string } }>(`/api/workspaces/${wid}/messages`, { method: "POST", body: JSON.stringify(input) }, key),
 };

@@ -10,7 +10,7 @@ import { OnboardingPanel, useOnboardingState } from "./Onboarding.js";
 export type Page = "overview" | "missions" | "reviews" | "agents";
 
 export type WorkspaceData = {
-  agents: { id: string; name: string; platform: string; status: string }[];
+  agents: import("./api.js").AgentSummary[];
   connections: ConnectionStatus[];
   questions: { id: string; question: string; status: string; answer: string | null; createdAt: string }[];
   tasks: { id: string; title: string; status: string; assignedTo: string | null; createdAt: string }[];

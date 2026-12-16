@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { legacy, v2 } from "./api.js";
+import { legacy, v2, type DeliveryMode, type LifecycleResult } from "./api.js";
 import { platformIcon, type WorkspaceData } from "./Shell.js";
 import { timeAgo } from "./Overview.js";
 import { buildConnectorInstruction } from "@agentglue/protocol";
@@ -29,7 +29,7 @@ export function Agents({
       <p>Select an agent to see when it can receive work.</p>
       {data.agents.length === 0 ? <p>No agents yet.</p> : null}
       {data.agents.map((agent) => (
-        <AgentRow key={agent.id} workspaceId={workspaceId} agent={agent} data={data} legacyKey={legacyKey} cloud={cloud} />
+        <AgentRow key={agent.id} workspaceId={workspaceId} agent={agent} data={data} legacyKey={legacyKey} cloud={cloud} onChanged={onChanged} />
       ))}
       <div style={{ marginTop: 16 }}>
         <button className="v2-primary" onClick={() => onConnect()}>
@@ -93,18 +93,29 @@ function DeviceList({ workspaceId, onChanged }: { workspaceId: string; onChanged
   );
 }
 
+const MODE_PRESENTATION: Record<DeliveryMode, { label: string; className: string; meaning: string }> = {
+  live: { label: "Live", className: "green", meaning: "Immediate activation verified: a pushed challenge was echoed back through a live socket." },
+  push: { label: "Push", className: "green", meaning: "Provider-triggered activation verified by a challenge echoed through the delivery route." },
+  scheduled: { label: "Scheduled", className: "blue", meaning: "Periodic background execution verified." },
+  on_request: { label: "On request", className: "grey", meaning: "This agent picks up work when it checks in. Work waits safely in its inbox until then." },
+  offline: { label: "Offline", className: "grey", meaning: "Credentials are revoked. Nothing can reach this agent until it is reconnected." },
+  needs_attention: { label: "Needs attention", className: "amber", meaning: "No verified round trip yet. Work waits safely in the inbox, but automatic delivery is unproven." },
+};
+
 function AgentRow({
   workspaceId,
   agent,
   data,
   legacyKey,
   cloud,
+  onChanged,
 }: {
   workspaceId: string;
-  agent: { id: string; name: string; platform: string; status: string };
+  agent: import("./api.js").AgentSummary;
   data: WorkspaceData;
   legacyKey: string | null;
   cloud: boolean;
+  onChanged?: () => void;
 }) {
   const [open, setOpen] = useState(false);
   const [testing, setTesting] = useState(false);
@@ -112,9 +123,114 @@ function AgentRow({
   const [rotating, setRotating] = useState(false);
   const [recoveryPrompt, setRecoveryPrompt] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+  const [managing, setManaging] = useState(false);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [actionNotice, setActionNotice] = useState<string | null>(null);
+  const [editing, setEditing] = useState(false);
+  const [editName, setEditName] = useState(agent.name);
+  const [editDescription, setEditDescription] = useState(agent.description ?? "");
+  const [editRole, setEditRole] = useState(agent.role ?? "member");
+  const [confirmingDelete, setConfirmingDelete] = useState(false);
+  const [deletePreview, setDeletePreview] = useState<LifecycleResult["affectedData"] | null>(null);
+  const [deliveryTest, setDeliveryTest] = useState<import("./api.js").DeliveryTestResult | null>(null);
+  const [deliveryTesting, setDeliveryTesting] = useState(false);
   const conn = data.connections.find((c) => c.agentId === agent.id);
   const icon = platformIcon(agent.platform);
-  const stateLabel = conn?.evidence?.label ?? "Waiting for first contact";
+  const detail = agent.detail;
+  const lifecycle = detail?.lifecycle ?? (agent.status === "active" ? "active" : "paused");
+  const inactive = lifecycle === "disconnected" || lifecycle === "removed";
+
+  const deliveryMode: DeliveryMode = detail?.delivery.mode ?? (conn?.evidence?.verification === "verified" ? "on_request" : "needs_attention");
+  const presentation = MODE_PRESENTATION[deliveryMode];
+
+  const runLifecycle = async (action: "pause" | "resume" | "disconnect" | "remove") => {
+    setManaging(true);
+    setActionError(null);
+    setActionNotice(null);
+    try {
+      const result = await legacy.agentLifecycle(workspaceId, agent.id, action, legacyKey);
+      if (result.ok) {
+        setActionNotice(result.effects.join(". ") || `${action} complete`);
+        onChanged?.();
+      } else {
+        setActionError(result.error ?? `${action} failed`);
+      }
+    } catch {
+      setActionError(`${action} failed. Try again in a moment.`);
+    } finally {
+      setManaging(false);
+    }
+  };
+
+  const saveEdits = async () => {
+    setManaging(true);
+    setActionError(null);
+    try {
+      await legacy.updateAgent(workspaceId, agent.id, { name: editName.trim() || agent.name, description: editDescription, role: editRole }, legacyKey);
+      setEditing(false);
+      setActionNotice("Saved.");
+      onChanged?.();
+    } catch {
+      setActionError("Saving failed. Try again in a moment.");
+    } finally {
+      setManaging(false);
+    }
+  };
+
+  const startDelete = () => {
+    // the first click only reveals what deletion would affect; nothing is
+    // sent to the server until the explicit confirm. the list mirrors the
+    // server's own 409 preview exactly.
+    setConfirmingDelete(true);
+    setDeletePreview({
+      destroyed: ["the agent's name, description and skills", "its credentials, connections and delivery routes", "its place in the workspace roster"],
+      preserved: ["historical messages and completed work, attributed to a former agent", "workspace activity history"],
+    });
+  };
+
+  const confirmDelete = async () => {
+    setManaging(true);
+    setActionError(null);
+    try {
+      const result = await legacy.deleteAgent(workspaceId, agent.id, legacyKey);
+      if (result.ok) {
+        setActionNotice(result.effects.join(". "));
+        setConfirmingDelete(false);
+        onChanged?.();
+      } else {
+        setActionError(result.error ?? "deletion failed");
+      }
+    } catch {
+      setActionError("deletion failed. Try again in a moment.");
+    } finally {
+      setManaging(false);
+    }
+  };
+
+  const runDeliveryTest = async () => {
+    setDeliveryTesting(true);
+    setDeliveryTest(null);
+    setActionError(null);
+    try {
+      const started = await legacy.testDelivery(workspaceId, agent.id, legacyKey);
+      setDeliveryTest(started);
+      if (started.state === "pushed") {
+        // poll until the challenge resolves or expires. the echo only
+        // arrives if the transport genuinely delivered it unattended.
+        const deadline = Date.now() + 190_000;
+        while (Date.now() < deadline) {
+          await new Promise((resolve) => setTimeout(resolve, 3000));
+          const status = await legacy.deliveryTestStatus(workspaceId, agent.id, started.id, legacyKey);
+          setDeliveryTest(status);
+          if (status.state !== "pushed" && status.state !== "created") break;
+        }
+      }
+    } catch {
+      setActionError("the delivery test failed to start");
+    } finally {
+      setDeliveryTesting(false);
+    }
+  };
 
   const testWake = async () => {
     setTesting(true);
@@ -151,7 +267,7 @@ function AgentRow({
   };
 
   const conversational = ["muse", "devin", "manus", "other", "kimi"].includes(agent.platform);
-  const unverified = agent.status === "active" && conn?.evidence?.verification !== "verified";
+  const unverified = lifecycle === "active" && conn?.evidence?.verification !== "verified";
 
   return (
     <div className="v2-card">
@@ -161,38 +277,26 @@ function AgentRow({
           <span>
             <h3 style={{ margin: 0 }}>{agent.name}</h3>
             <small>
-              {agent.platform} · {stateLabel}
+              {agent.platform}
+              {detail?.workspace.name ? ` · ${detail.workspace.name}` : ""}
+              {detail?.connection.method ? ` · ${detail.connection.method === "oauth" ? "connector" : detail.connection.method}` : ""}
             </small>
           </span>
         </span>
-        {agent.status !== "active" ? (
-          <span className="v2-badge grey">{agent.status}</span>
-        ) : conn?.evidence?.verification === "verified" ? (
-          <span className="v2-badge green">Verified</span>
-        ) : (
-          <span className="v2-badge amber">Unverified</span>
-        )}
+        <span className={`v2-badge ${presentation.className}`}>{inactive ? lifecycle : presentation.label}</span>
       </button>
       {open ? (
         <div style={{ marginTop: 14 }}>
-          {conn?.evidence ? (
-            <div className="v2-row">
-              <b style={{ fontWeight: 560 }}>Reachability</b>
-              <small>
-                {conn.evidence.detail}
-                {conn.evidence.freshness ? ` · observed ${timeAgo(conn.evidence.freshness)}` : ""}
-              </small>
-            </div>
-          ) : null}
           <div className="v2-row">
-            <b style={{ fontWeight: 560 }}>Delivery</b>
-            <small>
-              {conn?.evidence?.reachability === "automatic"
-                ? "The hub can reach this agent without waiting for it to ask."
-                : conn?.evidence?.reachability === "manual"
-                  ? "This agent picks up work when it checks in. Work waits safely in its inbox until then."
-                  : "No delivery evidence yet. Work waits safely in the inbox either way."}
-            </small>
+            <b style={{ fontWeight: 560 }}>Delivery: {inactive ? "none" : presentation.label}</b>
+            <small>{inactive ? "This agent is inactive. Reconnect it to restore delivery." : presentation.meaning}</small>
+            {detail?.delivery.evidence?.map((line) => (
+              <small key={line} style={{ display: "block", opacity: 0.75 }}>
+                {line}
+              </small>
+            ))}
+            {detail?.connection.verifiedAt ? <small style={{ display: "block" }}>last verified {timeAgo(detail.connection.verifiedAt)}</small> : null}
+            {detail?.connection.lastToolAt ? <small style={{ display: "block" }}>last contact {timeAgo(detail.connection.lastToolAt)}</small> : null}
           </div>
           {unverified ? (
             <div className="v2-note" style={{ marginTop: 12 }}>
@@ -229,12 +333,114 @@ function AgentRow({
               ) : null}
             </div>
           ) : null}
-          <div className="v2-row-flex" style={{ marginTop: 12 }}>
-            <button className="v2-act" onClick={() => void testWake()} disabled={testing}>
-              {testing ? "Testing..." : "Test reachability"}
-            </button>
+
+          {deliveryTest ? (
+            <div className="v2-row" style={{ marginTop: 12 }}>
+              <b style={{ fontWeight: 560 }}>Automatic delivery test</b>
+              {deliveryTest.state === "acknowledged" ? (
+                <small>
+                  Passed: the agent echoed the challenge unattended
+                  {deliveryTest.stages.totalMs != null ? ` in ${(deliveryTest.stages.totalMs / 1000).toFixed(1)}s` : ""}. Automatic delivery is now verified for this connection.
+                </small>
+              ) : deliveryTest.state === "pushed" || deliveryTest.state === "created" ? (
+                <small>Challenge pushed. Waiting for the agent to echo it, which only happens if the delivery genuinely arrives unattended...</small>
+              ) : deliveryTest.state === "no_route" ? (
+                <small>No automatic route is live for this agent right now. {deliveryTest.upgrade ?? ""}</small>
+              ) : (
+                <small>Test {deliveryTest.state}: no unattended echo arrived. This agent currently picks up work when it checks in.</small>
+              )}
+            </div>
+          ) : null}
+
+          <div className="v2-row" style={{ marginTop: 12 }}>
+            <b style={{ fontWeight: 560 }}>Manage</b>
+            {editing ? (
+              <div style={{ marginTop: 8 }}>
+                <label style={{ display: "block", fontSize: "0.85rem" }}>
+                  Name
+                  <input value={editName} onChange={(event) => setEditName(event.target.value)} style={{ display: "block", width: "100%", marginTop: 4 }} />
+                </label>
+                <label style={{ display: "block", fontSize: "0.85rem", marginTop: 8 }}>
+                  Description
+                  <input value={editDescription} onChange={(event) => setEditDescription(event.target.value)} style={{ display: "block", width: "100%", marginTop: 4 }} placeholder="what this assistant is good at" />
+                </label>
+                <label style={{ display: "block", fontSize: "0.85rem", marginTop: 8 }}>
+                  Role
+                  <select value={editRole} onChange={(event) => setEditRole(event.target.value)} style={{ display: "block", marginTop: 4 }}>
+                    <option value="member">member</option>
+                    <option value="lead">lead</option>
+                  </select>
+                </label>
+                <div className="v2-row-flex" style={{ marginTop: 8 }}>
+                  <button className="v2-act" onClick={() => void saveEdits()} disabled={managing}>
+                    Save
+                  </button>
+                  <button className="v2-act" onClick={() => setEditing(false)} disabled={managing}>
+                    Cancel
+                  </button>
+                </div>
+              </div>
+            ) : null}
+            <div className="v2-row-flex" style={{ marginTop: 8, flexWrap: "wrap", gap: 8 }}>
+              {!editing && !inactive ? (
+                <button className="v2-act" onClick={() => setEditing(true)} disabled={managing}>
+                  Edit identity
+                </button>
+              ) : null}
+              {!inactive ? (
+                <button className="v2-act" onClick={() => void testWake()} disabled={testing || managing}>
+                  {testing ? "Testing..." : "Test reachability"}
+                </button>
+              ) : null}
+              {!inactive ? (
+                <button className="v2-act" onClick={() => void runDeliveryTest()} disabled={deliveryTesting || managing}>
+                  {deliveryTesting ? "Testing delivery..." : "Test automatic delivery"}
+                </button>
+              ) : null}
+              {!inactive ? (
+                <button className="v2-act" onClick={() => void runLifecycle(lifecycle === "paused" ? "resume" : "pause")} disabled={managing}>
+                  {lifecycle === "paused" ? "Resume" : "Pause"}
+                </button>
+              ) : null}
+              {!inactive ? (
+                <button className="v2-act" onClick={() => { if (window.confirm(`Disconnect ${agent.name}? Every credential, subscription and delivery route dies immediately. The identity stays for reconnection.`)) void runLifecycle("disconnect"); }} disabled={managing}>
+                  Disconnect
+                </button>
+              ) : null}
+              {!inactive ? (
+                <button className="v2-act" onClick={() => { if (window.confirm(`Remove ${agent.name} from this workspace? Unfinished tasks return to the open pool. Historical work keeps its attribution.`)) void runLifecycle("remove"); }} disabled={managing}>
+                  Remove
+                </button>
+              ) : null}
+              {!confirmingDelete ? (
+                <button className="v2-act" onClick={() => void startDelete()} disabled={managing}>
+                  Delete permanently
+                </button>
+              ) : null}
+            </div>
+            {confirmingDelete ? (
+              <div className="v2-note" style={{ marginTop: 10 }}>
+                <b style={{ fontWeight: 560 }}>Permanent deletion</b>
+                {deletePreview ? (
+                  <>
+                    <small style={{ display: "block", marginTop: 4 }}>Destroyed: {deletePreview.destroyed.join("; ")}.</small>
+                    <small style={{ display: "block", marginTop: 2 }}>Preserved: {deletePreview.preserved.join("; ")}.</small>
+                  </>
+                ) : null}
+                <div className="v2-row-flex" style={{ marginTop: 8 }}>
+                  <button className="v2-act" onClick={() => void confirmDelete()} disabled={managing}>
+                    {managing ? "Deleting..." : "Confirm permanent deletion"}
+                  </button>
+                  <button className="v2-act" onClick={() => setConfirmingDelete(false)} disabled={managing}>
+                    Keep the agent
+                  </button>
+                </div>
+              </div>
+            ) : null}
+            {actionNotice ? <small style={{ display: "block", marginTop: 8 }}>{actionNotice}</small> : null}
+            {actionError ? <small style={{ display: "block", marginTop: 8, color: "var(--bad, #b34747)" }}>{actionError}</small> : null}
+            {testResult ? <small style={{ display: "block", marginTop: 8 }}>{testResult}</small> : null}
           </div>
-          {testResult ? <small style={{ display: "block", marginTop: 8 }}>{testResult}</small> : null}
         </div>
       ) : null}
     </div>
