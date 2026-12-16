@@ -170,6 +170,28 @@ Tickets 00 through 09 with all lettered subtasks are implemented, tested, browse
 
 **Landing.** Copy direction "Connect your AI bots in one go". Logo mark in nav and footer, GitHub octocat on GitHub buttons, about-the-maker and self-host sections restored, mobile pass covering nav crowding, overflow and section layout.
 
-**Configuration still needed (external, by design):**
-- `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` secrets for real Google sign-in; until then the start endpoint returns an honest 503.
-- `ADMIN_EMAILS` var with the approved admin email addresses. Empty means nobody is admin, which is the safe shipped default.
+**Configuration completed 2026-12-16.** `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` and `ADMIN_EMAILS` are uploaded as server-side worker secrets (never committed, never printed). The production 302 chain to Google is verified end to end and Google's consent screen answers 200. The first real Google sign-in happened the same day: verified email, auto-provisioned workspace, visitor attribution present, signup funnel events recorded. Secrets are proven to survive `wrangler deploy` because the evidence was gathered after a later deployment.
+
+## Pre-launch correctness pass (2026-12-16)
+
+**Email verification binding.** `email_verified` now reflects exactly what the current provider token asserts about the current email. The old `MAX()` stickiness meant a withdrawn verification or an unverified email change kept admin-grade trust forever. Six regression tests pin every transition.
+
+**Retention math.** The returning-user calculation compared ISO timestamps against `datetime()` output as strings, which counted a login two minutes after signup as a return whenever midnight fell between them. Numeric julian-day comparison fixes it, verified against real workerd sqlite, with regression tests including a constructed full-chain owner so the time comparison itself is what fails or passes.
+
+**Cohort funnel.** The funnel is now properly ordered: each step counts only owners who completed every prior step in temporal order, so counts are monotone by construction. Visitor-to-account attribution is consistent: the anonymous landing beacon's visitor id rides the oidc state into the owner row at signup, verified end to end in a real browser through the actual button click (20/20 admin checks).
+
+**Activation separated from connection.** Connection means an agent got connected. Activation means the team completed its first cross-agent task. The overview tracks and displays both; before this pass the activation rate actually measured connection.
+
+**Reporting periods and retention.** Signup periods anchor to the calendar in UTC (midnight, monday, first-of-month) instead of trailing windows. The growth chart accepts interactive ranges, presets or custom dates, capped at a year. Analytics retention is configurable through `ANALYTICS_RETENTION_DAYS` (default 365, ceiling ten years) with deletion on every cron tick.
+
+**Claims audit.** ChatGPT, Claude, Devin and Muse downgrade to manual pickup in the recipe registry because no round trip against any live consumer platform has been verified. Automatic candidates remain only where socket push was verified live: self-hosted agents, custom runtimes and the local bridge. The wizard keeps its wake adapters but every summary states verification status. The dead v1 landing, which carried the strongest false claims, is deleted.
+
+**Onboarding instructions.** The paste instruction was rewritten from "stop and wait" into the full collaboration loop and moved into `packages/protocol` as a testable contract. Coverage tests pin all five required behaviors and cross-check every referenced tool against the live tools/list; a behavioral test drives the exact instruction sequence over real MCP with zero out-of-band coordination.
+
+**Evidence.** 321/321 tests pass. Golden path against production passes in 12.8s on worker version 45e54b3e. Browser verification: 20/20 admin checks including attribution and date filters.
+
+**Remaining external dependencies, honestly open:**
+- Production returning-login restoration: proven locally through the test IdP; pending one sign-out/sign-in cycle against real Google.
+- Real provider round-trips (ChatGPT, Muse, Grok): checklist in `docs/v2/production-verification.md`, sections 2 through 4.
+- Devin-session dispatch: unimplemented, labeled as such.
+

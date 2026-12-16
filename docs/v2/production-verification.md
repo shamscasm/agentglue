@@ -28,17 +28,23 @@ Verification steps:
       navigation-realistic headers: correct client_id, redirect_uri, scope
       openid+email+profile, state and nonce present, Google answers 200 with
       no client error.
-- [ ] Complete sign-in with a real Google account. Expect: landing in a
-      workspace, no error page.
-- [ ] In the admin database or dashboard: the owner row carries email,
+- [x] Complete sign-in with a real Google account. Verified 2026-12-16:
+      shamscasm@gmail.com signed in, landed in the auto-provisioned "My team"
+      workspace with owner role.
+- [x] In the admin database or dashboard: the owner row carries email,
       full name, picture, provider `google`, verified flag set, signup time,
-      last login.
+      last login. Verified: provider google, email_verified 1, timestamps present.
 - [ ] Sign out, sign in again: the same workspace is restored, no duplicate
-      workspace created.
-- [ ] The funnel records signup attribution: the owner row's visitor id
-      matches the browser's anonymous landing beacon.
-- [ ] The admin dashboard at `/admin` renders for the allowlisted email and
-      404s for everyone else.
+      workspace created. Proven locally through the test IdP (14/14 browser
+      checks, same workspace id, no duplicate); production re-login pending
+      one sign-out/sign-in cycle from the owner.
+- [x] The funnel records signup attribution: the owner row's visitor id
+      matches the browser's anonymous landing beacon. Verified in production:
+      visitor_id present on the owner row, landing_visit events precede the
+      signup event. Also proven end to end locally through the real click path.
+- [x] The admin dashboard at `/admin` renders for the allowlisted email and
+      404s for everyone else. Server-side facts verified: email in allowlist,
+      verified, active. Signed-out probes return 404 in production.
 
 Failure meanings:
 
