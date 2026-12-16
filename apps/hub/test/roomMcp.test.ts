@@ -632,6 +632,40 @@ describe("room collaboration through real MCP", () => {
     expect(forbidden.ok).toBe(false);
   });
 
+  it("assignment scoring reflects observed completion records", async () => {
+    const { mcpPath, betaPath, alpha, beta, workspace } = await setup();
+    const room = await callToolRpc(mcpPath, alpha.token, "create_room", { name: "scoring room", goal: "rank honestly" });
+    const roomId = room.payload!.roomId as string;
+    await callToolRpc(betaPath, beta.token, "join_room", { roomId });
+    await callToolRpc(mcpPath, alpha.token, "declare_capabilities", { skills: ["writing"] });
+    await callToolRpc(betaPath, beta.token, "declare_capabilities", { skills: ["writing"] });
+
+    // terminal outcome fixtures written directly: the scoring reads these
+    // rows, and the execution paths that normally produce them are covered
+    // elsewhere. beta finishes everything; alpha abandons most of it.
+    const now = new Date().toISOString();
+    for (let i = 0; i < 4; i += 1) {
+      await harness.db.prepare(
+        "INSERT INTO tasks (id, workspace_id, title, brief, status, priority, created_by, assigned_to, created_at, updated_at) VALUES (?, ?, ?, 'b', 'done', 3, ?, ?, ?, ?)",
+      ).bind(`task_b_${i}`, workspace.id, `beta done ${i}`, alpha.agent.id, beta.agent.id, now, now).run();
+    }
+    for (let i = 0; i < 4; i += 1) {
+      await harness.db.prepare(
+        "INSERT INTO tasks (id, workspace_id, title, brief, status, priority, created_by, assigned_to, created_at, updated_at) VALUES (?, ?, ?, 'b', ?, 3, ?, ?, ?, ?)",
+      ).bind(`task_a_${i}`, workspace.id, `alpha ${i}`, i === 0 ? "done" : "cancelled", beta.agent.id, alpha.agent.id, now, now).run();
+    }
+
+    const task = await callToolRpc(mcpPath, alpha.token, "create_board_object", { roomId, kind: "task", body: "write the launch announcement" });
+    const candidates = await callToolRpc(mcpPath, alpha.token, "get_assignment_candidates", { roomId, taskObjectId: task.payload!.objectId });
+    expect(candidates.ok).toBe(true);
+    const ranked = candidates.payload!.candidates as { agentId: string; score: number; reasons: string[] }[];
+    const betaRow = ranked.find((c) => c.agentId === beta.agent.id)!;
+    const alphaRow = ranked.find((c) => c.agentId === alpha.agent.id)!;
+    expect(betaRow.reasons.some((r) => r.includes("strong record"))).toBe(true);
+    expect(alphaRow.reasons.some((r) => r.includes("mostly incomplete"))).toBe(true);
+    expect(betaRow.score).toBeGreaterThan(alphaRow.score);
+  });
+
   it("cross-workspace isolation: rooms are invisible across tenants", async () => {
     const { db, store, mcpPath, alpha } = await setup();
     const { workspace: other } = await store.createWorkspace({ name: "foreign", mode: "peer" });

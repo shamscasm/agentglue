@@ -890,6 +890,20 @@ export const roomHandlers: Record<string, (args: Args, ctx: ToolContext) => Prom
     }[] };
     const volunteers = ((object.data?.volunteers as { agentId: string; rationale: string }[] | undefined) ?? []);
     const taskWords = object.body.toLowerCase().split(/\W+/).filter((w) => w.length > 3);
+    // observed reliability: what agents actually did with work they were
+    // given, read from terminal v1 task states in this workspace. declared
+    // capability says what an agent claims; this says what it did.
+    const outcomeRows = await db.prepare(
+      `SELECT assigned_to, status, COUNT(*) AS n FROM tasks
+       WHERE workspace_id = ? AND assigned_to IS NOT NULL AND status IN ('done', 'cancelled')
+       GROUP BY assigned_to, status`,
+    ).bind(ctx.workspace.id).all<{ assigned_to: string; status: string; n: number }>();
+    const outcomes = new Map<string, { done: number; cancelled: number }>();
+    for (const row of outcomeRows.results ?? []) {
+      const entry = outcomes.get(row.assigned_to) ?? { done: 0, cancelled: 0 };
+      if (row.status === "done") entry.done += row.n; else entry.cancelled += row.n;
+      outcomes.set(row.assigned_to, entry);
+    }
     // scoring is deterministic and every point is explained: an agent can
     // see exactly why it ranked where it did, and the lead can defend the
     // assignment to the room. no hidden model judgment anywhere in the path.
@@ -919,6 +933,23 @@ export const roomHandlers: Record<string, (args: Args, ctx: ToolContext) => Prom
         score -= member.openTasks * 2;
         reasons.push(`busy (${member.openTasks} open)`);
       }
+      const record = outcomes.get(member.agentId);
+      const terminal = record ? record.done + record.cancelled : 0;
+      if (record && terminal >= 3) {
+        const rate = record.done / terminal;
+        if (rate >= 0.8) {
+          score += 10;
+          reasons.push(`strong record: ${record.done}/${terminal} completed`);
+        } else if (rate >= 0.5) {
+          score += 3;
+          reasons.push(`mixed record: ${record.done}/${terminal} completed`);
+        } else {
+          score -= 8;
+          reasons.push(`mostly incomplete: ${record.done}/${terminal} completed`);
+        }
+      } else {
+        reasons.push("not enough history for a reliability signal");
+      }
       if (member.skills.length === 0) {
         score -= 5;
         reasons.push("no capabilities declared");
@@ -930,7 +961,7 @@ export const roomHandlers: Record<string, (args: Args, ctx: ToolContext) => Prom
       taskObjectId: args.taskObjectId as string,
       alreadyAssigned: (object.data?.assigneeAgentId as string | undefined) ?? null,
       candidates,
-      note: "scores are deterministic: skill match +10 each, volunteering +15, light workload up to +8, heavy load negative. eligibility excludes disconnected and removed agents.",
+      note: "scores are deterministic: skill match +10 each, volunteering +15, light workload up to +8, heavy load negative, observed completion record up to +10 or down to -8 once three terminal outcomes exist. eligibility excludes disconnected and removed agents.",
     };
   },
 
