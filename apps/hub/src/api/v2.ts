@@ -210,6 +210,16 @@ export function createV2Api(deps: V2ApiDeps) {
     return c.json({ ok: true });
   });
 
+  app.post("/workspaces/:wid/missions/:mid/rerun", async (c) => {
+    const workspace = await ownerWorkspace(c);
+    if (!deps.missions) throw new HubError("internal", "missions are not enabled on this hub", 503);
+    const body = await readJson(c.req.raw).catch(() => ({}));
+    const stepKey = typeof (body as { stepKey?: string })?.stepKey === "string" ? (body as { stepKey: string }).stepKey : undefined;
+    const result = await deps.missions.rerunMission({ workspaceId: workspace.id, missionId: c.req.param("mid"), changedStepKey: stepKey, actor: "owner" });
+    if (!result.ok) throw new HubError("conflict", result.reason ?? "rerun failed", 409);
+    return c.json({ ok: true, reused: result.reused ?? 0, rerunning: result.rerunning ?? 0 });
+  });
+
   const decisionSchema = z
     .object({
       stepKey: z.string().min(1),

@@ -406,6 +406,17 @@ function MissionDetail({ workspaceId, missionId, onClose, onChanged }: { workspa
                 <span className={`v2-badge ${stepBadge(step.status)}`}>{step.status.replace(/_/g, " ")}</span>
               </div>
               {step.outputId ? <ArtifactPeek workspaceId={workspaceId} artifactId={step.outputId} /> : null}
+              {detail.mission.status !== "proposed" && step.policy !== "owner_review" ? (
+                <button
+                  className="v2-act"
+                  style={{ padding: "4px 10px", fontSize: "0.82rem", marginTop: 6 }}
+                  disabled={busy}
+                  onClick={() => void act(() => v2.rerunMission(workspaceId, missionId, step.key))}
+                  title="Rerun this step and everything that depends on it. Unrelated finished work is reused as-is."
+                >
+                  Rerun from here
+                </button>
+              ) : null}
               {step.status === "awaiting_review" && step.policy === "owner_review" ? (
                 <div className="v2-row-flex" style={{ marginTop: 10 }}>
                   <button className="v2-act" disabled={busy} onClick={() => void act(() => v2.decide(workspaceId, missionId, { stepKey: step.key, approved: true }))}>

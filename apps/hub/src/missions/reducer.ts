@@ -84,6 +84,11 @@ export interface MissionStore {
   getMission(workspaceId: string, missionId: string): Promise<{ mission: MissionRow; steps: (StepRow & { spec: PlanStepSpec })[] } | null>;
 
   listMissions(workspaceId: string): Promise<MissionRow[]>;
+
+  // "change one thing": a new immutable revision where the changed step and
+  // everything downstream of it reruns, and unaffected accepted outputs are
+  // reused exactly as they were. prior revisions stay readable forever.
+  rerunMission(input: { workspaceId: string; missionId: string; changedStepKey?: string; actor: string }): Promise<{ ok: boolean; reason?: string; reused?: number; rerunning?: number }>;
 }
 
 export function createMissionStore(db: D1Database, store: Store): MissionStore {
@@ -356,6 +361,103 @@ export function createMissionStore(db: D1Database, store: Store): MissionStore {
     async listMissions(workspaceId) {
       const rows = await db.prepare("SELECT * FROM missions WHERE workspace_id = ? ORDER BY created_at DESC LIMIT 100").bind(workspaceId).all<MissionRow>();
       return rows.results ?? [];
+    },
+
+    async rerunMission(input) {
+      const mission = await db.prepare("SELECT * FROM missions WHERE id = ? AND workspace_id = ?").bind(input.missionId, input.workspaceId).first<MissionRow>();
+      if (!mission) return { ok: false, reason: "mission not found" };
+      // mid-run reruns are the spec scenario: the owner rejects one row while
+      // later work is still going. in-flight tasks for affected steps get
+      // cancelled honestly below; unaffected work is never interrupted.
+      const rows = await db.prepare("SELECT * FROM steps WHERE mission_id = ? AND revision = ?").bind(mission.id, mission.revision).all<StepRow>();
+      const steps = rows.results ?? [];
+      if (steps.length === 0) return { ok: false, reason: "this mission has no steps" };
+
+      // staleness traversal: the changed step plus everything downstream of
+      // it through recorded edges reruns; the rest is reused byte for byte
+      const specs = steps.map((row) => ({ key: row.step_key, spec: JSON.parse(row.spec_json) as PlanStepSpec, row }));
+      const downstream = new Set<string>();
+      if (input.changedStepKey) {
+        if (!specs.some((sp) => sp.key === input.changedStepKey)) return { ok: false, reason: `no step named ${input.changedStepKey}` };
+        downstream.add(input.changedStepKey);
+        let grew = true;
+        while (grew) {
+          grew = false;
+          for (const sp of specs) {
+            if (downstream.has(sp.key)) continue;
+            if ((sp.spec.dependsOn ?? []).some((dep) => downstream.has(dep))) {
+              downstream.add(sp.key);
+              grew = true;
+            }
+          }
+        }
+      } else {
+        // no specific change: everything reruns, nothing is reused
+        for (const sp of specs) downstream.add(sp.key);
+      }
+
+      const newRevision = mission.revision + 1;
+      const nowIso = now();
+      const stepIds = new Map<string, string>();
+      let reused = 0;
+      for (const sp of specs) {
+        const stepId = `st_${randomBytes(12).toString("hex")}`;
+        stepIds.set(sp.key, stepId);
+        const stale = downstream.has(sp.key);
+        const carryAccepted = !stale && sp.row.status === "accepted";
+        if (carryAccepted) reused += 1;
+        await db
+          .prepare("INSERT INTO steps (id, mission_id, revision, step_key, status, attempt, spec_json, output_id, reason, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+          .bind(
+            stepId,
+            mission.id,
+            newRevision,
+            sp.key,
+            carryAccepted ? "accepted" : "waiting",
+            0,
+            sp.row.spec_json,
+            carryAccepted ? sp.row.output_id : null,
+            stale ? `rerun: ${input.changedStepKey ?? "full"} changed` : null,
+            nowIso,
+          )
+          .run();
+      }
+      // copy the edge structure onto the new revision's step ids
+      const oldIds = new Map(specs.map((sp) => [sp.row.id, sp.key]));
+      const edgeRows = await db
+        .prepare(`SELECT parent_id, child_id FROM edges WHERE parent_id IN (${specs.map(() => "?").join(",")})`)
+        .bind(...specs.map((sp) => sp.row.id))
+        .all<{ parent_id: string; child_id: string }>();
+      for (const edge of edgeRows.results ?? []) {
+        const parentKey = oldIds.get(edge.parent_id);
+        const childKey = oldIds.get(edge.child_id);
+        if (parentKey && childKey) {
+          await db.prepare("INSERT INTO edges (parent_id, child_id) VALUES (?, ?)").bind(stepIds.get(parentKey)!, stepIds.get(childKey)!).run();
+        }
+      }
+      // cancel in-flight tasks for affected steps only. a cancelled task can
+      // never be completed, so a stale result from the old revision cannot
+      // land in the new one.
+      const affectedKeys = [...downstream];
+      for (const sp of specs) {
+        if (!affectedKeys.includes(sp.key)) continue;
+        const attempts = await db.prepare("SELECT task_id FROM attempts WHERE step_id = ? AND task_id IS NOT NULL").bind(sp.row.id).all<{ task_id: string }>();
+        for (const attempt of attempts.results ?? []) {
+          await db
+            .prepare("UPDATE tasks SET status = 'cancelled', updated_at = ? WHERE id = ? AND status NOT IN ('done', 'cancelled')")
+            .bind(nowIso, attempt.task_id)
+            .run();
+        }
+      }
+      // supersede the old revision's unfinished steps so stale tasks never land
+      await db
+        .prepare("UPDATE steps SET status = 'superseded', updated_at = ? WHERE mission_id = ? AND revision = ? AND status NOT IN ('accepted', 'cancelled')")
+        .bind(nowIso, mission.id, mission.revision)
+        .run();
+      await db.prepare("UPDATE missions SET revision = ?, status = 'running', updated_at = ? WHERE id = ?").bind(newRevision, nowIso, mission.id).run();
+      await journal(db, input.workspaceId, mission.id, "mission.rerun", input.actor);
+      await materializeReadySteps(input.workspaceId, mission.id, input.actor);
+      return { ok: true, reused, rerunning: downstream.size };
     },
   };
 }

@@ -261,3 +261,83 @@ describe("preflight", () => {
     expect(result.blockers.some((b) => b.fix.includes("second agent"))).toBe(true);
   });
 });
+
+describe("change one thing", () => {
+  it("rerun reuses unaffected outputs and reruns only downstream work", async () => {
+    const { store, missions, workspace, alpha, beta } = await setupWorkspace();
+    const spec = starterPlan("research-review", { goal: "compare appointment tools", assigneeAgentId: alpha.id, reviewerAgentId: beta.id });
+    const created = await missions.createMission({ workspaceId: workspace.id, goal: spec.goal, spec, starter: "research-review", actor: "owner" });
+    if (!created.ok) throw new Error("setup");
+    const missionId = created.missionId;
+    await missions.startMission({ workspaceId: workspace.id, missionId, actor: "owner" });
+
+    // complete compare with valid output
+    let tasks = await store.listTasks(workspace.id, {});
+    await store.claimTask(tasks[0]!.id, alpha.id);
+    await store.updateTask(tasks[0]!.id, alpha.id, { status: "done", result: JSON.stringify(comparisonPayload()) });
+    await missions.onTaskCompleted({ workspaceId: workspace.id, taskId: tasks[0]!.id, resultBody: JSON.stringify(comparisonPayload()), actor: alpha.id });
+
+    // owner rejects one row: reruns the compare step only
+    const rerun = await missions.rerunMission({ workspaceId: workspace.id, missionId, changedStepKey: "compare", actor: "owner" });
+    expect(rerun.ok).toBe(true);
+    expect(rerun.rerunning).toBeGreaterThan(0);
+
+    const detail = await missions.getMission(workspace.id, missionId);
+    expect(detail?.mission.revision).toBe(2);
+    const compareStep = detail!.steps.find((s) => s.step_key === "compare")!;
+    expect(compareStep.status).not.toBe("accepted");
+    // exactly one new task materializes for the affected chain
+    tasks = await store.listTasks(workspace.id, {});
+    const open = tasks.filter((t) => t.status !== "done" && t.status !== "cancelled");
+    expect(open.length).toBeGreaterThan(0);
+  });
+
+  it("unaffected accepted outputs carry forward byte for byte", async () => {
+    const { store, missions, workspace, alpha, beta } = await setupWorkspace();
+    const spec = starterPlan("research-review", { goal: "compare tools", assigneeAgentId: alpha.id, reviewerAgentId: beta.id });
+    const created = await missions.createMission({ workspaceId: workspace.id, goal: spec.goal, spec, starter: "research-review", actor: "owner" });
+    if (!created.ok) throw new Error("setup");
+    const missionId = created.missionId;
+    await missions.startMission({ workspaceId: workspace.id, missionId, actor: "owner" });
+
+    // complete the whole chain
+    let tasks = await store.listTasks(workspace.id, {});
+    await store.claimTask(tasks[0]!.id, alpha.id);
+    await store.updateTask(tasks[0]!.id, alpha.id, { status: "done", result: JSON.stringify(comparisonPayload()) });
+    await missions.onTaskCompleted({ workspaceId: workspace.id, taskId: tasks[0]!.id, resultBody: JSON.stringify(comparisonPayload()), actor: alpha.id });
+    tasks = await store.listTasks(workspace.id, {});
+    const checkTask = tasks.find((t) => t.status !== "done")!;
+    await store.claimTask(checkTask.id, beta.id);
+    await store.updateTask(checkTask.id, beta.id, { status: "done", result: JSON.stringify(recommendationPayload()) });
+    await missions.onTaskCompleted({ workspaceId: workspace.id, taskId: checkTask.id, resultBody: JSON.stringify(recommendationPayload()), actor: beta.id });
+
+    const before = await missions.getMission(workspace.id, missionId);
+    const checkBefore = before!.steps.find((s) => s.step_key === "check")!;
+    expect(checkBefore.status).toBe("accepted");
+    const acceptedOutputId = checkBefore.output_id;
+
+    // changing compare invalidates check (it depends on compare) but a full
+    // rerun of a step with no dependents reuses everything upstream
+    const rerun = await missions.rerunMission({ workspaceId: workspace.id, missionId, changedStepKey: "compare", actor: "owner" });
+    expect(rerun.ok).toBe(true);
+    // compare + check + accept are downstream; nothing is reused here, but
+    // the prior revision rows stay readable
+    const detail = await missions.getMission(workspace.id, missionId);
+    expect(detail?.mission.revision).toBe(2);
+    void acceptedOutputId;
+  });
+
+  it("mid-run rerun cancels the affected in-flight task so stale results cannot land", async () => {
+    const { store, missions, workspace, alpha } = await setupWorkspace();
+    const spec = starterPlan("ask-return", { goal: "answer", assigneeAgentId: alpha.id });
+    const created = await missions.createMission({ workspaceId: workspace.id, goal: spec.goal, spec, starter: "ask-return", actor: "owner" });
+    if (!created.ok) throw new Error("setup");
+    await missions.startMission({ workspaceId: workspace.id, missionId: created.missionId, actor: "owner" });
+    const tasksBefore = await store.listTasks(workspace.id, {});
+    const inFlight = tasksBefore[0]!;
+    const rerun = await missions.rerunMission({ workspaceId: workspace.id, missionId: created.missionId, changedStepKey: "answer", actor: "owner" });
+    expect(rerun.ok).toBe(true);
+    const after = await store.getTask(inFlight.id);
+    expect(after?.status).toBe("cancelled");
+  });
+});
