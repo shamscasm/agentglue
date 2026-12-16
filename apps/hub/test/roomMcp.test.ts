@@ -484,33 +484,30 @@ describe("room collaboration through real MCP", () => {
     expect(forbidden.ok).toBe(false);
   });
 
-  it("assignment candidates: deterministic explained scoring", async () => {
-    const { mcpPath, betaPath, gammaPath, alpha, beta, gamma } = await setup();
-    const room = await callToolRpc(mcpPath, alpha.token, "create_room", { name: "scoring", goal: "g" });
+  it("stale tasks cancel their in-flight execution", async () => {
+    const { mcpPath, betaPath, alpha, beta } = await setup();
+    const room = await callToolRpc(mcpPath, alpha.token, "create_room", { name: "cancel test", goal: "original goal" });
     const roomId = room.payload!.roomId as string;
     await callToolRpc(betaPath, beta.token, "join_room", { roomId });
-    await callToolRpc(gammaPath, gamma.token, "join_room", { roomId });
-    await callToolRpc(betaPath, beta.token, "declare_capabilities", { skills: ["research", "scanning"] });
-    await callToolRpc(gammaPath, gamma.token, "declare_capabilities", { skills: ["writing"] });
+    const state = await callToolRpc(mcpPath, alpha.token, "get_room_state", { roomId });
+    const goalObj = (state.payload!.objects as { kind: string; objectId: string }[]).find((o) => o.kind === "goal")!;
 
-    const taskObj = await callToolRpc(mcpPath, alpha.token, "create_board_object", { roomId, kind: "task", body: "scanning competitor pricing research" });
-    await callToolRpc(betaPath, beta.token, "volunteer_for_task", { roomId, taskObjectId: taskObj.payload!.objectId, rationale: "research is my skill" });
+    // a task bound to real execution, depending on the goal
+    const task = await callToolRpc(mcpPath, alpha.token, "create_board_object", {
+      roomId, kind: "task", body: "goal-dependent work",
+      data: { assigneeAgentId: beta.agent.id },
+    });
+    await callToolRpc(betaPath, beta.token, "link_objects", { roomId, fromObject: task.payload!.objectId, toObject: goalObj.objectId, rel: "depends_on" });
 
-    const scored = await callToolRpc(mcpPath, alpha.token, "get_assignment_candidates", { roomId, taskObjectId: taskObj.payload!.objectId });
-    expect(scored.ok).toBe(true);
-    const candidates = scored.payload!.candidates as { agentId: string; score: number; eligible: boolean; reasons: string[] }[];
-    const betaScore = candidates.find((c) => c.agentId === beta.agent.id)!;
-    const gammaScore = candidates.find((c) => c.agentId === gamma.agent.id)!;
-    // beta: skill matches + volunteering beats gamma's writing-only profile
-    expect(betaScore.score).toBeGreaterThan(gammaScore.score);
-    expect(betaScore.reasons.join(" ")).toContain("volunteered");
-    expect(betaScore.reasons.join(" ")).toContain("skill match");
-    // every candidate carries its explanation
-    expect(candidates.every((c) => c.reasons.length > 0)).toBe(true);
-    // ordering is by score descending
-    for (let i = 1; i < candidates.length; i += 1) {
-      expect(candidates[i - 1]!.score).toBeGreaterThanOrEqual(candidates[i]!.score);
-    }
+    const revised = await callToolRpc(mcpPath, alpha.token, "revise_goal", { roomId, goal: "changed goal" });
+    expect(revised.ok).toBe(true);
+
+    // the v1 task behind the board object is cancelled, not silently running
+    const reread = await callToolRpc(mcpPath, alpha.token, "get_object", { roomId, objectId: task.payload!.objectId });
+    const bound = (reread.payload!.data as { v1TaskId?: string }).v1TaskId;
+    expect(bound).toBeTruthy();
+    const v1 = await harness.store.getTask(bound as string);
+    expect(v1?.status).toBe("cancelled");
   });
 
   it("council rounds: independent review, disagreement discovery, bounded debate", async () => {
@@ -563,6 +560,35 @@ describe("room collaboration through real MCP", () => {
       minorityObjections: ["gamma disputes the procurement data"],
     });
     expect(synthesis.ok).toBe(true);
+  });
+
+  it("assignment candidates: deterministic explained scoring", async () => {
+    const { mcpPath, betaPath, gammaPath, alpha, beta, gamma } = await setup();
+    const room = await callToolRpc(mcpPath, alpha.token, "create_room", { name: "scoring", goal: "g" });
+    const roomId = room.payload!.roomId as string;
+    await callToolRpc(betaPath, beta.token, "join_room", { roomId });
+    await callToolRpc(gammaPath, gamma.token, "join_room", { roomId });
+    await callToolRpc(betaPath, beta.token, "declare_capabilities", { skills: ["research", "scanning"] });
+    await callToolRpc(gammaPath, gamma.token, "declare_capabilities", { skills: ["writing"] });
+
+    const taskObj = await callToolRpc(mcpPath, alpha.token, "create_board_object", { roomId, kind: "task", body: "scanning competitor pricing research" });
+    await callToolRpc(betaPath, beta.token, "volunteer_for_task", { roomId, taskObjectId: taskObj.payload!.objectId, rationale: "research is my skill" });
+
+    const scored = await callToolRpc(mcpPath, alpha.token, "get_assignment_candidates", { roomId, taskObjectId: taskObj.payload!.objectId });
+    expect(scored.ok).toBe(true);
+    const candidates = scored.payload!.candidates as { agentId: string; score: number; eligible: boolean; reasons: string[] }[];
+    const betaScore = candidates.find((c) => c.agentId === beta.agent.id)!;
+    const gammaScore = candidates.find((c) => c.agentId === gamma.agent.id)!;
+    // beta: skill matches + volunteering beats gamma's writing-only profile
+    expect(betaScore.score).toBeGreaterThan(gammaScore.score);
+    expect(betaScore.reasons.join(" ")).toContain("volunteered");
+    expect(betaScore.reasons.join(" ")).toContain("skill match");
+    // every candidate carries its explanation
+    expect(candidates.every((c) => c.reasons.length > 0)).toBe(true);
+    // ordering is by score descending
+    for (let i = 1; i < candidates.length; i += 1) {
+      expect(candidates[i - 1]!.score).toBeGreaterThanOrEqual(candidates[i]!.score);
+    }
   });
 
   it("cross-workspace isolation: rooms are invisible across tenants", async () => {

@@ -844,7 +844,21 @@ export const roomHandlers: Record<string, (args: Args, ctx: ToolContext) => Prom
           authorId: "goal-revision",
         });
         flagged += 1;
-        if (object.kind === "task" && object.status === "open") staleTasks += 1;
+        if (object.kind === "task" && object.status === "open") {
+          staleTasks += 1;
+          // stale execution must not produce results the room will trust:
+          // the v1 task bound to this object is cancelled honestly, and the
+          // assignee learns why through the cancellation itself. respawning
+          // is a deliberate act the room takes after re-reading, never an
+          // automatic restart of work whose premises moved.
+          const boundTaskId = (object.data as { v1TaskId?: string }).v1TaskId;
+          if (boundTaskId) {
+            const bound = await ctx.store.getTask(boundTaskId);
+            if (bound && bound.status !== "done") {
+              await ctx.store.updateTask(boundTaskId, null, { status: "cancelled" as never }, "cancelled: the goal changed and this task's premises are stale").catch(() => null);
+            }
+          }
+        }
       } catch {
         // a concurrent writer beat the flag: their revision is newer, so
         // their version is the truth and the flag is obsolete anyway.
