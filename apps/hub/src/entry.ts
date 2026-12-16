@@ -115,6 +115,8 @@ async function apiHandler(c: Context<{ Bindings: Env }>) {
 
 async function v2ApiHandler(c: Context<{ Bindings: Env }>) {
   const store = makeStore(c.env, (p) => c.executionCtx.waitUntil(p));
+  const missionStore = createMissionStore(c.env.DB, store);
+  const { createRoutineStore, createMemoryStore } = await import("./missions/routines.js");
   const v2 = createV2Api({
     store,
     connections: createConnectionStore(c.env.DB),
@@ -126,7 +128,10 @@ async function v2ApiHandler(c: Context<{ Bindings: Env }>) {
       const ctx = await requireWorkspaceContext(c.env.DB, store, c.req.raw, workspaceId);
       return ctx.workspace;
     },
-    missions: createMissionStore(c.env.DB, store),
+    missions: missionStore,
+    routines: createRoutineStore(c.env.DB, missionStore),
+    memory: createMemoryStore(c.env.DB),
+    db: c.env.DB,
     insertTicket: async (row) => {
       await c.env.DB.prepare("INSERT INTO ws_tickets (hash, workspace_id, session_ref, expires_at, consumed_at) VALUES (?, ?, ?, ?, NULL)")
         .bind(row.hash, row.workspace_id, row.session_ref, row.expires_at)
@@ -178,7 +183,10 @@ export default {
     // expired mission attempts get their single inspection pass per tick
     const { reconcileMissions } = await import("./missions/reconcile.js");
     const { createMissionStore } = await import("./missions/reducer.js");
-    ctx.waitUntil(reconcileMissions(env.DB, store, createMissionStore(env.DB, store)));
+    const missionStore = createMissionStore(env.DB, store);
+    ctx.waitUntil(reconcileMissions(env.DB, store, missionStore));
+    const { createRoutineStore } = await import("./missions/routines.js");
+    ctx.waitUntil(createRoutineStore(env.DB, missionStore).fireDue(new Date().toISOString()));
   },
 };
 

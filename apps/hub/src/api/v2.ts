@@ -37,6 +37,9 @@ export interface V2ApiDeps {
   requireOwnerWorkspace: (workspaceId: string, authorization: string | undefined) => Promise<Workspace>;
   insertTicket: (row: { hash: string; workspace_id: string; session_ref: string; expires_at: string }) => Promise<void>;
   missions?: import("../missions/reducer.js").MissionStore;
+  routines?: import("../missions/routines.js").RoutineStore;
+  memory?: import("../missions/routines.js").MemoryStore;
+  db?: D1Database;
 }
 
 const createProbeSchema = z
@@ -226,6 +229,88 @@ export function createV2Api(deps: V2ApiDeps) {
     });
     if (!result.ok) throw new HubError("conflict", result.reason ?? "decision failed", 409);
     return c.json({ ok: true });
+  });
+
+  
+  // --- routines, memory, transfer (ticket 09) ----------------------------------
+
+  app.post("/workspaces/:wid/missions/:mid/template", async (c) => {
+    const workspace = await ownerWorkspace(c);
+    if (!deps.routines) throw new HubError("internal", "routines are not enabled on this hub", 503);
+    const body = await readJson(c.req.raw).catch(() => ({}));
+    const input = (body ?? {}) as { timezone?: string; cadenceMinutes?: number };
+    const result = await deps.routines.saveTemplate({
+      workspaceId: workspace.id,
+      missionId: c.req.param("mid"),
+      timezone: typeof input.timezone === "string" ? input.timezone : undefined,
+      cadenceMinutes: typeof input.cadenceMinutes === "number" ? input.cadenceMinutes : undefined,
+      actor: "owner",
+    });
+    if (!result.ok) throw new HubError("conflict", result.reason ?? "cannot save template", 409);
+    return c.json({ templateId: result.templateId }, 201);
+  });
+
+  app.get("/workspaces/:wid/routines", async (c) => {
+    const workspace = await ownerWorkspace(c);
+    if (!deps.routines) throw new HubError("internal", "routines are not enabled on this hub", 503);
+    const rows = await deps.routines.listTemplates(workspace.id);
+    return c.json({
+      routines: rows.map((row) => {
+        const spec = JSON.parse(row.spec_json) as { goal: string };
+        return { id: row.id, goal: spec.goal, nextAt: row.next_at, paused: row.paused === 1, createdAt: row.created_at };
+      }),
+    });
+  });
+
+  app.post("/workspaces/:wid/routines/:tid/run", async (c) => {
+    const workspace = await ownerWorkspace(c);
+    if (!deps.routines) throw new HubError("internal", "routines are not enabled on this hub", 503);
+    const result = await deps.routines.runTemplate(workspace.id, c.req.param("tid"), "owner");
+    if (!result.ok) throw new HubError("conflict", result.reason ?? "cannot run", 409);
+    return c.json({ missionId: result.missionId }, 201);
+  });
+
+  app.post("/workspaces/:wid/routines/:tid/pause", async (c) => {
+    const workspace = await ownerWorkspace(c);
+    if (!deps.routines) throw new HubError("internal", "routines are not enabled on this hub", 503);
+    const body = await readJson(c.req.raw).catch(() => ({}));
+    const paused = typeof (body as { paused?: boolean })?.paused === "boolean" ? (body as { paused: boolean }).paused : true;
+    await deps.routines.pauseTemplate(workspace.id, c.req.param("tid"), paused);
+    return c.json({ ok: true });
+  });
+
+  app.get("/workspaces/:wid/memory", async (c) => {
+    const workspace = await ownerWorkspace(c);
+    if (!deps.memory) throw new HubError("internal", "memory is not enabled on this hub", 503);
+    const rows = await deps.memory.activeRules(workspace.id);
+    return c.json({
+      rules: rows.map((row) => ({ id: row.id, rule: row.rule, scope: row.scope, expiresAt: row.expires_at, createdAt: row.created_at })),
+    });
+  });
+
+  const memorySchema = z.object({ rule: z.string().min(1).max(1000), scope: z.string().max(120).optional(), expiresAt: z.string().optional() }).strict();
+  app.post("/workspaces/:wid/memory", async (c) => {
+    const workspace = await ownerWorkspace(c);
+    if (!deps.memory) throw new HubError("internal", "memory is not enabled on this hub", 503);
+    const input = parseWith(memorySchema, await readJson(c.req.raw));
+    const id = await deps.memory.addRule({ workspaceId: workspace.id, rule: input.rule, scope: input.scope, expiresAt: input.expiresAt, actor: "owner" });
+    return c.json({ id }, 201);
+  });
+
+  app.delete("/workspaces/:wid/memory/:rid", async (c) => {
+    const workspace = await ownerWorkspace(c);
+    if (!deps.memory) throw new HubError("internal", "memory is not enabled on this hub", 503);
+    await deps.memory.deleteRule(workspace.id, c.req.param("rid"));
+    return c.json({ ok: true });
+  });
+
+  app.post("/workspaces/:wid/missions/:mid/transfer", async (c) => {
+    const workspace = await ownerWorkspace(c);
+    if (!deps.missions) throw new HubError("internal", "missions are not enabled on this hub", 503);
+    const { buildTransferPacket } = await import("../missions/routines.js");
+    const result = await buildTransferPacket(deps.db!, deps.missions, { workspaceId: workspace.id, missionId: c.req.param("mid"), actor: "owner" });
+    if (!result.ok) throw new HubError("conflict", result.reason ?? "cannot transfer", 409);
+    return c.json({ packetId: result.packetId }, 201);
   });
 
   return app;

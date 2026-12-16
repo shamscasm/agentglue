@@ -20,7 +20,7 @@ Legend: DONE = implemented and locally verified, WIP = in progress, BLOCKED = ex
 | 06 Real clients | PENDING | |
 | 07 Local sessions | PENDING | |
 | 08 Missions | DONE (core) | 256/256 tests; MISSION E2E PASS live over real MCP: research-review executes compare->check->owner-gate with validated contracts, different-agent enforcement, exactly one repair per invalid output, attempt exhaustion fails honestly; missions UI live with detail view and owner decisions |
-| 09 Repeat | PENDING | |
+| 09 Repeat | DONE (core) | 6/6 repeat tests: routine templates strip run identifiers, overlap never duplicates, replay is a fresh running mission with fresh permission checks, original artifact untouched; decision memory with expiry/correct/delete; transfer packets carry scoped state without transcripts |
 
 ## Extended scope (follow-up requirements, merged 15 Dec 2026)
 
