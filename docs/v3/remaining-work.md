@@ -45,6 +45,16 @@ not a hook failure. Nothing to fix.
       are wired. Remaining: delivery-worker consumption beyond sockets,
       backpressure tuning, MCP exposure of replay.
 
+### Incidents fixed in production (December 16)
+
+- Roster tombstones: deletion succeeded server-side but the agent row
+  stayed visible, reading as broken deletion. Removed agents now leave
+  the management roster and every team count. Harness pins disappearance.
+- Workspace deletion 500: ws_tickets was wiped through a connection_id
+  column the table never had. Coverage hole: the statement only exists
+  when connections exist. Rich-seed regression test added; verified 204
+  in production.
+
 ### Done since last update
 
 - [x] Event-driven communication backbone: sockets carry real envelopes,
