@@ -461,6 +461,7 @@ function MissionDetail({ workspaceId, missionId, onClose, onChanged }: { workspa
               Make this a routine
             </button>
           ) : null}
+          <TransferControl workspaceId={workspaceId} missionId={missionId} />
           {detail.steps.map((step) => (
             <div key={step.key} className="v2-row">
               <div className="v2-row-flex v2-spread">
@@ -645,6 +646,82 @@ function MemoryCard({ workspaceId }: { workspaceId: string }) {
           Add
         </button>
       </form>
+    </div>
+  );
+}
+
+
+function TransferControl({ workspaceId, missionId, onDone }: { workspaceId: string; missionId: string; onDone?: () => void }) {
+  const [open, setOpen] = useState(false);
+  const [agents, setAgents] = useState<{ id: string; name: string; platform: string }[]>([]);
+  const [preview, setPreview] = useState<{ goal: string; acceptedOutputs: { stepKey: string }[]; remaining: string[] } | null>(null);
+  const [destination, setDestination] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [done, setDone] = useState(false);
+
+  const openFlow = async () => {
+    setOpen(true);
+    try {
+      const [agentData, previewData] = await Promise.all([legacy.agents(workspaceId), v2.transferPreview(workspaceId, missionId)]);
+      setAgents(agentData.map((a) => ({ id: a.id, name: a.name, platform: a.platform })));
+      setPreview(previewData);
+    } catch {
+      setPreview(null);
+    }
+  };
+
+  if (done) return <p style={{ fontSize: 13, color: "var(--color-success)" }}>Transferred. The destination agent will pick it up through its ordinary work queue.</p>;
+  if (!open) {
+    return (
+      <button className="v2-act" onClick={() => void openFlow()} title="Move the goal, accepted work and remaining steps to another agent. The original reply route stays as it is.">
+        Continue in another agent
+      </button>
+    );
+  }
+  return (
+    <div className="v2-row" style={{ marginTop: 10 }}>
+      {preview ? (
+        <>
+          <p style={{ fontSize: 13, margin: "0 0 8px" }}>
+            <b>{preview.goal}</b>
+            <br />
+            {preview.acceptedOutputs.length} accepted output{preview.acceptedOutputs.length === 1 ? "" : "s"} travel with it.
+            {preview.remaining.length ? ` Remaining: ${preview.remaining.join(", ")}.` : " All planned steps are complete."}
+          </p>
+          <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+            <select value={destination} onChange={(e) => setDestination(e.target.value)} style={{ padding: "6px 8px", borderRadius: 8 }} aria-label="Destination agent">
+              <option value="">Choose the agent</option>
+              {agents.map((a) => (
+                <option key={a.id} value={a.id}>
+                  {a.name} ({a.platform})
+                </option>
+              ))}
+            </select>
+            <button
+              className="v2-primary"
+              disabled={busy || !destination}
+              onClick={() => {
+                setBusy(true);
+                v2
+                  .transfer(workspaceId, missionId, destination)
+                  .then(() => {
+                    setDone(true);
+                    onDone?.();
+                  })
+                  .catch(() => setDone(false))
+                  .finally(() => setBusy(false));
+              }}
+            >
+              {busy ? "Transferring..." : "Transfer"}
+            </button>
+            <button className="v2-act" onClick={() => setOpen(false)}>
+              Cancel
+            </button>
+          </div>
+        </>
+      ) : (
+        <p style={{ fontSize: 13 }}>Loading preview...</p>
+      )}
     </div>
   );
 }

@@ -94,6 +94,10 @@ export const v2 = {
       body: JSON.stringify(input),
     }),
   startMission: (wid: string, mid: string) => request(`/api/v2/workspaces/${wid}/missions/${mid}/start`, { method: "POST" }),
+  transferPreview: (wid: string, mid: string) =>
+    request<{ goal: string; acceptedOutputs: { stepKey: string; outputId: string }[]; remaining: string[] }>(`/api/v2/workspaces/${wid}/missions/${mid}/transfer`),
+  transfer: (wid: string, mid: string, destinationAgentId: string) =>
+    request<{ packetId: string; taskId: string }>(`/api/v2/workspaces/${wid}/missions/${mid}/transfer`, { method: "POST", body: JSON.stringify({ destinationAgentId }) }),
   rerunMission: (wid: string, mid: string, stepKey?: string) =>
     request<{ ok: boolean; reused: number; rerunning: number }>(`/api/v2/workspaces/${wid}/missions/${mid}/rerun`, { method: "POST", body: JSON.stringify(stepKey ? { stepKey } : {}) }),
   decide: (wid: string, mid: string, input: { stepKey: string; approved: boolean; note?: string }) =>

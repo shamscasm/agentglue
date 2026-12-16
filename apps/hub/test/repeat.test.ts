@@ -128,3 +128,34 @@ it("active memory rules travel with materialized mission tasks", async () => {
   const tasks = await store.listTasks(workspace.id, {});
   expect(tasks[0]?.brief).toContain("prefer tools with a free tier");
 });
+
+it("transfer delivery creates a scoped continuation task for the destination", async () => {
+  const db = createTestD1();
+  const store = createD1Store(db);
+  const missions = createMissionStore(db, store);
+  const { workspace } = await store.createWorkspace({ name: "transfer test", mode: "peer" });
+  const alpha = await store.createAgent(workspace.id, { name: "alpha", platform: "chatgpt", wake: { kind: "poll" }, role: "member" });
+  const beta = await store.createAgent(workspace.id, { name: "beta", platform: "muse", wake: { kind: "poll" }, role: "member" });
+  const spec = starterPlan("ask-return", { goal: "write the launch brief", assigneeAgentId: alpha.agent.id });
+  const created = await missions.createMission({ workspaceId: workspace.id, goal: spec.goal, spec, starter: "ask-return", actor: "owner" });
+  if (!created.ok) throw new Error("setup");
+  await missions.startMission({ workspaceId: workspace.id, missionId: created.missionId, actor: "owner" });
+  const tasks = await store.listTasks(workspace.id, {});
+  await store.claimTask(tasks[0]!.id, alpha.agent.id);
+  await store.updateTask(tasks[0]!.id, alpha.agent.id, { status: "done", result: JSON.stringify({ answer: "draft one" }) });
+  await missions.onTaskCompleted({ workspaceId: workspace.id, taskId: tasks[0]!.id, resultBody: JSON.stringify({ answer: "draft one" }), actor: alpha.agent.id });
+
+  const { buildTransferPacket, deliverTransferPacket } = await import("../src/missions/routines.js");
+  const built = await buildTransferPacket(db, missions, { workspaceId: workspace.id, missionId: created.missionId, actor: "owner" });
+  expect(built.ok).toBe(true);
+  const delivered = await deliverTransferPacket(db, store, { workspaceId: workspace.id, packetId: built.packetId!, destinationAgentId: beta.agent.id });
+  expect(delivered.ok).toBe(true);
+
+  const after = await store.listTasks(workspace.id, {});
+  const continuation = after.find((t) => t.id === delivered.taskId)!;
+  expect(continuation.assignedTo).toBe(beta.agent.id);
+  expect(continuation.brief).toContain("write the launch brief");
+  expect(continuation.brief).toContain("draft one");
+  // no transcript scraping: the brief carries scoped outputs, not chat history
+  expect(continuation.brief).not.toContain("claimed");
+});

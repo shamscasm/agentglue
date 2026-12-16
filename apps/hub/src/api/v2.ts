@@ -317,13 +317,42 @@ export function createV2Api(deps: V2ApiDeps) {
     return c.json({ ok: true });
   });
 
+  // preview comes first: the owner sees goal, accepted outputs and remaining
+  // work before anything moves. approval is the POST with a destination.
+  app.get("/workspaces/:wid/missions/:mid/transfer", async (c) => {
+    const workspace = await ownerWorkspace(c);
+    if (!deps.missions) throw new HubError("internal", "missions are not enabled on this hub", 503);
+    const detail = await deps.missions.getMission(workspace.id, c.req.param("mid"));
+    if (!detail) throw new HubError("not_found", "mission not found", 404);
+    const accepted = detail.steps.filter((s) => s.status === "accepted" && s.output_id);
+    const remaining = detail.steps.filter((s) => !["accepted", "cancelled"].includes(s.status)).map((s) => s.step_key);
+    return c.json({
+      goal: detail.mission.goal,
+      acceptedOutputs: accepted.map((s) => ({ stepKey: s.step_key, outputId: s.output_id })),
+      remaining,
+    });
+  });
+
+  const transferSchema = z.object({ destinationAgentId: z.string().min(1) }).strict();
   app.post("/workspaces/:wid/missions/:mid/transfer", async (c) => {
     const workspace = await ownerWorkspace(c);
     if (!deps.missions) throw new HubError("internal", "missions are not enabled on this hub", 503);
-    const { buildTransferPacket } = await import("../missions/routines.js");
+    const input = parseWith(transferSchema, await readJson(c.req.raw));
+    const destination = await deps.store.getAgent(input.destinationAgentId);
+    if (!destination || destination.workspaceId !== workspace.id) throw new HubError("not_found", "destination agent not found in this workspace", 404);
+    const { buildTransferPacket, deliverTransferPacket } = await import("../missions/routines.js");
     const result = await buildTransferPacket(deps.db!, deps.missions, { workspaceId: workspace.id, missionId: c.req.param("mid"), actor: "owner" });
     if (!result.ok) throw new HubError("conflict", result.reason ?? "cannot transfer", 409);
-    return c.json({ packetId: result.packetId }, 201);
+    // the packet becomes real work for the destination agent: scoped context
+    // as a brief, claimable through the ordinary exactly-once path. the
+    // original reply route is untouched until the owner changes it.
+    const delivered = await deliverTransferPacket(deps.db!, deps.store, {
+      workspaceId: workspace.id,
+      packetId: result.packetId!,
+      destinationAgentId: input.destinationAgentId,
+    });
+    if (!delivered.ok) throw new HubError("conflict", delivered.reason ?? "delivery failed", 409);
+    return c.json({ packetId: result.packetId, taskId: delivered.taskId }, 201);
   });
 
   

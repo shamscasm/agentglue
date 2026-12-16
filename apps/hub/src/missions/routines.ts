@@ -212,3 +212,49 @@ export async function buildTransferPacket(db: D1Database, missions: MissionStore
     .run();
   return { ok: true, packetId: id };
 }
+
+
+// delivery turns the stored packet into a real continuation task for the
+// destination agent. the brief carries goal, accepted outputs inline (so no
+// transcript scraping is ever needed) and the remaining work list. the task
+// enters the ordinary exactly-once queue, so push and pull both reach it.
+export async function deliverTransferPacket(
+  db: D1Database,
+  store: import("@agentglue/shared").Store,
+  input: { workspaceId: string; packetId: string; destinationAgentId: string },
+): Promise<{ ok: boolean; taskId?: string; reason?: string }> {
+  const row = await db.prepare("SELECT * FROM transfer_packets WHERE id = ? AND workspace_id = ?").bind(input.packetId, input.workspaceId).first<{ packet_json: string; mission_id: string }>();
+  if (!row) return { ok: false, reason: "packet not found" };
+  const packet = JSON.parse(row.packet_json) as {
+    goal: string;
+    revision: number;
+    acceptedOutputs: { stepKey: string; outputId: string }[];
+    remaining: string[];
+  };
+  const outputIds = packet.acceptedOutputs.map((o) => o.outputId);
+  let outputSummaries: string[] = [];
+  if (outputIds.length) {
+    const artifacts = await db
+      .prepare(`SELECT logical_key, version, inline_json FROM artifacts WHERE id IN (${outputIds.map(() => "?").join(",")})`)
+      .bind(...outputIds)
+      .all<{ logical_key: string; version: number; inline_json: string | null }>();
+    outputSummaries = (artifacts.results ?? []).map((a) => `${a.logical_key} v${a.version}: ${(a.inline_json ?? "").slice(0, 2000)}`);
+  }
+  const brief = [
+    `Continuation of: ${packet.goal}`,
+    "",
+    outputSummaries.length ? `Work accepted so far:\n${outputSummaries.join("\n")}` : "No accepted outputs yet.",
+    packet.remaining.length ? `\nRemaining work: ${packet.remaining.join(", ")}` : "\nAll planned steps are complete. Review the accepted work and finish the goal.",
+    "",
+    "Continue this work here. Reply with your completion through the ordinary completion path.",
+  ].join("\n");
+  const task = await store.createTask({
+    workspaceId: input.workspaceId,
+    title: `Continue: ${packet.goal}`.slice(0, 200),
+    brief,
+    priority: 5,
+    createdBy: `transfer:${input.packetId}`,
+    assignedTo: input.destinationAgentId,
+  });
+  return { ok: true, taskId: task.id };
+}
