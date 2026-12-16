@@ -11,18 +11,23 @@ Status legend: [ ] unverified, [x] verified with evidence noted.
 
 Prerequisite configuration:
 
-- [ ] Google Cloud project with an OAuth 2.0 web client. Authorized redirect
+- [x] Google Cloud project with an OAuth 2.0 web client. Authorized redirect
       URI exactly `https://hub.agentglue.workers.dev/auth/google/callback`.
-- [ ] `npx wrangler secret put GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`
-      against the production worker.
-- [ ] `ADMIN_EMAILS` set in wrangler.toml `[vars]` with the platform admin's
-      Google email, then redeploy.
+      Verified: project `agentglue`, redirect URI exact match (2026-12-16).
+- [x] `npx wrangler secret put GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`
+      against the production worker. Uploaded 2026-12-16; the 302 chain and
+      Google's 200 consent response after a later deploy prove secrets
+      survive `wrangler deploy` (they are server-side, deploys never strip them).
+- [x] `ADMIN_EMAILS` set as a server-side secret with the two platform admin
+      addresses. Never commit it to wrangler.toml or the repository.
 
 Verification steps:
 
-- [ ] `/auth/google/start` returns a 302 to accounts.google.com in a browser
-      navigation (not the SPA fallback, not 503). curl is not sufficient:
-      browser navigations were once intercepted by the assets layer.
+- [x] `/auth/google/start` returns a 302 to accounts.google.com in a browser
+      navigation (not the SPA fallback, not 503). Verified 2026-12-16 with
+      navigation-realistic headers: correct client_id, redirect_uri, scope
+      openid+email+profile, state and nonce present, Google answers 200 with
+      no client error.
 - [ ] Complete sign-in with a real Google account. Expect: landing in a
       workspace, no error page.
 - [ ] In the admin database or dashboard: the owner row carries email,

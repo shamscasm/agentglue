@@ -21,10 +21,21 @@ export function WorkspaceMenu({
   const ref = useRef<HTMLDialogElement>(null);
   const [creating, setCreating] = useState(false);
   const [newName, setNewName] = useState("");
+  const [isAdmin, setIsAdmin] = useState(false);
 
   useEffect(() => {
     ref.current?.showModal();
   }, []);
+
+  // platform administration is a server-side fact. the probe endpoint answers
+  // 200 only for allowlisted admins and 404 otherwise, so rendering the link
+  // from this response can never expose the surface to anyone else.
+  useEffect(() => {
+    if (!session) return;
+    fetch("/api/admin/session", { credentials: "include" })
+      .then((r) => setIsAdmin(r.ok))
+      .catch(() => {});
+  }, [session]);
 
   const create = async () => {
     const name = newName.trim();
@@ -78,6 +89,14 @@ export function WorkspaceMenu({
             <span className="v2-grow">Create a new workspace</span>
           </button>
         )
+      ) : null}
+      {isAdmin ? (
+        <button className="v2-tile-button" onClick={() => { window.location.href = "/admin"; }}>
+          <span className="v2-grow">
+            Admin dashboard
+            <small>Platform statistics, users and audit log</small>
+          </span>
+        </button>
       ) : null}
       {session ? <LegacyClaim onClaimed={(id) => onChoose(id)} /> : null}
       <p style={{ marginTop: 16 }}>Signing out leaves approved schedules running. Your work stays saved in the cloud.</p>
