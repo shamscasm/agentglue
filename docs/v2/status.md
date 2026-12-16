@@ -149,3 +149,27 @@ Tracking rows for these appear inside tickets 03 through 09 rather than as separ
 ## Final state of the goal
 
 Tickets 00 through 09 with all lettered subtasks are implemented, tested, browser-verified and deployed. The locally implementable surface is complete. What remains open is externally blocked by definition: real provider round-trips need consenting owners and live credentials, cloud sign-in needs Google OAuth credentials, and Devin-session dispatch needs a real Devin workspace to run against. Ticket 10 (distribution) is explicitly out of scope per the plan's own release boundaries.
+
+## Accounts, admin and landing overhaul (2026-12-15)
+
+**Auth is Google-first.** The landing leads with Continue with Google; new owners get a workspace provisioned automatically on first sign-in; returning owners land back in theirs. Legacy workspace id and owner key access survives behind the advanced access link in the footer. Suspended accounts are turned away at the callback with an honest explanation.
+
+**Production bug found and fixed by browser verification.** The assets binding's single-page-application handling intercepted browser navigations before the worker, so clicking sign-in in a real browser served the SPA instead of the OAuth redirect chain. `run_worker_first` in wrangler.toml puts the worker in front of every request. Verified fixed in production: a browser-realistic request to `/auth/google/start` now reaches the worker (503 until Google credentials are configured) instead of the SPA.
+
+**Verification evidence.**
+- `examples/harness/verify-auth-journey.mjs`: 14/14 checks in a real browser covering the full redirect chain, automatic provisioning, session bootstrap with profile claims, sign-out, workspace restoration with no duplicates, mobile overflow, and the advanced access path.
+- `examples/harness/verify-admin.mjs`: 14/14 checks across the admin shell gate, directory, detail, audit log, CSV field safety and mobile layout.
+- Golden path against production: PASS in 13.4s.
+- 288/288 tests pass locally.
+
+**Registration capture** (migration 0011): full name, email, picture, provider, signup time, last login, last active, status, referrer and UTM parameters, all stamped through the real OIDC chain. The Google scope now actually requests email and profile claims; before this change it asked for neither.
+
+**Admin dashboard at /admin.** Server-side authorization against the ADMIN_EMAILS allowlist with verified email required; empty allowlist means nobody is admin. Non-admins, signed-out users and missing sessions all collapse into the same featureless 404. Overview: registration totals, 30-day signup growth chart, DAU/WAU/MAU, activation and retention rates, workspaces, agents, platforms, messages, missions, the conversion funnel, onboarding outcomes and connection failures by platform. User management: search, sort, filter, detail views, suspension (immediate session revocation, no self-suspension), reactivation, CSV export. Every read, export and action lands in the audit log. No endpoint returns credentials, keys, tokens or message contents. All statistics derive from live tables; zeros render as zeros.
+
+**Analytics instrumentation.** Events stream from landing visits (anonymous beacon), signup, login, agent connections with ordinals, first agent-to-agent communication, mission creation and completion, and pairing failure signals with platform attribution.
+
+**Landing.** Copy direction "Connect your AI bots in one go". Logo mark in nav and footer, GitHub octocat on GitHub buttons, about-the-maker and self-host sections restored, mobile pass covering nav crowding, overflow and section layout.
+
+**Configuration still needed (external, by design):**
+- `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` secrets for real Google sign-in; until then the start endpoint returns an honest 503.
+- `ADMIN_EMAILS` var with the approved admin email addresses. Empty means nobody is admin, which is the safe shipped default.
