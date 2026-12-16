@@ -73,7 +73,12 @@ export async function workspaceConnectionStatus(store: Store, connections: Conne
   const rows = await connections.listByWorkspace(workspaceId);
   const names = new Map(agents.map((a) => [a.id, a.name]));
   const covered = new Set(rows.map((r) => r.agent_id));
-  const projections = rows.map((r) => project(r, names.get(r.agent_id) ?? "unknown"));
+  // Retain historical rows in storage. Never synthesize a roster entry
+  // for a removed agent or show a superseded route ahead of its replacement.
+  const current = new Set(rows.filter(r => r.state !== "revoked").map(r => r.agent_id));
+  const projections = rows
+    .filter(r => names.has(r.agent_id) && (r.state !== "revoked" || !current.has(r.agent_id)))
+    .map(r => project(r, names.get(r.agent_id)!));
   // An agent created after the last backfill still appears, labeled honestly.
   for (const agent of agents) {
     if (!covered.has(agent.id)) {

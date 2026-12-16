@@ -106,8 +106,10 @@ export function Shell({ session, legacyKey, initialWorkspaceId, onSignOut }: She
     setWorkspaceName(session.workspaces.find((w) => w.id === chosen)?.name ?? "");
   }, [session, workspaceId]);
 
+  const refreshId = useRef(0);
   const refresh = useCallback(async () => {
     if (!workspaceId) return;
+    const requestId = ++refreshId.current;
     try {
       const key = legacyKey;
       const [agents, questions, tasks, threads, activity, missionList] = await Promise.all([
@@ -129,15 +131,16 @@ export function Shell({ session, legacyKey, initialWorkspaceId, onSignOut }: She
       if (!legacyKey) {
         try {
           const ws = await legacy.workspace(workspaceId, key);
-          setWorkspaceName(ws.name);
+          if (requestId === refreshId.current) setWorkspaceName(ws.name);
         } catch {
           // keep current name
         }
       }
+      if (requestId !== refreshId.current) return;
       setData({ agents, questions, tasks, threads, activity, connections, missions: missionList });
       setError(null);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "failed to load");
+      if (requestId === refreshId.current) setError(err instanceof Error ? err.message : "failed to load");
     }
   }, [workspaceId, legacyKey, session]);
 
@@ -146,6 +149,7 @@ export function Shell({ session, legacyKey, initialWorkspaceId, onSignOut }: She
     void refresh();
     pollRef.current = window.setInterval(() => void refresh(), 15000);
     return () => {
+      refreshId.current++;
       if (pollRef.current) window.clearInterval(pollRef.current);
     };
   }, [refresh]);
@@ -273,6 +277,9 @@ export function Shell({ session, legacyKey, initialWorkspaceId, onSignOut }: She
       </main>
       {connectOpen && workspaceId ? (
         <ConnectFlow
+          key={workspaceId}
+          workspaceName={workspaceName}
+          onRosterChanged={() => void refresh()}
           workspaceId={workspaceId}
           legacyKey={legacyKey}
           cloud={!!session}

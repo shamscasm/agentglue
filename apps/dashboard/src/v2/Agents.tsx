@@ -167,6 +167,8 @@ function AgentRow({
     try {
       const result = await legacy.agentLifecycle(workspaceId, agent.id, action, legacyKey);
       if (result.ok) {
+        setRecoveryPrompt(null);
+        setCopied(false);
         setActionNotice(result.effects.join(". ") || `${action} complete`);
         onChanged?.();
       } else {
@@ -217,8 +219,8 @@ function AgentRow({
       } else {
         setActionError(result.error ?? "deletion failed");
       }
-    } catch {
-      setActionError("deletion failed. Try again in a moment.");
+    } catch (err) {
+      setActionError("Could not delete this agent. " + (err instanceof Error ? err.message : "Check your connection and retry."));
     } finally {
       setManaging(false);
     }
@@ -277,8 +279,9 @@ function AgentRow({
     try {
       const result = await legacy.reconnectAgent(workspaceId, agent.id, legacyKey);
       if (result.ok && result.token) {
-        setRecoveryPrompt(buildConnectorInstruction({ mcpUrl: `${window.location.origin}/mcp/${result.token}` }));
-        setActionNotice("Reconnected with fresh credentials. Paste the install instructions into the provider again: disconnection cancelled every subscription and delivery route.");
+        setCopied(false);
+        if (conversational) setRecoveryPrompt(buildConnectorInstruction({ mcpUrl: `${window.location.origin}/mcp/${result.token}` }));
+        setActionNotice(conversational ? "Copy the new private message and paste it into the assistant." : "Ready for approval. In the provider, authorize AgentGlue again and choose this existing agent on this team.");
         onChanged?.();
       } else {
         setActionError(result.error ?? "reconnect failed");
@@ -292,6 +295,7 @@ function AgentRow({
 
   const rotateForRecovery = async () => {
     setRotating(true);
+    setCopied(false);
     setRecoveryPrompt(null);
     try {
       const rotated = await legacy.rotateAgentToken(workspaceId, agent.id, legacyKey);
@@ -303,11 +307,11 @@ function AgentRow({
     }
   };
 
-  const conversational = ["muse", "devin", "manus", "other", "kimi"].includes(agent.platform);
+  const conversational = ["devin", "manus", "other", "kimi"].includes(agent.platform);
   const unverified = lifecycle === "active" && conn?.evidence?.verification !== "verified";
 
   return (
-    <div className="v2-card">
+    <div className="v2-card" data-agent-id={agent.id}>
       <button className="v2-row-flex v2-spread" style={{ width: "100%", background: "none", border: 0, padding: 0, cursor: "pointer", font: "inherit", color: "inherit", textAlign: "left" }} onClick={() => setOpen(!open)}>
         <span className="v2-row-flex" style={{ gap: 12 }}>
           <span className="v2-ico">{icon ? <img src={icon} alt="" /> : agent.name[0]}</span>
@@ -351,14 +355,18 @@ function AgentRow({
                   </button>
                   {recoveryPrompt ? (
                     <div style={{ marginTop: 8 }}>
-                      <div className="v2-promptbox">
-                        <pre>{recoveryPrompt}</pre>
-                      </div>
+                      <p>Private access key hidden. Only paste this message into your trusted assistant.</p>
                       <button
                         className="v2-act"
-                        onClick={() => {
-                          void navigator.clipboard.writeText(recoveryPrompt);
-                          setCopied(true);
+                        onClick={async () => {
+                          try {
+                            await navigator.clipboard.writeText(recoveryPrompt);
+                            setCopied(true);
+                            setActionError(null);
+                          } catch {
+                            setCopied(false);
+                            setActionError("Allow clipboard access in this browser and try copying again.");
+                          }
                         }}
                       >
                         {copied ? "Copied" : "Copy the fresh paste"}

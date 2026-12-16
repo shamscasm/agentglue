@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { matchInstall, type Install } from "./installMatch.js";
 import { legacy, v2 } from "./api.js";
 import { platformIcon } from "./Shell.js";
 import { buildConnectorInstruction } from "@agentglue/protocol";
@@ -9,10 +10,7 @@ import { buildConnectorInstruction } from "@agentglue/protocol";
 //   connector: the platform has a real MCP connector install with OAuth. The
 //     user installs it there, the OAuth consent on our side creates the agent,
 //     and the first tool call verifies the round trip. No pasting, no codes.
-//   conversation: the platform (Muse, most consumer assistants) builds its own
-//     bridge when told the server URL. The paste carries the full token-bearing
-//     URL because nothing else can. The agent row is provisioned up front and
-//     the first real call verifies it.
+//   conversation: provision only on request. The key stays out of the DOM.
 //   bridge: software on this computer, unchanged.
 
 type ConnectorPlatform = {
@@ -55,7 +53,7 @@ const PLATFORMS: Platform[] = [
       "ChatGPT opens an AgentGlue approval page: sign in, pick this team and name your agent.",
     ],
     caution:
-      "After approval, open your personal plugins and install AgentGlue, then enable it in a chat with @ and ask it to run whoami. On a Pro plan ChatGPT exposes read-only tools only; full read and write access needs a Business or Enterprise workspace. If tools ever look missing or outdated, remove the plugin and add it again: ChatGPT reads the tool list once at creation.",
+      "After approval, enable AgentGlue in a chat and ask it to run whoami. If custom connectors are missing, check your account and workspace settings.",
     deepLink: () => ({ label: "Open ChatGPT Plugins", href: "https://chatgpt.com/plugins" }),
   },
   {
@@ -64,7 +62,7 @@ const PLATFORMS: Platform[] = [
     name: "Claude",
     note: "One click opens Claude's installer",
     steps: [
-      "Open Claude's connector setup with the button below. Your team URL is already filled in.",
+      "Open Claude's connector setup with the button below. The server URL is already filled in.",
       "Confirm the connector in Claude.",
       "Claude opens an AgentGlue approval page: sign in, pick this team and name your agent.",
     ],
@@ -80,7 +78,7 @@ const PLATFORMS: Platform[] = [
     name: "Grok",
     note: "Install the connector, approve once",
     steps: [
-      "Copy your team's connector URL below.",
+      "Copy the AgentGlue server URL below.",
       "In Grok on the web, open the composer plus menu, then Connectors, then Add connector.",
       "Paste the URL and finish the setup. Grok handles OAuth for remote servers automatically.",
       "The AgentGlue approval page opens: sign in, pick this team and name your agent.",
@@ -101,7 +99,7 @@ const PLATFORMS: Platform[] = [
       "The message carries no credentials. Muse completes the sign-in itself and stores the connection in its own secure store.",
     pasteMessage: (mcpUrl) => ({
       intro: "Paste this into a Muse conversation. It tells Muse to build the connector with OAuth; nothing secret is in it.",
-      message: `Create a Custom Connector for a new remote MCP server, then connect to it:\nName: AgentGlue\nTransport: remote streamable HTTP\nURL: ${mcpUrl}\nAuth: OAuth`,
+      message: `Create a Custom Connector for a new remote MCP server, then connect to it:\nName: AgentGlue\nTransport: remote streamable HTTP\nURL: ${mcpUrl}\nAuth: OAuth\nAfter approval, use AgentGlue whoami to show the connected team and agent. If you already have AgentGlue, check the team before reusing it.`,
     }),
   },
   {
@@ -134,7 +132,8 @@ const PLATFORMS: Platform[] = [
 
 type Phase =
   | { kind: "choose" }
-  | { kind: "connector"; platform: ConnectorPlatform; mcpUrl: string; knownInstallIds: Set<string> }
+  | { kind: "connector"; platform: ConnectorPlatform; mcpUrl: string; initial: Install[] }
+  | { kind: "prepare"; platform: ConversationPlatform }
   | { kind: "conversation"; platform: ConversationPlatform; agentId: string; agentName: string; prompt: string }
   | { kind: "done"; agentName: string; verified: boolean }
   | { kind: "bridge" };
@@ -145,6 +144,8 @@ function hubMcpUrl(): string {
 
 export function ConnectFlow({
   workspaceId,
+  workspaceName,
+  onRosterChanged,
   legacyKey,
   cloud,
   presetPlatform,
@@ -152,6 +153,8 @@ export function ConnectFlow({
   onConnected,
 }: {
   workspaceId: string;
+  workspaceName?: string;
+  onRosterChanged?: () => void;
   legacyKey: string | null;
   cloud: boolean;
   presetPlatform?: string | null;
@@ -159,6 +162,7 @@ export function ConnectFlow({
   onConnected: () => void;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
+  const [busy, setBusy] = useState(false);
   const [phase, setPhase] = useState<Phase>({ kind: "choose" });
   const [error, setError] = useState<string | null>(null);
 
@@ -183,6 +187,7 @@ export function ConnectFlow({
       return;
     }
     if (platform.kind === "connector") {
+      setBusy(true);
       // Snapshot exchanges, not identities. Reconnecting rotates an existing agent.
       try {
         if (!cloud) throw new Error("Sign in with Google first. Connector approval requires a hosted account.");
@@ -191,16 +196,22 @@ export function ConnectFlow({
           kind: "connector",
           platform,
           mcpUrl: hubMcpUrl(),
-          knownInstallIds: new Set(installs.map((a) => a.id)),
+          initial: installs,
         });
       } catch (err) {
         setError(err instanceof Error ? err.message : "Could not load the team roster");
+      } finally {
+        setBusy(false);
       }
       return;
     }
-    // conversation platforms: provision the agent now so the paste can carry
-    // its credentials. The agent honestly reads as waiting for first contact
-    // until the first real call arrives.
+    setPhase({ kind: "prepare", platform });
+  };
+
+  const provision = async (platform: ConversationPlatform) => {
+    if (busy) return;
+    setBusy(true);
+    setError(null);
     try {
       const created = await legacy.createAgent(
         workspaceId,
@@ -211,12 +222,11 @@ export function ConnectFlow({
       const agentId = created.agent.id;
       const prompt = buildConnectorInstruction({ mcpUrl: `${window.location.origin}/mcp/${token}` });
       setPhase({ kind: "conversation", platform, agentId, agentName: platform.agentLabel, prompt });
-      // the roster changed the moment the agent was provisioned; waiting for
-      // verification or the next poll would briefly show a roster the owner
-      // knows is wrong
-      onConnected();
+      onRosterChanged?.();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not prepare the agent");
+    } finally {
+      setBusy(false);
     }
   };
 
@@ -234,7 +244,7 @@ export function ConnectFlow({
           <p>Choose the app you already work in. Each one connects the way that app actually supports.</p>
           {error ? <p style={{ color: "#a33" }}>{error}</p> : null}
           {PLATFORMS.map((platform) => (
-            <button key={platform.id} className="v2-tile-button" onClick={() => void begin(platform)}>
+            <button key={platform.id} className="v2-tile-button" disabled={busy} onClick={() => void begin(platform)}>
               <span className="v2-ico">
                 {platformIcon(platform.name) ? <img src={platformIcon(platform.name)!} alt="" /> : platform.name[0]}
               </span>
@@ -248,8 +258,18 @@ export function ConnectFlow({
             </button>
           ))}
         </>
+      ) : phase.kind === "prepare" ? (
+        <>
+          <h2>Connect {phase.platform.name}</h2>
+          <p>{phase.platform.intro}</p>
+          <p className="v2-note">Create a private setup message for {workspaceName || "this team"} · {workspaceId.slice(-8)}. Only paste it in a trusted session. Opening this screen creates nothing.</p>
+          {error && <p role="alert">{error}</p>}
+          <button className="v2-primary" disabled={busy} onClick={() => void provision(phase.platform)}>{busy ? "Preparing…" : "Create private message"}</button>
+          <button className="v2-act" disabled={busy} onClick={() => { setError(null); setPhase({ kind: "choose" }); }}>Back</button>
+        </>
       ) : phase.kind === "connector" ? (
         <ConnectorGuide
+          team={workspaceName || "This team"}
           phase={phase}
           workspaceId={workspaceId}
           onBack={() => setPhase({ kind: "choose" })}
@@ -258,10 +278,10 @@ export function ConnectFlow({
             setPhase({ kind: "done", agentName, verified: true });
           }}
           onAuthorized={(agentName) => {
-            onConnected();
+            onRosterChanged?.();
             setPhase({ kind: "done", agentName, verified: false });
           }}
-          onRosterChanged={onConnected}
+          onRosterChanged={onRosterChanged ?? onConnected}
         />
       ) : phase.kind === "conversation" ? (
         <ConversationGuide
@@ -309,6 +329,7 @@ export function ConnectFlow({
 // agent has made a real authenticated tool call). Neither is ever displayed
 // as more than it is.
 function ConnectorGuide({
+  team,
   phase,
   workspaceId,
   onBack,
@@ -316,6 +337,7 @@ function ConnectorGuide({
   onAuthorized,
   onRosterChanged,
 }: {
+  team: string;
   phase: Extract<Phase, { kind: "connector" }>;
   workspaceId: string;
   onBack: () => void;
@@ -332,7 +354,16 @@ function ConnectorGuide({
   const [issue, setIssue] = useState("");
   const [paused, setPaused] = useState(false);
   const [selected, setSelected] = useState("");
-  const [choices, setChoices] = useState<{ id: string; name: string }[]>([]);
+  const [existing, setExisting] = useState(false);
+  const [checkCopied, setCheckCopied] = useState(false);
+  const [choices, setChoices] = useState<Install[]>([]);
+  const [copyError, setCopyError] = useState("");
+  const copy = async (value: string, done: (v: boolean) => void) => {
+    setCopyError("");
+    try { await navigator.clipboard.writeText(value); done(true); }
+    catch { done(false); setCopyError("Copy blocked. Allow clipboard access or select the text manually."); }
+  };
+  const check = "Use AgentGlue to call whoami now. Show the team name, workspace ID and agent name. If you cannot call the tool, show the error.";
 
   useEffect(() => {
     let stopped = false;
@@ -344,6 +375,7 @@ function ConnectorGuide({
     setIssue("");
     setAuthorizedName(null);
     setChoices([]);
+    setExisting(false);
     const timer = window.setInterval(() => {
       const age = Math.floor((Date.now() - started) / 1000);
       setElapsed(age);
@@ -354,21 +386,20 @@ function ConnectorGuide({
         setPaused(true);
       }
     }, 1000);
-    const poll = window.setInterval(async () => {
+    const inspect = async () => {
       if (pending || stopped || doneRef.current) return;
       pending = true;
       try {
         const { installs } = await v2.installs(workspaceId);
         if (stopped) return;
-        const fresh = installs.filter(a => !phase.knownInstallIds.has(a.id) &&
-          (a.surface === phase.platform.id || a.surface === "custom"));
-        const agent = selected ? fresh.find(a => a.id === selected)
-          : fresh.length === 1 && fresh[0]?.surface === phase.platform.id ? fresh[0] : undefined;
-        setChoices(agent ? [] : fresh);
+        const result = matchInstall(phase.initial, installs, phase.platform.id, selected);
+        const { agent } = result;
+        setChoices(result.choices);
+        setExisting(result.existing);
         setIssue(selected && !agent ? "That connection changed. Select the current one or go back." : "");
         setAuthorizedName(agent?.name ?? null);
         if (!agent) return;
-        if (agent.verified === 1) {
+        if (result.verified) {
           doneRef.current = true;
           onVerified(agent.name);
         } else if (!notified) {
@@ -380,7 +411,9 @@ function ConnectorGuide({
       } finally {
         pending = false;
       }
-    }, 3000);
+    };
+    const poll = window.setInterval(() => void inspect(), 3000);
+    void inspect();
     return () => {
       stopped = true;
       window.clearInterval(timer);
@@ -393,6 +426,22 @@ function ConnectorGuide({
   return (
     <>
       <h2>Connect {phase.platform.name}</h2>
+      <p>Choose <b>{team} · {workspaceId.slice(-8)}</b> on the approval page.</p>
+      {choices.length > 0 && <div className="v2-note">
+        <b>Already installed?</b> Select the agent to check it here.
+        {choices.map(a => <div key={a.id}><button className="v2-act" onClick={() => setSelected(a.id)}>Check {a.name} · {a.agentId.slice(-8)}</button></div>)}
+      </div>}
+      {copyError && <p role="alert">{copyError}</p>}
+      <div className="v2-row" role="status" aria-live="polite">
+        {paused ? "Check paused. Resume without reinstalling." : issue || (authorizedName ? (existing ? `Checking ${authorizedName}. Run the check below in ${phase.platform.name}.` : `${authorizedName} is authorized. Waiting for its first tool call.`) : "Waiting for approval on this team.")}
+      </div>
+      <p>In {phase.platform.name}, ask AgentGlue to run <b>whoami</b>. If the workspace ID ends differently, authorize the connector again and choose this team.</p>
+      <button className="v2-act" onClick={() => void copy(check, setCheckCopied)}>{checkCopied ? "Copied check" : "Copy connection check"}</button>
+      {selected && <button className="v2-act" onClick={() => setSelected("")}>Change connection</button>}
+      {paused && <button className="v2-act" onClick={() => setAttempt(n => n + 1)}>Resume check</button>}
+      {authorizedName && !existing && <button className="v2-act" onClick={() => { doneRef.current = true; onAuthorized(authorizedName); }}>Finish later</button>}
+      <details open={!authorizedName && choices.length === 0}>
+      <summary style={{ cursor: "pointer", marginTop: 16 }}>Set up a new connection</summary>
       <ol className="v2-steps">
         {phase.platform.steps.map((step, i) => (
           <li key={i}>{step}</li>
@@ -405,7 +454,7 @@ function ConnectorGuide({
         <button
           className="v2-act"
           onClick={() => {
-            void navigator.clipboard?.writeText(phase.mcpUrl).then(() => setCopied(true), () => setCopied(false));
+            void copy(phase.mcpUrl, setCopied);
           }}
         >
           {copied ? "Copied" : "Copy URL"}
@@ -425,7 +474,7 @@ function ConnectorGuide({
           <button
             className="v2-act"
             onClick={() => {
-              void navigator.clipboard?.writeText(phase.platform.pasteMessage!(phase.mcpUrl).message).then(() => setPasteCopied(true), () => setPasteCopied(false));
+              void copy(phase.platform.pasteMessage!(phase.mcpUrl).message, setPasteCopied);
             }}
           >
             {pasteCopied ? "Copied, paste it in the chat" : "Copy the message"}
@@ -433,15 +482,7 @@ function ConnectorGuide({
         </div>
       ) : null}
       {phase.platform.caution ? <p className="v2-note" style={{ marginTop: 12 }}>{phase.platform.caution}</p> : null}
-      <div className="v2-row" style={{ marginTop: 16 }}>
-        {paused ? "Check paused. You can resume without reinstalling." : issue || (authorizedName ? `${authorizedName} is authorized. Waiting for its first tool call.` : "Watching for the connector to check in.")}
-      </div>
-      {choices.length > 0 && <div>
-        <p>Which connection did you approve?</p>
-        {choices.map(a => <button className="v2-act" key={a.id} onClick={() => setSelected(a.id)}>{a.name} · {a.id.slice(0, 6)}</button>)}
-      </div>}
-      {paused && <button className="v2-act" onClick={() => { setSelected(""); setAttempt(n => n + 1); }}>Resume check</button>}
-      {authorizedName && <button className="v2-act" onClick={() => { doneRef.current = true; onAuthorized(authorizedName); }}>Finish later</button>}
+      </details>
       {elapsed > 45 && !authorizedName ? (
         <div className="v2-note" style={{ marginTop: 10 }}>
           <strong>Nothing yet?</strong> The most common causes: the connector was created without OAuth authentication, the approval
@@ -522,9 +563,7 @@ function ConversationGuide({
       <h2>Connect {phase.platform.name}</h2>
       <p>{phase.platform.intro}</p>
       <p className="v2-note">This message contains a private access key. Only paste it into your trusted assistant. Keep it out of screenshots and shared chats.</p>
-      <div className="v2-promptbox">
-        <pre>{phase.prompt}</pre>
-      </div>
+      <p>The private message is ready. Its key stays hidden here.</p>
       <button
         className="v2-primary"
         onClick={async () => {
@@ -541,7 +580,7 @@ function ConversationGuide({
         {copied ? "Copied, paste it in the chat" : "Copy the message"}
       </button>
       <div className="v2-row" style={{ marginTop: 14 }}>
-        {copyFailed && <p>Copy was blocked. Select the message above and copy it manually.</p>}
+        {copyFailed && <p>Copy was blocked. Allow clipboard access in this browser and try again.</p>}
         {elapsed >= 180 ? <button className="v2-act" onClick={() => setRetry(n => n + 1)}>Resume check</button>
           : problem ? "Could not check this team. Retrying…"
           : `Waiting for ${phase.agentName} to make a successful tool call.`}

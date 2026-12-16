@@ -185,6 +185,7 @@ export function createAuthRouter(deps: AuthRouteDeps): Hono<{ Bindings: Env }> {
       .all<{ workspace_id: string; name: string; mode: string; role: string }>();
     const ownerRow = await db.prepare("SELECT last_workspace_id FROM owners WHERE id = ?").bind(owner.ownerId).first<{ last_workspace_id: string | null }>();
     const inventory = await connectionInventory(db, (memberships.results ?? []).map((m) => m.workspace_id));
+    if (!memberships.results?.length) return err(400, "validation", "Create or restore a team in AgentGlue before connecting.");
     const workspaces = (memberships.results ?? []).map((m) => ({ id: m.workspace_id, name: m.name, mode: m.mode, role: m.role, inventory: inventory.get(m.workspace_id) ?? null }));
     const last = ownerRow?.last_workspace_id && workspaces.some((w) => w.id === ownerRow.last_workspace_id) ? ownerRow.last_workspace_id : (workspaces[0]?.id ?? null);
     return json(200, {
@@ -422,10 +423,10 @@ export function createAuthRouter(deps: AuthRouteDeps): Hono<{ Bindings: Env }> {
       return Response.redirect(`${reqUrl.origin}/?signin=required&return_to=${returnTo}`, 302);
     }
     const memberships = await db
-      .prepare("SELECT m.workspace_id, w.name FROM memberships m JOIN workspaces w ON w.id = m.workspace_id WHERE m.owner_id = ? AND m.status = 'active' ORDER BY m.created_at ASC")
+      .prepare("SELECT m.workspace_id, w.name FROM memberships m JOIN workspaces w ON w.id = m.workspace_id WHERE m.owner_id = ? AND m.status = 'active' AND w.archived=0 ORDER BY m.created_at ASC")
       .bind(owner.ownerId)
       .all<{ workspace_id: string; name: string }>();
-    const workspaces = (memberships.results ?? []).map((m) => `<option value="${m.workspace_id}">${escapeHtml(m.name)}</option>`).join("");
+    const workspaces = (memberships.results ?? []).map((m) => `<option value="${m.workspace_id}">${escapeHtml(m.name)} · ${escapeHtml(m.workspace_id.slice(-8))}</option>`).join("");
     const hidden = (name: string, value: string) => `<input type="hidden" name="${name}" value="${escapeHtml(value)}">`;
     // the client name becomes the platform hint and the default agent name,
     // so a connector installed from ChatGPT reads as ChatGPT on the roster
@@ -473,21 +474,26 @@ var wrap = document.getElementById("existing-wrap");
 var sel = document.getElementById("existing_agent");
 var nameWrap = document.getElementById("name-wrap");
 var nameInput = document.getElementById("agent_name");
+var requestNumber = 0;
 async function loadAgents() {
+  var current = ++requestNumber;
+  nameWrap.style.display = "block";
+  nameInput.required = true;
   sel.innerHTML = '<option value="">Create a new agent</option>';
   wrap.style.display = "none";
   try {
     var res = await fetch("/api/workspaces/" + encodeURIComponent(ws.value) + "/agents", { credentials: "same-origin" });
     if (!res.ok) return;
     var agents = await res.json();
-    if (!agents.length) return;
+    if (current !== requestNumber || !agents.length) return;
     for (var i = 0; i < agents.length; i++) {
+      if (agents[i].status !== "active") continue;
       var opt = document.createElement("option");
       opt.value = agents[i].id;
-      opt.textContent = agents[i].name + " (" + agents[i].platform + ")";
+      opt.textContent = agents[i].name + " (" + agents[i].platform + ") · " + agents[i].id.slice(-8);
       sel.appendChild(opt);
     }
-    wrap.style.display = "block";
+    if (sel.options.length > 1) wrap.style.display = "block";
   } catch (e) { /* the create-new path always works without the list */ }
 }
 sel.addEventListener("change", function() {
@@ -518,13 +524,16 @@ loadAgents();
     // the chosen workspace must be one the owner actually belongs to
     const membership = await db.prepare("SELECT 1 as ok FROM memberships WHERE owner_id = ? AND workspace_id = ? AND status = 'active'").bind(owner.ownerId, workspaceId).first();
     if (!membership) return err(403, "forbidden", "not your workspace");
+    if (!(await db.prepare("SELECT id FROM workspaces WHERE id=? AND archived=0").bind(workspaceId).first())) {
+      return err(400, "validation", "Restore this team before connecting an agent.");
+    }
     // reconnection binds the grant to an agent that already belongs to this
     // workspace; the token rotation at exchange is what gives it fresh
     // credentials. otherwise the approval creates a new identity.
     let agentId: string;
     if (existingAgentId) {
-      const existing = await db.prepare("SELECT id FROM agents WHERE id = ? AND workspace_id = ?").bind(existingAgentId, workspaceId).first();
-      if (!existing) return err(400, "validation", "that agent does not belong to this team");
+      const existing = await db.prepare("SELECT id FROM agents WHERE id = ? AND workspace_id = ? AND status='active' AND lifecycle='active'").bind(existingAgentId, workspaceId).first();
+      if (!existing) return err(400, "validation", "Select an active agent on this team. Resume or reconnect inactive agents from Agents first.");
       agentId = existingAgentId;
     } else {
       const agent = await store.createAgent(workspaceId, { name: agentName, platform: platformHint });
@@ -570,7 +579,7 @@ loadAgents();
     const client = await db.prepare("SELECT client_name FROM oauth_clients WHERE id = ?")
       .bind(body.client_id ?? "").first<{ client_name: string | null }>();
     const installed = await db.prepare(
-      "UPDATE agents SET install_id=?, install_owner=?, install_surface=?, install_verified=0 WHERE workspace_id=? AND id=? AND token_hash=?"
+      "UPDATE agents SET install_id=?, install_owner=?, install_surface=?, install_verified=0 WHERE workspace_id=? AND id=? AND token_hash=? AND status='active' AND lifecycle='active'"
     ).bind(randomUUID(), exchanged.ownerId, clientSurface(client?.client_name ?? ""), exchanged.workspaceId, exchanged.agentId, await hashToken(rotated.token)).run();
     if (installed.meta.changes !== 1) return err(400, "invalid_grant", "superseded installation");
     return json(200, {
@@ -588,7 +597,9 @@ loadAgents();
     const wid = c.req.param("wid");
     if (!(await requireMembership(db, owner.ownerId, wid))) return err(404, "not_found", "workspace not found");
     const rows = await db.prepare(
-      "SELECT install_id AS id, name, install_surface AS surface, install_verified AS verified FROM agents WHERE workspace_id=? AND install_owner=? AND install_id IS NOT NULL AND status='active'"
+      `SELECT install_id AS id, a.id AS agentId, name, install_surface AS surface, install_verified AS verified,
+        (SELECT MAX(c.last_tool_at) FROM connections c WHERE c.agent_id=a.id AND c.workspace_id=a.workspace_id AND c.state='active') AS lastToolAt
+       FROM agents a WHERE workspace_id=? AND install_owner=? AND install_id IS NOT NULL AND status='active' AND lifecycle='active'`
     ).bind(wid, owner.ownerId).all();
     return Response.json({ installs: rows.results }, { headers: { "Cache-Control": "no-store" } });
   });

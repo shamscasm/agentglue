@@ -192,14 +192,14 @@ export function createConnectionStore(db: D1Database) {
     async backfillLegacyConnections(workspaceId: string): Promise<{ created: number; existing: number }> {
       const agents = await all<{ id: string; platform: string; created_at: string; last_seen_at: string | null }>(
         db,
-        "SELECT id, platform, created_at, last_seen_at FROM agents WHERE workspace_id = ?",
+        "SELECT id, platform, created_at, last_seen_at FROM agents WHERE workspace_id = ? AND COALESCE(lifecycle, 'active') NOT IN ('disconnected','removed')",
         [workspaceId],
       );
       let created = 0;
       let existing = 0;
       for (const agent of agents) {
         const id = `cn_legacy_${agent.id}`;
-        const found = await this.get(id);
+        const found = await this.get(id); // Retired ids remain retired.
         if (found) {
           existing += 1;
           continue;
