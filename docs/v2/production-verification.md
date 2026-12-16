@@ -104,3 +104,47 @@ list and the landing card. Not before.
   upgrade updates both. No marketing copy changes ahead of the registry.
 - Any verification that later regresses (a provider changes behavior) sends
   the recipe back to manual. Honesty is downgradeable, not just upgradeable.
+
+---
+
+## Connection rearchitecture evidence (2026-12-16)
+
+### Proven server-side, simulated client
+
+The OAuth chain MCP clients use was driven end to end by a simulated
+spec-compliant client (`/tmp/spec-client-test.mjs` pattern, 23/23 checks):
+discovery challenge, protected resource metadata, authorization server
+metadata, dynamic registration, consent with workspace selection, PKCE
+exchange, bearer-authenticated initialize with versioned instructions, full
+18-tool list including all v2 tools. Production serves the same discovery
+documents and challenge, verified with curl after deployment.
+
+**This does not prove any real provider implements the spec correctly.**
+Real-provider verification requires installing the connector in an actual
+ChatGPT, Claude or Grok account and watching the agent arrive. That is the
+next external checkbox.
+
+### Proven in a real browser, local worker
+
+`examples/harness/verify-connect-wizard.mjs` (20/20): the wizard renders
+honest install steps per platform, Claude's deep link is the real prefill
+URL, the Muse paste carries token-bearing credentials, provisioned agents
+read Unverified until a real round trip flips them to Verified. Nothing
+claims connection before evidence.
+
+### The missing-tools question, answered
+
+The repository's tools/list serves all 18 tools to any compliant client,
+proven in the chain test. The installed ChatGPT connector not exposing
+confirm_pairing and friends is a provider-side behavior: regular connectors
+surface only retrieval semantics, and full tool access requires developer
+mode or workspace publishing. Connector-level tool caching is a possible
+contributing factor. Neither is fixable server-side; the wizard now tells
+users the truth instead.
+
+### Still external, unverified
+
+- Installing the connector in a real ChatGPT account and completing OAuth.
+- The same for Claude and Grok.
+- Whether a published plugin makes tools available to dots.
+- Muse building its bridge from the prepared paste in a real conversation.
