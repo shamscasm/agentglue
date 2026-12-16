@@ -171,6 +171,30 @@ const afterResume = await cdp.evaluate(`(async () => {
 })()`);
 check("resume restores active lifecycle", afterResume === "active", afterResume);
 
+
+// the remove path on a second agent: terminal, tasks return, row departs
+const secondAgent = await cdp.evaluate(`(async () => {
+  const res = await fetch("/api/workspaces/${freshWid}/agents", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    credentials: "include",
+    body: JSON.stringify({ name: "remove-me", platform: "openai" }),
+  });
+  const body = await res.json();
+  return body.agent?.id ?? body.id;
+})()`);
+await sleep(500);
+const removeResult = await cdp.evaluate(`(async () => {
+  const res = await fetch("/api/workspaces/${freshWid}/agents/" + ${JSON.stringify(secondAgent)} + "/remove", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    credentials: "include",
+    body: "{}",
+  });
+  return { status: res.status, body: await res.json().catch(() => null) };
+})()`);
+check("remove transitions the lifecycle server-side", removeResult.status === 200 && removeResult.body?.state === "removed", JSON.stringify(removeResult).slice(0, 140));
+
 // disconnect invalidates everything and the badge shows it. the confirm
 // override is re-applied because the resume step re-navigated the page,
 // which resets window state.
