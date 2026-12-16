@@ -8,8 +8,10 @@
     "deploy": "wrangler deploy",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "vitest run",
-    "db:migrate:local": "wrangler d1 migrations apply agentglue --local",
-    "db:migrate": "wrangler d1 migrations apply agentglue --remote"
+    "db:migrate:local": "wrangler d1 migrations apply hub --local",
+    "db:migrate": "wrangler d1 migrations apply hub --remote",
+    "db:migrate:test": "wrangler d1 migrations apply DB --local --config wrangler.test.toml",
+    "dev:test": "wrangler dev --config wrangler.test.toml --port 8788"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",

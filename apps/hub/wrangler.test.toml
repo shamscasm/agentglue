@@ -1,0 +1,32 @@
+# Test-only Wrangler config. Isolated from production: different worker name,
+# a test D1 database binding resolved locally, and no assets upload. Use with:
+#   npx wrangler dev --config wrangler.test.toml
+#   npx wrangler d1 migrations apply DB --local --config wrangler.test.toml
+# Never point these commands at the production config or remote database.
+name = "hub-test"
+main = "src/entry.ts"
+compatibility_date = "2026-12-01"
+compatibility_flags = ["nodejs_compat"]
+
+[[d1_databases]]
+binding = "DB"
+database_name = "hub-test"
+database_id = "00000000-0000-0000-0000-000000000000"
+migrations_dir = "migrations"
+
+[[durable_objects.bindings]]
+name = "WORKSPACE_FEED"
+class_name = "WorkspaceFeed"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["WorkspaceFeed"]
+
+[triggers]
+crons = ["* * * * *"]
+
+[vars]
+HUB_NAME = "agentglue-test"
+# Harness allowlist: the test worker is the only permitted target for the
+# golden-path harness and live-style integration scripts.
+AGENTGLUE_TEST_ENV = "local"

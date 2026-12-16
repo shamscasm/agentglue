@@ -566,11 +566,13 @@ and completes the task, alpha reads the activity log. Exit code 0 means the
 golden path passed end to end.`;
 
 function parseArgs(argv) {
-  const args = { verbose: false, help: false, keep: false, baseUrl: undefined };
+  const args = { verbose: false, help: false, keep: false, allowRemote: false, allowProduction: false, baseUrl: undefined };
   for (const arg of argv) {
     if (arg === "--help" || arg === "-h") args.help = true;
     else if (arg === "--verbose" || arg === "-v") args.verbose = true;
     else if (arg === "--keep") args.keep = true;
+    else if (arg === "--allow-remote") args.allowRemote = true;
+    else if (arg === "--allow-production") args.allowProduction = true;
     else if (!arg.startsWith("-") && args.baseUrl === undefined) args.baseUrl = arg;
     else throw new Error(`unknown argument: ${arg}`);
   }
@@ -588,6 +590,21 @@ export async function main(argv = process.argv.slice(2)) {
     return 2;
   }
   const baseUrl = args.baseUrl.replace(/\/+$/, "");
+  // The harness creates and deletes real workspaces. Production hubs are
+  // refused by default so an accidental paste cannot touch live data; local
+  // test workers and staging environments pass. Override requires both the
+  // flag and an exact host match, never a substring.
+  const PROD_HOSTS = ["hub.agentglue.workers.dev"];
+  const host = new URL(baseUrl).host;
+  const isLocal = /^(localhost|127\.0\.0\.1|0\.0\.0\.0)(:\d+)?$/.test(host) || host.endsWith(".localhost");
+  if (PROD_HOSTS.includes(host) && !args.allowProduction) {
+    console.error(`refusing to run against production host ${host}: the harness writes and deletes real workspaces`);
+    return 2;
+  }
+  if (!isLocal && !PROD_HOSTS.includes(host) && !args.allowRemote) {
+    console.error(`refusing to run against remote host ${host}: pass --allow-remote for non-local targets you control`);
+    return 2;
+  }
   const runToken = `run-${Date.now().toString(36)}`;
   const log = (line) => console.log(line);
 
