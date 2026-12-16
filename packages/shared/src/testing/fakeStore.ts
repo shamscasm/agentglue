@@ -37,7 +37,7 @@ function materialize(row: AgentRow): Agent {
 
 // In-memory Store implementing the exact contract semantics in store.ts.
 // Used by MCP tests, wake tests, the dashboard mock server and the example harness.
-export function createFakeStore(hooks?: StoreHooks): Store {
+export function createFakeStore(hooks?: StoreHooks): Store & import("../store.js").StoreLeases {
   const workspaces = new Map<string, WorkspaceRow>();
   const agents = new Map<string, AgentRow>();
   const threads = new Map<string, Thread>();
@@ -46,6 +46,8 @@ export function createFakeStore(hooks?: StoreHooks): Store {
   const taskEvents = new Map<string, TaskEvent>();
   const activity = new Map<string, ActivityEntry>();
   const outbox = new Map<string, OutboxRow>();
+  const leaseState = new Map<string, { id: string; until: string; generation: number }>();
+  const generationState = new Map<string, number>();
   const questions = new Map<string, HumanQuestion>();
   let clock = 0;
   const msgSeq = new Map<string, number>();
@@ -85,7 +87,7 @@ export function createFakeStore(hooks?: StoreHooks): Store {
     await hooks?.onEvent?.(event);
   }
 
-  const store: Store = {
+  const store: Store & import("../store.js").StoreLeases = {
     async createWorkspace(input) {
       const workspace: WorkspaceRow = {
         id: newId("ws"),
@@ -372,6 +374,44 @@ export function createFakeStore(hooks?: StoreHooks): Store {
       return afterCursor(all, opts?.cursor).slice(0, clampLimit(opts?.limit, 100));
     },
 
+    // Lease primitives mirroring the D1 store semantics for dispatcher tests.
+    async getOutboxRow(id: string) {
+      return outbox.get(id) ?? null;
+    },
+    async claimOutboxLease(id: string, leaseId: string, leaseUntil: string, now: string) {
+      const row = outbox.get(id);
+      if (!row || row.status !== "pending" || row.nextAttemptAt > now) return null;
+      const lease = leaseState.get(id);
+      if (lease?.until && lease.until > now) return null;
+      row.attempts += 1;
+      leaseState.set(id, { id: leaseId, until: leaseUntil, generation: generationState.get(id) ?? 1 });
+      return row;
+    },
+    async settleOutboxSuccess(id: string, leaseId: string, now: string) {
+      const row = outbox.get(id);
+      const lease = leaseState.get(id);
+      if (!row || !lease || lease.id !== leaseId) return "lost" as const;
+      if ((generationState.get(id) ?? 1) === lease.generation) {
+        row.status = "delivered";
+        row.deliveredAt = now;
+        leaseState.delete(id);
+        return "delivered" as const;
+      }
+      row.nextAttemptAt = now;
+      leaseState.delete(id);
+      return "followup" as const;
+    },
+    async settleOutboxFailure(id: string, leaseId: string, patch: { status: "pending" | "failed" | "skipped"; lastError: string; nextAttemptAt?: string }) {
+      const row = outbox.get(id);
+      const lease = leaseState.get(id);
+      if (!row || !lease || lease.id !== leaseId) return false;
+      row.status = patch.status;
+      row.lastError = patch.lastError;
+      if (patch.nextAttemptAt) row.nextAttemptAt = patch.nextAttemptAt;
+      leaseState.delete(id);
+      return true;
+    },
+
     async claimTask(taskId, agentId) {
       const task = tasks.get(taskId);
       if (!task || task.status !== "open" || task.claimedBy !== null) return null;
@@ -437,7 +477,10 @@ export function createFakeStore(hooks?: StoreHooks): Store {
 
     async enqueueWake(input) {
       for (const existing of outbox.values()) {
-        if (existing.agentId === input.agentId && existing.status === "pending") return existing;
+        if (existing.agentId === input.agentId && existing.status === "pending") {
+          generationState.set(existing.id, (generationState.get(existing.id) ?? 1) + 1);
+          return existing;
+        }
       }
       const row: OutboxRow = {
         id: newId("ob"),
@@ -453,6 +496,7 @@ export function createFakeStore(hooks?: StoreHooks): Store {
         deliveredAt: null,
       };
       outbox.set(row.id, row);
+      generationState.set(row.id, 1);
       return row;
     },
 

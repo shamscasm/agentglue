@@ -11,7 +11,7 @@ Legend: DONE = implemented and locally verified, WIP = in progress, BLOCKED = ex
 | 00 Baseline | DONE | golden path 0.3s local vs test worker, self-cleanup confirmed; production and unknown remote hosts refused (harness exits 2); wrangler.test.toml isolated config; v1 fixture seeds through real routes |
 | 01 Evidence | DONE | 203/203 tests, typecheck clean; smoke pass live on test worker: backfill of 2 legacy identities without recreation, no verified capability inherited, tools/list does not move last_seen, echo probe confirmed exactly once over real MCP (start/sent/echo/confirm, 3 receipts), wrong actor/marker/replay all rejected; harness golden path passes 0.2s |
 | 02 Return path | DONE | 209/209 tests; live on test worker: assignment item exactly once, completion return exactly once (pull + v1 mirror), strict claim rejects wrong claimant, pull never consumes, keyset pagination lossless, work items survive real worker restart (D1 proof) |
-| 03 Delivery | PENDING | |
+| 03 Delivery | DONE | 217/217 tests; lease fencing proven: 50 concurrent dispatchers exactly one send, parallel cron+inline exactly one, crashed worker lease expiry recovered by cron, mid-send generation bump yields exactly one followup, 501 rows drain across bounded ticks, event deliveries lease-fenced with expiry stop; golden path passes live |
 | 03A Automatic transport | PENDING | |
 | 04 No-key onboarding | PENDING | |
 | 04A Cloud accounts | PENDING | |
@@ -67,3 +67,10 @@ Tracking rows for these appear inside tickets 03 through 09 rather than as separ
 - evidence: strict claim in one conditional query (assigned_to null or claimant, both stores); complete_task enqueues result item winner-only plus one legacy mirror message; self-completion returns nothing; duplicate enqueue loses the dedupe race; ack phases record once; pull re-reads identically after fetch
 - files: migrations/0005_delivery.sql, src/work/{store,commands}.ts, pull_work + ack_work in v2tools, strict claim in d1Store + fakeStore, test/work.test.ts
 - risks: mirror posting is sequential after the winning insert rather than one batch; a crash between them loses the mirror but never the durable item, mirror is a courtesy copy. Full batch atomicity comes with the 0009 transition log work.
+
+### ticket 03, 15 Dec 2026
+- commands: vitest 217/217, dispatch-leases.test.ts concurrency proofs
+- evidence: conditional lease claim in both stores (attempts increment at claim per plan SQL); settle fenced by lease id; dead letter after 5 tries with reason; jittered backoff 30s/2m/10m/1h; transport timeout 10s marked ambiguous; Retry-After respected in event delivery; expired subscriptions stop delivery; primary-key reads replace far-future scans in both paths; cron bounded at 40 rows per invocation under free-tier subrequest limits
+- files: src/wake/dispatcher.ts rewrite, src/wake/leases.ts, StoreLeases additive interface in shared, events/{model,store,deliver}.ts lease treatment, test/dispatch-leases.test.ts
+- test updates: backoff walk test now advances time honestly (the new due-aware lease correctly refuses early redispatch); attempts counter reflects claim-time semantics
+- risks: wake retry after ambiguous timeout can cost one extra wake on paid platforms; mitigated by server-side work dedupe and documented in decisions

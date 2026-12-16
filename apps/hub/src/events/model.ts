@@ -44,8 +44,14 @@ export interface EventStore {
   deleteSubscription(id: string): Promise<void>;
   listSubscriptionsForAgent(agentId: string): Promise<EventSubscription[]>;
   enqueueDelivery(delivery: EventDelivery): Promise<void>;
+  getDelivery(id: string): Promise<EventDelivery | null>;
   dueDeliveries(nowIso: string, limit: number): Promise<EventDelivery[]>;
   markDelivery(id: string, patch: Partial<Pick<EventDelivery, "status" | "attempts" | "nextRetryAt" | "lastError" | "deliveredAt">>): Promise<void>;
+  // Lease primitives (ticket 03): exactly one claimant wins a delivery, every
+  // finalize is fenced by the lease id, and a crashed worker's lease expires
+  // so cron can reclaim the row.
+  claimDeliveryLease(id: string, leaseId: string, leaseUntil: string, now: string): Promise<EventDelivery | null>;
+  settleDelivery(id: string, leaseId: string, patch: { status: "delivered" | "pending" | "failed"; lastError: string | null; nextRetryAt?: string; deliveredAt?: string }): Promise<boolean>;
 }
 
 export interface EventDefinition {

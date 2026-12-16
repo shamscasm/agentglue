@@ -186,53 +186,127 @@ export async function fanOutEvent(
   return created;
 }
 
-export async function attemptDelivery(store: EventStore, sub: EventSubscription, delivery: EventDelivery): Promise<"delivered" | "retrying" | "failed"> {
+const DELIVERY_LEASE_MS = 30_000;
+const FLUSH_BATCH = 40;
+
+function newDeliveryLeaseId(): string {
+  return `lease_${crypto.randomUUID().replace(/-/g, "")}`;
+}
+
+function respectRetryAfter(current: string | null): string | null {
+  return current;
+}
+
+// Attempt one leased delivery. The caller owns the lease; every writeback is
+// fenced by it, so a parallel cron or inline path can never double-post the
+// same event or overwrite this outcome.
+export async function attemptDelivery(store: EventStore, sub: EventSubscription, delivery: EventDelivery, leaseId: string): Promise<"delivered" | "retrying" | "failed"> {
+  // Expired subscriptions stop delivery entirely. The owner sees the gap in
+  // the events view; nothing further is sent to a callback the client let
+  // lapse.
+  if (sub.refreshBefore < nowIso()) {
+    await store.settleDelivery(delivery.id, leaseId, { status: "failed", lastError: "subscription expired" });
+    return "failed";
+  }
+
   const event = JSON.parse(delivery.eventJson) as { eventId: string };
   let result: SignedPostResult;
+  let retryAfterSeconds: number | null = null;
   try {
-    result = await signedPost(sub, event.eventId, delivery.eventJson);
+    const response = await signedPostWithResponse(sub, event.eventId, delivery.eventJson);
+    result = response.result;
+    retryAfterSeconds = response.retryAfterSeconds;
   } catch (err) {
     result = { ok: false, status: 0, body: err instanceof Error ? err.message : String(err) };
   }
 
-  const attempts = delivery.attempts + 1;
   if (result.ok) {
-    await store.markDelivery(delivery.id, { status: "delivered", attempts, deliveredAt: nowIso(), lastError: null });
+    await store.settleDelivery(delivery.id, leaseId, { status: "delivered", lastError: null, deliveredAt: nowIso() });
     return "delivered";
   }
 
   // 4xx means the receiver is telling us not to retry as-is. 429 and 5xx and
   // network failures retry through the backoff table.
   const permanent = result.status >= 400 && result.status < 500 && result.status !== 429;
-  if (permanent || attempts >= DELIVERY_MAX_ATTEMPTS) {
-    const error = `delivery failed permanently (${result.status}): ${result.body.slice(0, 200)}`;
-    await store.markDelivery(delivery.id, { status: "failed", attempts, lastError: error });
+  if (permanent || delivery.attempts >= DELIVERY_MAX_ATTEMPTS) {
+    const error = `dead letter: delivery failed permanently (${result.status}): ${result.body.slice(0, 160)}`;
+    await store.settleDelivery(delivery.id, leaseId, { status: "failed", lastError: error });
     return "failed";
   }
 
-  const delay = DELIVERY_RETRY_DELAYS_MS[Math.min(attempts - 1, DELIVERY_RETRY_DELAYS_MS.length - 1)]!;
-  await store.markDelivery(delivery.id, {
-    attempts,
+  const baseDelay = DELIVERY_RETRY_DELAYS_MS[Math.min(delivery.attempts - 1, DELIVERY_RETRY_DELAYS_MS.length - 1)]!;
+  // Respect Retry-After when the receiver asks for a longer wait.
+  const delay = retryAfterSeconds !== null ? Math.max(baseDelay, retryAfterSeconds * 1000) : baseDelay;
+  await store.settleDelivery(delivery.id, leaseId, {
+    status: "pending",
     nextRetryAt: new Date(Date.now() + delay).toISOString(),
-    lastError: `delivery attempt ${attempts} failed (${result.status})`.slice(0, 200),
+    lastError: `delivery attempt ${delivery.attempts} failed (${result.status})`.slice(0, 200),
   });
   return "retrying";
 }
 
-// Cron sweep: retry everything due. Subscriptions are fetched per delivery;
-// a missing subscription means the user unsubscribed and the row is terminal.
+interface SignedPostResponse {
+  result: SignedPostResult;
+  retryAfterSeconds: number | null;
+}
+
+async function signedPostWithResponse(sub: { id: string; callbackUrl: string; secret: string }, webhookId: string, body: string): Promise<SignedPostResponse> {
+  const timestamp = Math.floor(Date.now() / 1000);
+  const signature = await signRequest(sub.secret, webhookId, timestamp, body);
+  const response = await fetch(sub.callbackUrl, {
+    method: "POST",
+    redirect: "manual",
+    signal: AbortSignal.timeout(10_000),
+    headers: {
+      "Content-Type": "application/json",
+      "webhook-id": webhookId,
+      "webhook-timestamp": String(timestamp),
+      "webhook-signature": signature,
+      "X-MCP-Subscription-Id": sub.id,
+    },
+    body,
+  });
+  const text = await response.text().catch(() => "");
+  const retryAfter = response.headers.get("retry-after");
+  const retryAfterSeconds = retryAfter && /^\d+$/.test(retryAfter) ? Math.min(Number(retryAfter), 3600) : null;
+  return { result: { ok: response.ok, status: response.status, body: text.slice(0, 2000) }, retryAfterSeconds };
+}
+
+// Claim and attempt one delivery under a fresh lease. Returns null when the
+// row is not claimable (leased, terminal, or not due).
+export async function claimAndAttempt(store: EventStore, deliveryId: string): Promise<"delivered" | "retrying" | "failed" | null> {
+  // primary-key read, never a far-future scan
+  const row = await store.getDelivery(deliveryId);
+  if (!row || row.status !== "pending") return null;
+  return claimRowAndAttempt(store, row);
+}
+
+async function claimRowAndAttempt(store: EventStore, row: EventDelivery): Promise<"delivered" | "retrying" | "failed" | null> {
+  const leaseId = newDeliveryLeaseId();
+  const leaseUntil = new Date(Date.now() + DELIVERY_LEASE_MS).toISOString();
+  const claimed = await store.claimDeliveryLease(row.id, leaseId, leaseUntil, nowIso());
+  if (!claimed) return null;
+  const sub = await store.getSubscription(row.subscriptionId);
+  if (!sub) {
+    await store.settleDelivery(row.id, leaseId, { status: "failed", lastError: "subscription removed" });
+    return "failed";
+  }
+  return attemptDelivery(store, sub, claimed, leaseId);
+}
+
+// Cron sweep: bounded batch, leases on every row. Rows leased by a live
+// worker fail their claim and cost nothing; rows leased by a dead worker
+// have expired leases and are reclaimed here.
 export async function flushEventDeliveries(store: EventStore): Promise<{ delivered: number; retrying: number; failed: number }> {
-  const due = await store.dueDeliveries(nowIso(), 100);
+  const due = await store.dueDeliveries(nowIso(), FLUSH_BATCH);
   const tally = { delivered: 0, retrying: 0, failed: 0 };
   for (const delivery of due) {
-    const sub = await store.getSubscription(delivery.subscriptionId);
-    if (!sub) {
-      await store.markDelivery(delivery.id, { status: "failed", lastError: "subscription removed" });
-      tally.failed += 1;
-      continue;
+    try {
+      const outcome = await claimRowAndAttempt(store, delivery);
+      if (outcome) tally[outcome] += 1;
+    } catch {
+      // a crashing row must not stop the flush
     }
-    const outcome = await attemptDelivery(store, sub, delivery);
-    tally[outcome] += 1;
   }
   return tally;
 }

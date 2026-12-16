@@ -93,6 +93,38 @@ export function createD1EventStore(db: D1Database): EventStore {
       binds.push(id);
       await db.prepare(`UPDATE event_deliveries SET ${sets.join(", ")} WHERE id = ?`).bind(...binds).run();
     },
+
+    async getDelivery(id) {
+      const row = await db.prepare("SELECT * FROM event_deliveries WHERE id = ?").bind(id).first();
+      return row ? rowToDelivery(row as Record<string, unknown>) : null;
+    },
+
+    async claimDeliveryLease(id, leaseId, leaseUntil, now) {
+      const result = await db
+        .prepare(
+          `UPDATE event_deliveries
+           SET lease_id = ?, lease_until = ?, attempts = attempts + 1
+           WHERE id = ? AND status = 'pending' AND next_retry_at <= ?
+             AND (lease_until IS NULL OR lease_until <= ?)`,
+        )
+        .bind(leaseId, leaseUntil, id, now, now)
+        .run();
+      if (result.meta.changes !== 1) return null;
+      const row = await db.prepare("SELECT * FROM event_deliveries WHERE id = ?").bind(id).first();
+      return row ? rowToDelivery(row as Record<string, unknown>) : null;
+    },
+
+    async settleDelivery(id, leaseId, patch) {
+      const result = await db
+        .prepare(
+          `UPDATE event_deliveries
+           SET status = ?, last_error = ?, next_retry_at = COALESCE(?, next_retry_at), delivered_at = COALESCE(?, delivered_at), lease_id = NULL, lease_until = NULL
+           WHERE id = ? AND lease_id = ?`,
+        )
+        .bind(patch.status, patch.lastError, patch.nextRetryAt ?? null, patch.deliveredAt ?? null, id, leaseId)
+        .run();
+      return result.meta.changes === 1;
+    },
   };
 }
 
@@ -100,6 +132,7 @@ export function createD1EventStore(db: D1Database): EventStore {
 export function createMemoryEventStore(): EventStore {
   const subs = new Map<string, EventSubscription>();
   const deliveries = new Map<string, EventDelivery>();
+  const leases = new Map<string, { id: string; until: string }>();
   return {
     async upsertSubscription(sub) { subs.set(sub.id, { ...sub }); },
     async getSubscription(id) { return subs.get(id) ?? null; },
@@ -115,6 +148,36 @@ export function createMemoryEventStore(): EventStore {
     async markDelivery(id, patch) {
       const existing = deliveries.get(id);
       if (existing) deliveries.set(id, { ...existing, ...patch });
+    },
+
+    async getDelivery(id) {
+      return deliveries.get(id) ?? null;
+    },
+
+    async claimDeliveryLease(id, leaseId, leaseUntil, now) {
+      const existing = deliveries.get(id);
+      if (!existing || existing.status !== "pending" || existing.nextRetryAt > now) return null;
+      const leasedUntil = leases.get(id);
+      if (leasedUntil && leasedUntil.until > now) return null;
+      leases.set(id, { id: leaseId, until: leaseUntil });
+      const updated = { ...existing, attempts: existing.attempts + 1 };
+      deliveries.set(id, updated);
+      return updated;
+    },
+
+    async settleDelivery(id, leaseId, patch) {
+      const existing = deliveries.get(id);
+      const lease = leases.get(id);
+      if (!existing || !lease || lease.id !== leaseId) return false;
+      leases.delete(id);
+      deliveries.set(id, {
+        ...existing,
+        status: patch.status,
+        lastError: patch.lastError,
+        nextRetryAt: patch.nextRetryAt ?? existing.nextRetryAt,
+        deliveredAt: patch.deliveredAt ?? existing.deliveredAt,
+      });
+      return true;
     },
   };
 }

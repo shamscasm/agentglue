@@ -300,7 +300,7 @@ export async function getWorkspaceBySlug(db: D1Database, slug: string): Promise<
   return row ? workspaceFromRow(row) : null;
 }
 
-export function createD1Store(db: D1Database, hooks?: StoreHooks): Store {
+export function createD1Store(db: D1Database, hooks?: StoreHooks): Store & import("@agentglue/shared").StoreLeases {
   async function emit(event: FeedEvent): Promise<void> {
     await hooks?.onEvent?.(event);
   }
@@ -338,7 +338,7 @@ export function createD1Store(db: D1Database, hooks?: StoreHooks): Store {
     return first<QuestionRow>("SELECT * FROM questions WHERE id = ?", [id]);
   }
 
-  const store: Store = {
+  const store: Store & import("@agentglue/shared").StoreLeases = {
     async createWorkspace(input) {
       const workspace: Workspace = {
         id: newId("ws"),
@@ -986,7 +986,13 @@ export function createD1Store(db: D1Database, hooks?: StoreHooks): Store {
          LIMIT 1`,
         [input.agentId],
       );
-      if (existing) return outboxFromRow(existing);
+      if (existing) {
+        // Coalescing onto a pending row: bump the requested generation so a
+        // dispatcher already in flight knows fresh work arrived and the
+        // nudge must go out once more. A nudge is never silently lost.
+        await run("UPDATE outbox SET requested_generation = requested_generation + 1 WHERE id = ?", [existing.id]);
+        return outboxFromRow(existing);
+      }
       const now = nowIso();
       const row: OutboxDbRow = {
         id: newId("ob"),
@@ -1029,6 +1035,58 @@ export function createD1Store(db: D1Database, hooks?: StoreHooks): Store {
       );
       if (!stored) throw new Error("failed to enqueue wake");
       return outboxFromRow(stored);
+    },
+
+    // Lease primitives for the ticket 03 dispatcher. Additive hub methods,
+    // not part of the frozen v1 Store interface. Every finalize is fenced by
+    // the lease id, so a worker that loses its lease (crash, timeout, slow
+    // retry) can never overwrite a newer owner's outcome.
+    async getOutboxRow(id: string) {
+      const row = await first<OutboxDbRow>("SELECT * FROM outbox WHERE id = ?", [id]);
+      return row ? outboxFromRow(row) : null;
+    },
+
+    async claimOutboxLease(id: string, leaseId: string, leaseUntil: string, now: string) {
+      const result = await run(
+        `UPDATE outbox
+         SET lease_id = ?, lease_until = ?, leased_generation = requested_generation, attempts = attempts + 1
+         WHERE id = ? AND status = 'pending' AND next_attempt_at <= ?
+           AND (lease_until IS NULL OR lease_until <= ?)`,
+        [leaseId, leaseUntil, id, now, now],
+      );
+      if (result.meta.changes !== 1) return null;
+      const row = await first<OutboxDbRow>("SELECT * FROM outbox WHERE id = ?", [id]);
+      return row ? outboxFromRow(row) : null;
+    },
+
+    // After a successful send: delivered only when no newer work arrived
+    // during the send (generation unchanged). Otherwise release the row for
+    // exactly one follow-up nudge. Returns what happened.
+    async settleOutboxSuccess(id: string, leaseId: string, now: string): Promise<"delivered" | "followup" | "lost"> {
+      const delivered = await run(
+        `UPDATE outbox
+         SET status = 'delivered', delivered_at = ?, lease_id = NULL, lease_until = NULL
+         WHERE id = ? AND lease_id = ? AND requested_generation = leased_generation`,
+        [now, id, leaseId],
+      );
+      if (delivered.meta.changes === 1) return "delivered";
+      const released = await run(
+        `UPDATE outbox
+         SET lease_id = NULL, lease_until = NULL, leased_generation = NULL, next_attempt_at = ?
+         WHERE id = ? AND lease_id = ? AND status = 'pending'`,
+        [now, id, leaseId],
+      );
+      return released.meta.changes === 1 ? "followup" : "lost";
+    },
+
+    async settleOutboxFailure(id: string, leaseId: string, patch: { status: "pending" | "failed" | "skipped"; lastError: string; nextAttemptAt?: string }): Promise<boolean> {
+      const result = await run(
+        `UPDATE outbox
+         SET status = ?, last_error = ?, next_attempt_at = COALESCE(?, next_attempt_at), lease_id = NULL, lease_until = NULL
+         WHERE id = ? AND lease_id = ?`,
+        [patch.status, patch.lastError, patch.nextAttemptAt ?? null, id, leaseId],
+      );
+      return result.meta.changes === 1;
     },
 
     async dueOutbox(nowIsoValue, limit) {

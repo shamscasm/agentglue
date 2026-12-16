@@ -65,6 +65,12 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+// Force a pending retry row due again, the way the passage of time would.
+// The fake store returns live references, so mutating the row is honest.
+function forceDue(row: { nextAttemptAt: string }): void {
+  row.nextAttemptAt = new Date(Date.now() - 1000).toISOString();
+}
+
 describe("dispatchOne", () => {
   it("delivers a row and marks it delivered", async () => {
     const { store, workspace, agent } = await setup(hookWake);
@@ -97,8 +103,9 @@ describe("dispatchOne", () => {
     expect(after!.attempts).toBe(1);
     expect(after!.lastError).toContain("500");
     const nextMs = new Date(after!.nextAttemptAt).getTime() - before;
-    expect(nextMs).toBeGreaterThanOrEqual(30_000);
-    expect(nextMs).toBeLessThan(35_000);
+    // jittered +/- 10% around the nominal 30s
+    expect(nextMs).toBeGreaterThanOrEqual(27_000);
+    expect(nextMs).toBeLessThan(38_000);
     const wakes = publishedWakeEvents(published);
     expect(wakes[0]!.data.status).toBe("pending");
     expect(wakes[0]!.data.error).toContain("500");
@@ -114,7 +121,8 @@ describe("dispatchOne", () => {
 
     const [after] = await store.listOutbox(workspace.id);
     expect(after!.status).toBe("failed");
-    expect(after!.attempts).toBe(0);
+    // attempts increments at claim time, so the single failed attempt is counted
+    expect(after!.attempts).toBe(1);
     expect(after!.lastError).toContain("401");
   });
 
@@ -125,22 +133,30 @@ describe("dispatchOne", () => {
     const row = await store.enqueueWake({ workspaceId: workspace.id, agentId: agent.id, payload: { reason: "message", summary: "hi" } });
 
     const expectedDelays = [30_000, 120_000, 600_000, 3_600_000];
+    // jitter is +/- 10%, so a delay can land below the nominal figure
     for (let round = 0; round < 4; round += 1) {
+      if (round > 0) {
+        const [pending] = await store.listOutbox(workspace.id);
+        forceDue(pending!);
+      }
       const before = Date.now();
       await dispatchOne(store, env, row.id);
       const [after] = await store.listOutbox(workspace.id);
       expect(after!.status).toBe("pending");
       expect(after!.attempts).toBe(round + 1);
       const nextMs = new Date(after!.nextAttemptAt).getTime() - before;
-      expect(nextMs).toBeGreaterThanOrEqual(expectedDelays[round]!);
-      expect(nextMs).toBeLessThan(expectedDelays[round]! + 5_000);
+      expect(nextMs).toBeGreaterThanOrEqual(expectedDelays[round]! * 0.85);
+      expect(nextMs).toBeLessThan(expectedDelays[round]! * 1.1 + 5_000);
     }
 
-    // the fifth failure is terminal
+    // the fifth failure is terminal; the claim already counted attempt five
+    const [pendingAgain] = await store.listOutbox(workspace.id);
+    forceDue(pendingAgain!);
     await dispatchOne(store, env, row.id);
     const [final] = await store.listOutbox(workspace.id);
     expect(final!.status).toBe("failed");
-    expect(final!.attempts).toBe(4);
+    expect(final!.attempts).toBe(5);
+    expect(final!.lastError).toContain("dead letter");
     expect(calls).toHaveLength(5);
   });
 
@@ -209,7 +225,7 @@ describe("dispatchOne", () => {
 
     const [after] = await store.listOutbox(workspace.id);
     expect(after!.status).toBe("failed");
-    expect(after!.attempts).toBe(0);
+    expect(after!.attempts).toBe(1);
     expect(after!.lastError).toMatch(/apiKey/);
     expect(calls).toHaveLength(0);
   });

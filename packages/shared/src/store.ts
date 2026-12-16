@@ -202,3 +202,14 @@ export interface Store {
   answerQuestion(id: string, answer: string, visibleTo: "all" | "asker"): Promise<HumanQuestion | null>;
   listQuestions(workspaceId: string, opts?: { status?: HumanQuestion["status"] }): Promise<HumanQuestion[]>;
 }
+
+// Additive v2 lease primitives for the ticket 03 dispatcher. This interface
+// is new; the v1 Store contract above is unchanged. Both store
+// implementations implement it. Every finalize is fenced by the lease id so
+// a stale worker can never overwrite a newer owner's outcome.
+export interface StoreLeases {
+  getOutboxRow(id: string): Promise<OutboxRow | null>;
+  claimOutboxLease(id: string, leaseId: string, leaseUntil: string, now: string): Promise<OutboxRow | null>;
+  settleOutboxSuccess(id: string, leaseId: string, now: string): Promise<"delivered" | "followup" | "lost">;
+  settleOutboxFailure(id: string, leaseId: string, patch: { status: "pending" | "failed" | "skipped"; lastError: string; nextAttemptAt?: string }): Promise<boolean>;
+}

@@ -11,7 +11,7 @@ import { createD1EventStore } from "./events/store.js";
 import { createConnectionStore } from "./connections/store.js";
 import { createV2Api } from "./api/v2.js";
 import { createWorkStore } from "./work/store.js";
-import { attemptDelivery, flushEventDeliveries } from "./events/deliver.js";
+import { flushEventDeliveries } from "./events/deliver.js";
 import { WorkspaceFeed } from "./feed/index.js";
 
 // One store per request. The hooks close over the store getter, which is only
@@ -25,12 +25,8 @@ function makeStore(env: Env, waitUntil?: (p: Promise<unknown>) => void): Store {
       dispatch: (outboxId) => dispatchOne(store, env, outboxId),
       eventStore,
       dispatchEvent: async (deliveryId) => {
-        const due = await eventStore.dueDeliveries("9999-12-31T23:59:59.999Z", 500);
-        const delivery = due.find((d) => d.id === deliveryId);
-        if (!delivery) return;
-        const sub = await eventStore.getSubscription(delivery.subscriptionId);
-        if (!sub) return;
-        await attemptDelivery(eventStore, sub, delivery);
+        const { claimAndAttempt } = await import("./events/deliver.js");
+        await claimAndAttempt(eventStore, deliveryId);
       },
       waitUntil,
     }),
