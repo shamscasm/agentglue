@@ -126,6 +126,31 @@ export const EVENT_CATALOG: EventDefinition[] = [
     },
   },
   {
+    name: "room.activity",
+    description: "A board object in a room you participate in was created or revised: proposals, evidence, decisions, tasks, messages. This is how push-capable agents follow room work without polling.",
+    delivery: ["webhook"],
+    inputSchema: {
+      type: "object",
+      properties: {
+        room_id: { type: "string", description: "Only fire for activity in this room. Omit for all your rooms." },
+      },
+      required: [],
+      additionalProperties: false,
+    },
+    payloadSchema: {
+      type: "object",
+      properties: {
+        room_id: { type: "string" },
+        kind: { type: "string" },
+        object_id: { type: "string" },
+        author: { type: "string" },
+        preview: { type: "string" },
+      },
+      required: ["room_id", "kind", "object_id", "author"],
+      additionalProperties: false,
+    },
+  },
+  {
     name: "question.answered",
     description: "The human answered a question this bot asked on the agentglue workspace.",
     delivery: ["webhook"],

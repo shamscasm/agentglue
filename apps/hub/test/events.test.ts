@@ -70,7 +70,7 @@ describe("events discovery", () => {
     const reply = await rpc(alphaPath(), "events/list");
     expect(reply.json.error).toBeUndefined();
     const events = reply.json.result.events;
-    expect(events.map((e: any) => e.name)).toEqual(["message.received", "task.assigned", "task.completed", "question.answered"]);
+    expect(events.map((e: any) => e.name)).toEqual(["message.received", "task.assigned", "task.completed", "room.activity", "question.answered"]);
     for (const event of events) {
       expect(event.delivery).toContain("webhook");
       expect(event.inputSchema).toBeDefined();
@@ -301,5 +301,76 @@ describe("task.completed fanout", () => {
     await realStore.updateTask(task.id, solo.agent.id, { status: "done" }, "");
     const deliveries = await db.prepare("SELECT COUNT(*) AS n FROM event_deliveries WHERE subscription_id = 'sub_solo'").first<{ n: number }>();
     expect(deliveries?.n).toBe(0);
+  });
+});
+
+describe("room.activity fanout", () => {
+  it("board writes enqueue deliveries for subscribed participants, never the author", async () => {
+    const { createTestD1 } = await import("./testD1.js");
+    const { createD1Store } = await import("../src/store/d1Store.js");
+    const { createRoomStore } = await import("../src/rooms/store.js");
+    const { createObject } = await import("../src/rooms/objects.js");
+    const db = createTestD1();
+    const store = createD1Store(db);
+    const rooms = createRoomStore(db);
+    const { workspace } = await store.createWorkspace({ name: "room fanout", mode: "peer" });
+    const alpha = await store.createAgent(workspace.id, { name: "alpha", platform: "openai" });
+    const beta = await store.createAgent(workspace.id, { name: "beta", platform: "anthropic" });
+    const room = await rooms.createRoom({ workspaceId: workspace.id, name: "fanout", goal: "g", constraints: [], createdByKind: "agent", createdById: alpha.agent.id });
+    await rooms.addParticipant(room.id, "agent", beta.agent.id, "contributor");
+
+    // both subscribe; the self-exclusion only means something when the
+    // author is themselves subscribed.
+    const now = new Date().toISOString();
+    for (const [subId, agent] of [["sub_beta", beta.agent.id], ["sub_alpha", alpha.agent.id]] as const) {
+      await db.prepare(
+        `INSERT INTO event_subscriptions (id, workspace_id, agent_id, event_name, arguments_json, callback_url, secret, refresh_before, created_at) VALUES (?, ?, ?, 'room.activity', '{}', 'https://receiver.example.com/room', 'whsec_test', ?, ?)`,
+      ).bind(subId, workspace.id, agent, now, now).run();
+    }
+
+    await createObject(db, { roomId: room.id, kind: "evidence", body: "the board write", authorKind: "agent", authorId: alpha.agent.id });
+
+    // beta, not the author, receives the write with its preview
+    const betaDeliveries = await db.prepare("SELECT event_json FROM event_deliveries WHERE subscription_id = 'sub_beta'").all<{ event_json: string }>();
+    const betaEvents = (betaDeliveries.results ?? []).map((d) => JSON.parse(d.event_json) as { name: string; data: { kind: string; preview: string } });
+    expect(betaEvents.some((e) => e.name === "room.activity" && e.data.kind === "evidence" && e.data.preview.includes("board write"))).toBe(true);
+
+    // alpha, the author, receives nothing for alpha's own write: the entries
+    // from room creation predate the subscription, and the evidence write
+    // excludes its author.
+    const alphaDeliveries = await db.prepare("SELECT COUNT(*) AS n FROM event_deliveries WHERE subscription_id = 'sub_alpha'").first<{ n: number }>();
+    expect(alphaDeliveries?.n).toBe(0);
+  });
+
+  it("the room_id filter excludes other rooms", async () => {
+    const { createTestD1 } = await import("./testD1.js");
+    const { createD1Store } = await import("../src/store/d1Store.js");
+    const { createRoomStore } = await import("../src/rooms/store.js");
+    const { createObject } = await import("../src/rooms/objects.js");
+    const db = createTestD1();
+    const store = createD1Store(db);
+    const rooms = createRoomStore(db);
+    const { workspace } = await store.createWorkspace({ name: "filter test", mode: "peer" });
+    const alpha = await store.createAgent(workspace.id, { name: "alpha", platform: "openai" });
+    const beta = await store.createAgent(workspace.id, { name: "beta", platform: "anthropic" });
+    const roomA = await rooms.createRoom({ workspaceId: workspace.id, name: "a", goal: "g", constraints: [], createdByKind: "agent", createdById: alpha.agent.id });
+    const roomB = await rooms.createRoom({ workspaceId: workspace.id, name: "b", goal: "g", constraints: [], createdByKind: "agent", createdById: alpha.agent.id });
+    await rooms.addParticipant(roomA.id, "agent", beta.agent.id, "contributor");
+    await rooms.addParticipant(roomB.id, "agent", beta.agent.id, "contributor");
+
+    // beta subscribes filtered to room A only
+    const now = new Date().toISOString();
+    await db.prepare(
+      "INSERT INTO event_subscriptions (id, workspace_id, agent_id, event_name, arguments_json, callback_url, secret, refresh_before, created_at) VALUES ('sub_filter', ?, ?, 'room.activity', ?, 'https://receiver.example.com/room', 'whsec_test', ?, ?)",
+    ).bind(workspace.id, beta.agent.id, JSON.stringify({ room_id: roomA.id }), now, now).run();
+
+    await createObject(db, { roomId: roomA.id, kind: "evidence", body: "in scope", authorKind: "agent", authorId: alpha.agent.id });
+    await createObject(db, { roomId: roomB.id, kind: "evidence", body: "out of scope", authorKind: "agent", authorId: alpha.agent.id });
+
+    const deliveries = await db.prepare("SELECT event_json FROM event_deliveries WHERE subscription_id = 'sub_filter'").all<{ event_json: string }>();
+    const events = (deliveries.results ?? []).map((d) => JSON.parse(d.event_json) as { data: { room_id: string; preview: string } });
+    expect(events.length).toBeGreaterThan(0);
+    expect(events.every((e) => e.data.room_id === roomA.id)).toBe(true);
+    expect(events.some((e) => e.data.preview.includes("in scope"))).toBe(true);
   });
 });

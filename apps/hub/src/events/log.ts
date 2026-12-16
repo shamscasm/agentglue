@@ -305,4 +305,39 @@ export async function emitRoomEntryEvent(
     idempotencyKey: `room-entry:${input.entryId}`,
     permissionScope: "room",
   });
+
+  // webhook fanout for push-capable subscribers: participants other than the
+  // author, filtered by room. enqueueing is all that happens here; the cron
+  // flush owns delivery, retries and dead letters, so a slow subscriber can
+  // never stall a board write. reconciliation never reaches this path, so
+  // backfilled history never becomes a webhook flood.
+  try {
+    const participants = await db
+      .prepare("SELECT participant_id FROM room_participants WHERE room_id = ? AND participant_kind = 'agent'")
+      .bind(input.roomId)
+      .all<{ participant_id: string }>();
+    const recipients = (participants.results ?? []).map((p) => p.participant_id).filter((id) => id !== input.authorId);
+    if (recipients.length > 0) {
+      const entry = await db.prepare("SELECT body FROM room_entries WHERE id = ?").bind(input.entryId).first<{ body: string }>();
+      const { fanOutEvent } = await import("./deliver.js");
+      const { createD1EventStore } = await import("./store.js");
+      await fanOutEvent(
+        createD1EventStore(db),
+        recipients,
+        room.workspace_id,
+        "room.activity",
+        {
+          room_id: input.roomId,
+          kind: input.kind,
+          object_id: input.objectId ?? input.entryId,
+          author: input.authorId,
+          preview: (entry?.body ?? "").slice(0, 140),
+        },
+        { argument: "room_id", value: input.roomId },
+      );
+    }
+  } catch {
+    // subscription fanout is best-effort beside the durable log: the entry
+    // and its envelope are already the truth.
+  }
 }
