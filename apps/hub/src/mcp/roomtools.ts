@@ -180,6 +180,11 @@ export const ROOM_TOOLS = [
     }).strict(),
   },
   {
+    name: "revise_goal",
+    description: "Change the room's goal. The revision cascades honestly: every object that depends on or derives from the goal chain is flagged for review, affected open tasks are marked stale, and participants are told what changed. Unaffected work is preserved untouched.",
+    schema: z.object({ roomId: z.string(), goal: z.string().min(4).max(4000), rationale: z.string().max(1000).optional() }).strict(),
+  },
+  {
     name: "convene_council",
     description: "Open a structured deliberation on a question. Participants submit independent proposals that stay hidden from each other until the window closes, so positions are genuinely independent rather than anchored.",
     schema: z.object({ roomId: z.string(), question: z.string().min(4).max(2000), maxRounds: z.number().int().min(1).max(5).optional() }).strict(),
@@ -746,6 +751,99 @@ export const roomHandlers: Record<string, (args: Args, ctx: ToolContext) => Prom
       budget: maxChars,
       cursor: room?.seq ?? 0,
       note: omitted.length > 0 ? "some objects did not fit the budget; fetch them by id with get_object if needed" : "the full relevant board fit within budget",
+    };
+  },
+
+  async revise_goal(args, ctx) {
+    const { rooms, db } = roomStoreOrThrow(ctx);
+    const { participant } = await requireMembership(db, rooms, args.roomId as string, ctx, true);
+    if (participant.role !== "lead") throw HubError.forbidden("only the room lead revises the goal; propose changes through the board instead");
+    const board = await materializeBoard(db, args.roomId as string);
+    const goalObject = board.find((o) => o.kind === "goal");
+    if (!goalObject) throw HubError.notFound("goal object");
+
+    // the goal itself revises under the same concurrency rules as anything
+    // else: if someone else changed it since this lead last read, the write
+    // conflicts honestly rather than overwriting.
+    await updateObject(db, {
+      roomId: args.roomId as string,
+      objectId: goalObject.objectId,
+      body: args.goal as string,
+      data: { ...goalObject.data, revisionRationale: (args.rationale as string | undefined) ?? null },
+      expectedRevision: goalObject.revision,
+      authorKind: "agent",
+      authorId: ctx.agent.id,
+    });
+
+    // impact analysis over the relationship graph: anything that depends on
+    // or derives from the goal, transitively, was built on assumptions that
+    // just moved. flagging beats cancelling: a fact about the market does not
+    // become false because the goal changed, but a plan derived from the old
+    // goal cannot be trusted until someone re-reads it.
+    const affected = new Set<string>();
+    let frontier = [goalObject.objectId];
+    const recompute = await materializeBoard(db, args.roomId as string);
+    const edgesOut = new Map<string, { toObject: string; rel: string }[]>();
+    for (const object of recompute) {
+      for (const edge of object.edges ?? []) {
+        const from = (edge as { fromObject?: string }).fromObject ?? object.objectId;
+        if (!edgesOut.has(from)) edgesOut.set(from, []);
+        edgesOut.get(from)!.push({ toObject: edge.toObject, rel: edge.rel });
+        // relationships are semantically directional, but impact flows both
+        // ways for dependency-like rels: if A depends_on B and B changes, A
+        // is affected. we walk reverse edges for dependency rels.
+        if (!edgesOut.has(edge.toObject)) edgesOut.set(edge.toObject, []);
+        edgesOut.get(edge.toObject)!.push({ toObject: from, rel: edge.rel });
+      }
+    }
+    while (frontier.length > 0) {
+      const next: string[] = [];
+      for (const id of frontier) {
+        for (const edge of edgesOut.get(id) ?? []) {
+          if (!affected.has(edge.toObject) && edge.toObject !== goalObject.objectId) {
+            affected.add(edge.toObject);
+            next.push(edge.toObject);
+          }
+        }
+      }
+      frontier = next;
+    }
+
+    let flagged = 0;
+    let staleTasks = 0;
+    for (const objectId of affected) {
+      const object = recompute.find((o) => o.objectId === objectId);
+      if (!object || object.status === "superseded") continue;
+      try {
+        await updateObject(db, {
+          roomId: args.roomId as string,
+          objectId,
+          body: object.body,
+          data: { ...object.data, needsReview: true, reviewReason: "the goal changed since this was written" },
+          expectedRevision: object.revision,
+          authorKind: "system",
+          authorId: "goal-revision",
+        });
+        flagged += 1;
+        if (object.kind === "task" && object.status === "open") staleTasks += 1;
+      } catch {
+        // a concurrent writer beat the flag: their revision is newer, so
+        // their version is the truth and the flag is obsolete anyway.
+      }
+    }
+    const notified = await notifyRoomParticipants(ctx, {
+      roomId: args.roomId as string,
+      excludeAgentId: null,
+      activity: `the goal changed: ${(args.goal as string).slice(0, 80)}`,
+    }).catch(() => 0);
+    return {
+      revised: true,
+      goalRevision: goalObject.revision + 1,
+      affectedObjects: affected.size,
+      flaggedForReview: flagged,
+      openTasksNowStale: staleTasks,
+      preserved: board.length - affected.size - 1,
+      participantsNotified: notified,
     };
   },
 

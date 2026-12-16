@@ -416,7 +416,7 @@ describe("room collaboration through real MCP", () => {
 
     const task = await callToolRpc(mcpPath, alpha.token, "create_board_object", { roomId, kind: "task", body: "scan competitor pricing" });
     const evidence = await callToolRpc(betaPath, beta.token, "create_board_object", { roomId, kind: "evidence", body: "competitor pricing runs $50-200 per seat" });
-    await callToolRpc(betaPath, beta.token, "link_objects", { roomId, fromObjectId: evidence.payload!.objectId, toObjectId: task.payload!.objectId, rel: "supports" });
+    await callToolRpc(betaPath, beta.token, "link_objects", { roomId, fromObject: evidence.payload!.objectId, toObject: task.payload!.objectId, rel: "supports" });
     // a distant unrelated object that should rank poorly
     await callToolRpc(betaPath, beta.token, "create_board_object", { roomId, kind: "note", body: "unrelated observation about fonts" });
 
@@ -438,6 +438,50 @@ describe("room collaboration through real MCP", () => {
     // text focus pulls word-matching objects forward
     const textFocused = await callToolRpc(betaPath, beta.token, "get_relevant_context", { roomId, focusText: "fonts typography", maxChars: 2000 });
     expect((textFocused.payload!.objects as { body: string }[]).some((o) => o.body.includes("fonts"))).toBe(true);
+  });
+
+  it("goal revision cascades: affected work flagged, unaffected preserved", async () => {
+    const { mcpPath, betaPath, alpha, beta } = await setup();
+    const room = await callToolRpc(mcpPath, alpha.token, "create_room", { name: "living plan", goal: "target canadian dealerships" });
+    const roomId = room.payload!.roomId as string;
+    await callToolRpc(betaPath, beta.token, "join_room", { roomId });
+
+    // build a small dependency structure: task depends on the goal,
+    // evidence supports the task, and one unrelated fact floats free
+    const state = await callToolRpc(mcpPath, alpha.token, "get_room_state", { roomId });
+    const goalObj = (state.payload!.objects as { kind: string; objectId: string }[]).find((o) => o.kind === "goal")!;
+    const task = await callToolRpc(betaPath, beta.token, "create_board_object", { roomId, kind: "task", body: "list dealership contacts" });
+    const evidence = await callToolRpc(betaPath, beta.token, "create_board_object", { roomId, kind: "evidence", body: "dealership crm data" });
+    const link1 = await callToolRpc(betaPath, beta.token, "link_objects", { roomId, fromObject: task.payload!.objectId, toObject: goalObj.objectId, rel: "depends_on" });
+    expect(link1.ok).toBe(true);
+    const link2 = await callToolRpc(betaPath, beta.token, "link_objects", { roomId, fromObject: evidence.payload!.objectId, toObject: task.payload!.objectId, rel: "supports" });
+    expect(link2.ok).toBe(true);
+    const unrelated = await callToolRpc(betaPath, beta.token, "create_board_object", { roomId, kind: "note", body: "the logo should stay blue" });
+
+    // the owner (through the lead here) changes the target market
+    const revised = await callToolRpc(mcpPath, alpha.token, "revise_goal", { roomId, goal: "target marketing agencies instead", rationale: "dealership outreach is too slow" });
+    expect(revised.ok).toBe(true);
+    expect(revised.payload!.goalRevision).toBe(2);
+
+    // the dependency chain is flagged: the task depends on the goal, and
+    // evidence supporting the task is downstream of the change
+    const after = await callToolRpc(mcpPath, alpha.token, "get_room_state", { roomId });
+    const objects = after.payload!.objects as { objectId: string; body: string; data: { needsReview?: boolean } }[];
+    const taskAfter = objects.find((o) => o.objectId === task.payload!.objectId)!;
+    const evidenceAfter = objects.find((o) => o.objectId === evidence.payload!.objectId)!;
+    const unrelatedAfter = objects.find((o) => o.objectId === unrelated.payload!.objectId)!;
+    expect(taskAfter.data.needsReview).toBe(true);
+    expect(evidenceAfter.data.needsReview).toBe(true);
+    // unaffected work is preserved untouched: the unrelated note carries no flag
+    expect(unrelatedAfter.data.needsReview).toBeUndefined();
+
+    // the goal body itself is the new target
+    const goalAfter = objects.find((o) => o.kind === "goal")!;
+    expect((goalAfter as unknown as { body: string }).body).toContain("marketing agencies");
+
+    // non-leads cannot revise the goal
+    const forbidden = await callToolRpc(betaPath, beta.token, "revise_goal", { roomId, goal: "beta's rewrite" });
+    expect(forbidden.ok).toBe(false);
   });
 
   it("cross-workspace isolation: rooms are invisible across tenants", async () => {
