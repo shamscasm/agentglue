@@ -1106,7 +1106,11 @@ export function createD1Store(db: D1Database, hooks?: StoreHooks): Store & impor
       const row = await getTaskRow(taskId);
       if (!row) return null;
       const task = taskFromRow(row);
-      await emit({ type: "task", workspaceId: task.workspaceId, data: task });
+      // the completion transition rides the emitted payload exactly once:
+      // repeated updates after completion never re-fire it, because the
+      // prior state here is the truth of whether anything transitioned.
+      const transitioned = current.status !== "done" && patch.status === "done";
+      await emit({ type: "task", workspaceId: task.workspaceId, data: (transitioned ? { ...task, _transition: "completed" } : task) as typeof task });
       if (patch.status === "done") {
         try {
           const { appendEvent } = await import("../events/log.js");

@@ -70,7 +70,7 @@ describe("events discovery", () => {
     const reply = await rpc(alphaPath(), "events/list");
     expect(reply.json.error).toBeUndefined();
     const events = reply.json.result.events;
-    expect(events.map((e: any) => e.name)).toEqual(["message.received", "task.assigned", "question.answered"]);
+    expect(events.map((e: any) => e.name)).toEqual(["message.received", "task.assigned", "task.completed", "question.answered"]);
     for (const event of events) {
       expect(event.delivery).toContain("webhook");
       expect(event.inputSchema).toBeDefined();
@@ -238,5 +238,68 @@ describe("fanout", () => {
     expect(event.data.thread_id).toBe("thread_1");
     expect(event.eventId).toMatch(/^evt_/);
     expect(event.cursor).toBeNull();
+  });
+});
+
+describe("task.completed fanout", () => {
+  it("delegation completion enqueues a delivery for the creator exactly once", async () => {
+    // real D1 wiring with production-style hooks, because the transition
+    // marker is set inside the store's mutation path.
+    const { createTestD1 } = await import("./testD1.js");
+    const { createD1Store } = await import("../src/store/d1Store.js");
+    const { createD1EventStore } = await import("../src/events/store.js");
+    const { createHubHooks } = await import("../src/lib/hooks.js");
+    const db = createTestD1();
+    const d1Events = createD1EventStore(db);
+    let realStore!: ReturnType<typeof createD1Store>;
+    const hooks = createHubHooks(() => realStore, {} as never, { eventStore: d1Events });
+    realStore = createD1Store(db, hooks);
+    const { workspace } = await realStore.createWorkspace({ name: "completion test", mode: "peer" });
+    const creator = await realStore.createAgent(workspace.id, { name: "creator", platform: "openai" });
+    const worker = await realStore.createAgent(workspace.id, { name: "worker", platform: "anthropic" });
+
+    // creator subscribes to completion events
+    const now = new Date().toISOString();
+    await db.prepare(
+      "INSERT INTO event_subscriptions (id, workspace_id, agent_id, event_name, arguments_json, callback_url, secret, refresh_before, created_at) VALUES ('sub_comp', ?, ?, 'task.completed', '{}', 'https://receiver.example.com/done', 'whsec_test', ?, ?)",
+    ).bind(workspace.id, creator.agent.id, now, now).run();
+
+    // creator delegates, worker completes
+    const task = await realStore.createTask({ workspaceId: workspace.id, title: "delegated work", brief: "b", createdBy: creator.agent.id, assignedTo: worker.agent.id });
+    await realStore.updateTask(task.id, worker.agent.id, { status: "done" }, "");
+
+    const deliveries = await db.prepare("SELECT event_json FROM event_deliveries WHERE subscription_id = 'sub_comp'").all<{ event_json: string }>();
+    expect(deliveries.results ?? []).toHaveLength(1);
+    const event = JSON.parse((deliveries.results ?? [])[0]!.event_json) as { name: string; data: { task_id: string; completed_by: string } };
+    expect(event.name).toBe("task.completed");
+    expect(event.data.task_id).toBe(task.id);
+    expect(event.data.completed_by).toBe(worker.agent.id);
+
+    // a result edit after completion does not re-fire
+    await realStore.updateTask(task.id, worker.agent.id, { result: "polished" }, "");
+    const after = await db.prepare("SELECT COUNT(*) AS n FROM event_deliveries WHERE subscription_id = 'sub_comp'").first<{ n: number }>();
+    expect(after?.n).toBe(1);
+  });
+
+  it("self-completed tasks do not fan out", async () => {
+    const { createTestD1 } = await import("./testD1.js");
+    const { createD1Store } = await import("../src/store/d1Store.js");
+    const { createD1EventStore } = await import("../src/events/store.js");
+    const { createHubHooks } = await import("../src/lib/hooks.js");
+    const db = createTestD1();
+    const d1Events = createD1EventStore(db);
+    let realStore!: ReturnType<typeof createD1Store>;
+    const hooks = createHubHooks(() => realStore, {} as never, { eventStore: d1Events });
+    realStore = createD1Store(db, hooks);
+    const { workspace } = await realStore.createWorkspace({ name: "self test", mode: "peer" });
+    const solo = await realStore.createAgent(workspace.id, { name: "solo", platform: "openai" });
+    const now = new Date().toISOString();
+    await db.prepare(
+      "INSERT INTO event_subscriptions (id, workspace_id, agent_id, event_name, arguments_json, callback_url, secret, refresh_before, created_at) VALUES ('sub_solo', ?, ?, 'task.completed', '{}', 'https://receiver.example.com/done', 'whsec_test', ?, ?)",
+    ).bind(workspace.id, solo.agent.id, now, now).run();
+    const task = await realStore.createTask({ workspaceId: workspace.id, title: "own work", brief: "b", createdBy: solo.agent.id, assignedTo: solo.agent.id });
+    await realStore.updateTask(task.id, solo.agent.id, { status: "done" }, "");
+    const deliveries = await db.prepare("SELECT COUNT(*) AS n FROM event_deliveries WHERE subscription_id = 'sub_solo'").first<{ n: number }>();
+    expect(deliveries?.n).toBe(0);
   });
 });

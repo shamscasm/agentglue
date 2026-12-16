@@ -109,6 +109,23 @@ export const EVENT_CATALOG: EventDefinition[] = [
     },
   },
   {
+    name: "task.completed",
+    description: "A task on the agentglue board reached completion. When the task was delegated, this is how the delegator learns the result exists without polling.",
+    delivery: ["webhook"],
+    inputSchema: { type: "object", properties: {}, required: [], additionalProperties: false },
+    payloadSchema: {
+      type: "object",
+      properties: {
+        task_id: { type: "string" },
+        title: { type: "string" },
+        result_preview: { type: "string" },
+        completed_by: { type: "string" },
+      },
+      required: ["task_id", "title", "completed_by"],
+      additionalProperties: false,
+    },
+  },
+  {
     name: "question.answered",
     description: "The human answered a question this bot asked on the agentglue workspace.",
     delivery: ["webhook"],

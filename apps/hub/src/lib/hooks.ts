@@ -61,7 +61,7 @@ export function createHubHooks(getStore: () => Store, env: Env, opts: HubHooksOp
     }
   }
 
-  async function fanout(agentIds: string[], eventName: "message.received" | "task.assigned" | "question.answered", data: Record<string, unknown>, filterKey?: { argument: string; value: string }): Promise<void> {
+  async function fanout(agentIds: string[], eventName: "message.received" | "task.assigned" | "question.answered" | "task.completed", data: Record<string, unknown>, filterKey?: { argument: string; value: string }): Promise<void> {
     if (!opts.eventStore) return;
     const workspaceId = (data._workspaceId as string) ?? "";
     const clean = { ...data };
@@ -141,6 +141,23 @@ export function createHubHooks(getStore: () => Store, env: Env, opts: HubHooksOp
             priority: task.priority,
             status: task.status,
           });
+        }
+        // completion closes the delegation loop: the creator learns the
+        // result exists through the same webhook channel the assignment
+        // arrived on. the transition marker is set exactly once by the
+        // store, so result edits after completion never re-notify.
+        const transition = (task as { _transition?: string })._transition;
+        if (transition === "completed" && task.createdBy) {
+          const creator = await getStore().getAgent(task.createdBy);
+          if (creator && creator.id !== task.assignedTo) {
+            await fanout([creator.id], "task.completed", {
+              _workspaceId: event.workspaceId,
+              task_id: task.id,
+              title: task.title,
+              result_preview: typeof task.result === "string" ? task.result.slice(0, 140) : "",
+              completed_by: task.assignedTo ?? "unknown",
+            });
+          }
         }
       } else if (event.type === "question") {
         const q = event.data;
