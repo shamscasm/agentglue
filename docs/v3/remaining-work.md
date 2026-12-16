@@ -90,7 +90,7 @@ not a hook failure. Nothing to fix.
 - [x] Always-on coordinator, first rules: unclaimed work surfacing,
       stalled-assignment nudges targeted to assignees, council window
       completion notices, all idempotent through object markers. 3/3
-      sweep tests. Deadline alarms and dependency unblocking remain open.
+      sweep tests, now including deadline alarms and dependency unblocking.
 - [x] Living plans: revision cascade, selective invalidation, and
       cancellation of stale in-flight execution with reasons. Respawn is
       deliberately manual (documented choice against automatic restarts).
