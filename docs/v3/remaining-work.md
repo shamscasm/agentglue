@@ -45,6 +45,26 @@ not a hook failure. Nothing to fix.
       are wired. Remaining: delivery-worker consumption beyond sockets,
       backpressure tuning, MCP exposure of replay.
 
+### Connection security verification (December 16, PR #5 merged)
+
+Evidence matrix for the connection and deletion audit:
+
+| Requirement | Evidence | Surface |
+|---|---|---|
+| Deletion persists after refresh | roster empty after reload | lifecycle harness 17/17 |
+| Connector OAuth loop | consent, code, token, whoami, verified install | security harness 18/18 + consent 8/8 |
+| Cross-workspace isolation | B sees nothing, token cannot reach B | security harness |
+| Disconnect/reconnect | token dies instantly, same identity restored | security harness |
+| Two-agent exchange and delegation | production demo | 24/24 in production |
+| Credentials off screen | DOM scans, clipboard-only copy | security + wizard 27/27 |
+| Actionable failure recovery | invalid_grant, foreign refusal, recovery cards | security + wizard |
+
+Provider limitation, reported not fixed: the final install click inside
+the real ChatGPT or Muse client needs authorized accounts, which do not
+exist here. Everything up to the provider boundary is ours and verified;
+the test IdP is correctly absent in production, so cloud-session browser
+flows verify locally and production verifies through owner-key routes.
+
 ### Incidents fixed in production (December 16)
 
 - Roster tombstones: deletion succeeded server-side but the agent row

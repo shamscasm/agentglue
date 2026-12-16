@@ -129,6 +129,7 @@ const exchanged = await evaluate(`(async () => {
 })()`);
 check("code exchanges for a bearer token", exchanged.status === 200 && Boolean(exchanged.body?.access_token), `status ${exchanged.status}`);
 const token = exchanged.body?.access_token;
+const agentId = exchanged.body?.agent_id ?? exchanged.body?.agentId;
 
 // first real tool call: whoami through the connector token
 const whoami = await evaluate(`(async () => {
@@ -148,6 +149,85 @@ const installs = await evaluate(`(async () => {
   return (await res.json()).installs ?? [];
 })()`);
 check("install reads verified after real tool use", installs.some((i) => i.verified === 1), JSON.stringify(installs).slice(0, 140));
+
+// re-approval through the consent form with the existing agent selected must
+// bind fresh credentials to the same identity rather than minting a duplicate.
+await evaluate(`window.location.href = ${JSON.stringify(consentUrl)}`);
+await sleep(2800);
+await evaluate(`(async () => {
+  const wsSel = document.querySelector("select[name='workspace_id']") ?? document.querySelector("select");
+  if (wsSel) {
+    const opt = [...wsSel.options].find((o) => o.value === ${JSON.stringify(wsA.workspace.id)});
+    if (opt) wsSel.value = opt.value;
+    wsSel.dispatchEvent(new Event("change", { bubbles: true }));
+  }
+  await new Promise((r) => setTimeout(r, 1600));
+  const agentSel = document.querySelector("select[name='existing_agent_id']");
+  if (agentSel) {
+    const mine = [...agentSel.options].find((o) => o.value === ${JSON.stringify(agentId ?? "")});
+    if (mine) {
+      agentSel.value = mine.value;
+      agentSel.dispatchEvent(new Event("change", { bubbles: true }));
+    }
+  }
+})()`);
+const existingVisible = await evaluate(`(() => {
+  const sel = document.querySelector("select[name='existing_agent_id']");
+  if (!sel || sel.offsetParent === null) return { offered: false, selected: "" };
+  return { offered: true, selected: sel.value };
+})()`);
+check("active agent is selectable for re-approval", existingVisible.offered === true && existingVisible.selected === agentId, JSON.stringify(existingVisible).slice(0, 100));
+
+const formFields2 = await evaluate(`(() => {
+  const form = document.querySelector("form");
+  if (!form) return null;
+  const out = {};
+  for (const el of form.elements) {
+    if (el.name) out[el.name] = el.value;
+  }
+  return out;
+})()`);
+if (formFields2) formFields2.existing_agent_id = agentId ?? "";
+let approval2Url = "";
+if (sessionCookie && formFields2) {
+  const approveRes = await fetch(`${BASE}/oauth/authorize/approve`, {
+    method: "POST",
+    headers: { "content-type": "application/x-www-form-urlencoded", cookie: `ag_session=${sessionCookie}` },
+    body: new URLSearchParams(formFields2).toString(),
+    redirect: "manual",
+  });
+  approval2Url = approveRes.headers.get("location") ?? "";
+}
+const code2 = /code=(agc_[a-z0-9]+)/.exec(approval2Url)?.[1];
+const exchanged2 = code2 ? await evaluate(`(async () => {
+  const res = await fetch("/oauth/token", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ grant_type: "authorization_code", code: ${JSON.stringify(code2)}, client_id: ${JSON.stringify(reg.client_id)}, redirect_uri: "https://client.example.com/cb", code_verifier: ${JSON.stringify(verifier)} }),
+  });
+  return { status: res.status, body: await res.json().catch(() => null) };
+})()`) : null;
+check("re-approval exchanges for fresh credentials", exchanged2?.status === 200 && Boolean(exchanged2.body?.access_token), `status ${exchanged2?.status}`);
+check("re-approval binds the same identity", (exchanged2?.body?.agent_id ?? exchanged2?.body?.agentId) === agentId, JSON.stringify({ got: exchanged2?.body?.agent_id, want: agentId }).slice(0, 90));
+
+// the first token must be dead now: re-approval rotated it away
+const rotatedOut = await evaluate(`(async () => {
+  const res = await fetch("/mcp", {
+    method: "POST",
+    headers: { "content-type": "application/json", authorization: "Bearer " + ${JSON.stringify(token)} },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 5, method: "tools/call", params: { name: "whoami", arguments: {} } }),
+  });
+  return { status: res.status };
+})()`);
+check("superseded token dies after re-approval", rotatedOut.status === 401, `status ${rotatedOut.status}`);
+
+// no duplicate agent appeared in the roster
+const rosterCount = await evaluate(`(async () => {
+  const res = await fetch("/api/workspaces/${wsA.workspace.id}/agents", { credentials: "include" });
+  const agents = await res.json();
+  return agents.length;
+})()`);
+check("re-approval never mints a duplicate", rosterCount === 1, `${rosterCount} agents in the roster, expected exactly the one`);
 
 // cross-workspace isolation: B's install list must not contain A's connector
 const installsB = await evaluate(`(async () => {
@@ -211,7 +291,6 @@ check("approval into a foreign workspace is refused", foreign.status === 403 || 
 // disconnect the agent, then recover through the connector approval itself:
 // the consent page must offer the existing agent and bind fresh credentials
 // to the same identity instead of minting a duplicate.
-const agentId = exchanged.body?.agent_id ?? exchanged.body?.agentId;
 const disconnect = await evaluate(`(async () => {
   const res = await fetch("/api/workspaces/${wsA.workspace.id}/agents/" + ${JSON.stringify(agentId)} + "/disconnect", {
     method: "POST", credentials: "include", headers: { "content-type": "application/json" }, body: "{}",
