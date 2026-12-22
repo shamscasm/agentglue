@@ -251,36 +251,73 @@ export async function deadLetter(
 // This is what upgrades the write-through from best effort to at least once:
 // anything the inline path misses, the sweep catches within a minute.
 export async function reconcileRoomEntries(db: D1Database, limit = 100): Promise<number> {
-  const missing = await db
+  // watermark scan with per-entry indexed probes. the previous shape was an
+  // anti-join over a computed key (idempotency_key = 'room-entry:' || re.id),
+  // which no index can serve: every sweep re-scanned the whole event_log,
+  // every minute, growing quadratically until it consumed the entire daily
+  // row-read budget with zero users. this shape costs one indexed probe per
+  // entry, once per entry, ever. the small overlap re-checks the watermark
+  // edge so a commit landing behind the watermark still gets reconciled.
+  const OVERLAP_ROWS = 10;
+  const state = await db
+    .prepare("SELECT last_rowid FROM sweep_state WHERE name = 'room_entries'")
+    .first<{ last_rowid: number }>();
+  const watermark = state?.last_rowid ?? 0;
+  const scanFrom = Math.max(0, watermark - OVERLAP_ROWS);
+  const rows = await db
     .prepare(
-      `SELECT re.id, re.room_id, re.seq, re.kind, re.author_kind, re.author_id, re.created_at, r.workspace_id
+      `SELECT re.rowid AS rid, re.id, re.room_id, re.seq, re.kind, re.author_kind, re.author_id, re.created_at, r.workspace_id
        FROM room_entries re
        JOIN rooms r ON r.id = re.room_id
-       LEFT JOIN event_log el ON el.workspace_id = r.workspace_id AND el.idempotency_key = 'room-entry:' || re.id
-       WHERE el.event_id IS NULL
-       ORDER BY re.created_at ASC
+       WHERE re.rowid > ?
+       ORDER BY re.rowid ASC
        LIMIT ?`,
     )
-    .bind(limit)
+    .bind(scanFrom, limit)
     .all<{
-      id: string; room_id: string; seq: number; kind: string;
+      rid: number; id: string; room_id: string; seq: number; kind: string;
       author_kind: string; author_id: string; created_at: string; workspace_id: string;
     }>();
   let backfilled = 0;
-  for (const row of missing.results ?? []) {
-    await appendEvent(db, {
-      workspaceId: row.workspace_id,
-      roomId: row.room_id,
-      eventType: "room.entry",
-      actorKind: row.author_kind,
-      actorId: row.author_id,
-      objectId: row.id,
-      objectVersion: row.seq,
-      payload: { kind: row.kind, seq: row.seq, roomEntryId: row.id, backfilled: true },
-      idempotencyKey: `room-entry:${row.id}`,
-      permissionScope: "room",
-    });
-    backfilled += 1;
+  let processedThrough = watermark;
+  for (const row of rows.results ?? []) {
+    // probe by primary key equality: exactly the lookup the unique index on
+    // (workspace_id, idempotency_key) exists for. one row read, not a scan.
+    const existing = await db
+      .prepare("SELECT event_id FROM event_log WHERE workspace_id = ? AND idempotency_key = ?")
+      .bind(row.workspace_id, `room-entry:${row.id}`)
+      .first<{ event_id: string }>();
+    if (!existing) {
+      try {
+        await appendEvent(db, {
+          workspaceId: row.workspace_id,
+          roomId: row.room_id,
+          eventType: "room.entry",
+          actorKind: row.author_kind,
+          actorId: row.author_id,
+          objectId: row.id,
+          objectVersion: row.seq,
+          payload: { kind: row.kind, seq: row.seq, roomEntryId: row.id, backfilled: true },
+          idempotencyKey: `room-entry:${row.id}`,
+          permissionScope: "room",
+        });
+        backfilled += 1;
+      } catch {
+        // stop before the failure so the watermark never skips past an
+        // unreconciled entry; the next sweep retries it.
+        break;
+      }
+    }
+    if (row.rid > processedThrough) processedThrough = row.rid;
+  }
+  if (processedThrough !== watermark || !state) {
+    await db
+      .prepare(
+        `INSERT INTO sweep_state (name, last_rowid, updated_at) VALUES ('room_entries', ?, ?)
+         ON CONFLICT (name) DO UPDATE SET last_rowid = excluded.last_rowid, updated_at = excluded.updated_at`,
+      )
+      .bind(processedThrough, new Date().toISOString())
+      .run();
   }
   return backfilled;
 }

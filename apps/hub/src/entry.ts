@@ -272,6 +272,20 @@ export default {
     return app.fetch(request, env, ctx);
   },
   async scheduled(_event: ScheduledEvent, env: Env, ctx: ExecutionContext) {
+    // throttle gate for backstop sweeps: minute cron granularity is needed
+    // for delivery retries, but sweeps whose correctness does not depend on
+    // cadence run far less often. each gate is a primary-key read plus one
+    // write, which is what keeps the idle cost of the whole worker near zero.
+    const sweepDue = async (name: string, intervalMs: number): Promise<boolean> => {
+      const row = await env.DB.prepare("SELECT last_run_at FROM sweep_state WHERE name = ?").bind(name).first<{ last_run_at: string | null }>();
+      const last = row?.last_run_at ? new Date(row.last_run_at).getTime() : 0;
+      if (Date.now() - last < intervalMs) return false;
+      await env.DB.prepare(
+        `INSERT INTO sweep_state (name, last_run_at, updated_at) VALUES (?, ?, ?)
+         ON CONFLICT (name) DO UPDATE SET last_run_at = excluded.last_run_at, updated_at = excluded.updated_at`,
+      ).bind(name, new Date().toISOString(), new Date().toISOString()).run();
+      return true;
+    };
     const store = makeStore(env, (p) => ctx.waitUntil(p));
     ctx.waitUntil(flushOutbox(store, env, 100));
     ctx.waitUntil(flushEventDeliveries(createD1EventStore(env.DB)));
@@ -284,17 +298,25 @@ export default {
     ctx.waitUntil(createRoutineStore(env.DB, missionStore).fireDue(new Date().toISOString()));
     // analytics retention: events older than the configured window are
     // deleted on every tick. privacy by deletion, not just by omission.
-    const { purgeAnalytics } = await import("./auth/retention.js");
-    ctx.waitUntil(purgeAnalytics(env.DB, env));
+    // the purge deletes rows older than days; running it every minute never
+    // deleted anything the previous minute's run would not have caught.
+    if (await sweepDue("analytics_purge", 60 * 60 * 1000)) {
+      const { purgeAnalytics } = await import("./auth/retention.js");
+      ctx.waitUntil(purgeAnalytics(env.DB, env));
+    }
     const { reconcileRoomEntries } = await import("./events/log.js");
     ctx.waitUntil(reconcileRoomEntries(env.DB).catch(() => 0));
     // the always-on coordinator: deterministic advancement of rooms without
     // anyone watching. unclaimed work surfaces once, stalled assignments
     // nudge their assignee on a bounded interval, complete councils tell
     // their lead. all idempotent through markers on the objects themselves.
-    const { coordinateRooms } = await import("./rooms/coordinator.js");
-    const { createWorkStore } = await import("./work/store.js");
-    ctx.waitUntil(coordinateRooms(env.DB, createWorkStore(env.DB)).catch(() => ({ roomsSwept: 0, unclaimedSurfaced: 0, stalledNudged: 0, councilsAdvanced: 0 })));
+    // the coordinator's thresholds are minutes-to-hours, so a five minute
+    // cadence loses nothing and cuts the board materialization cost by 5x.
+    if (await sweepDue("coordinator", 5 * 60 * 1000)) {
+      const { coordinateRooms } = await import("./rooms/coordinator.js");
+      const { createWorkStore } = await import("./work/store.js");
+      ctx.waitUntil(coordinateRooms(env.DB, createWorkStore(env.DB)).catch(() => ({ roomsSwept: 0, unclaimedSurfaced: 0, stalledNudged: 0, councilsAdvanced: 0 })));
+    }
   },
 };
 
