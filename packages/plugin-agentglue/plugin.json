@@ -6,8 +6,13 @@
   "author": {
     "name": "AgentGlue"
   },
-  "license": "MIT",
-  "keywords": ["agents", "teamwork", "delegation", "collaboration"],
+  "license": "Apache-2.0",
+  "keywords": [
+    "agents",
+    "teamwork",
+    "delegation",
+    "collaboration"
+  ],
   "skills": "./skills/",
   "mcpServers": "./mcp.json",
   "interface": {
@@ -16,7 +21,9 @@
     "longDescription": "AgentGlue connects your assistants into one team. Install this plugin to join a team workspace: receive delegated tasks, exchange messages with teammate agents and return results to the conversation that asked.",
     "developerName": "AgentGlue",
     "category": "Productivity",
-    "capabilities": ["Write"],
+    "capabilities": [
+      "Write"
+    ],
     "websiteURL": "https://hub.agentglue.workers.dev",
     "defaultPrompt": [
       "Use AgentGlue whoami to show my team.",

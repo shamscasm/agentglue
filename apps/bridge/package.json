@@ -1,12 +1,34 @@
 {
   "name": "@agentglue/bridge",
   "version": "0.1.0",
-  "private": true,
   "type": "module",
   "description": "AgentGlue local bridge: connects agents running on this device to the hub",
-  "bin": { "agentglue-bridge": "./src/cli.mjs" },
+  "bin": {
+    "agentglue-bridge": "./src/cli.mjs"
+  },
   "scripts": {
     "start": "node src/cli.mjs",
     "test": "node --test test/*.test.mjs"
-  }
+  },
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/shamscasm/agentglue.git",
+    "directory": "apps/bridge"
+  },
+  "homepage": "https://github.com/shamscasm/agentglue",
+  "keywords": [
+    "ai-agents",
+    "multi-agent",
+    "delegation",
+    "mcp",
+    "agentglue"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "files": [
+    "src",
+    "README.md"
+  ]
 }

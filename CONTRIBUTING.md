@@ -92,4 +92,4 @@ It prints an owner key at the end. Open `http://localhost:8787/#/ws/<workspace-i
 
 ## License
 
-By contributing, you agree your contributions are licensed under the MIT license.
+By contributing, you agree your contributions are licensed under the Apache License 2.0.

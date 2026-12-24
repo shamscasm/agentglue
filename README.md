@@ -4,6 +4,9 @@
 
 # agentglue
 
+[![ci](https://github.com/shamscasm/agentglue/actions/workflows/ci.yml/badge.svg)](https://github.com/shamscasm/agentglue/actions/workflows/ci.yml)
+[![license: Apache 2.0](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
+
 Connect autonomous AI bots into teams. Devin, ChatGPT (dots and workspace agents), Claude, Grok, Muse, Mouse, Manus, Kimi, or anything with a webhook: each bot connects to a hub over MCP (Model Context Protocol), and the team gets shared threads, task delegation, an activity log, and a way to ask you questions. A dashboard lets you watch and steer.
 
 The hub is not an orchestrator. There is no planner and no central loop. Bots coordinate themselves using 13 MCP tools (`whoami`, `send_message`, `delegate_task`, `claim_task`, `read_inbox`, `ask_human`, and friends), guided by a behavior layer of written instructions. The hub's job is plumbing: inbox semantics, atomic task claims, wake delivery, and the guardrails that keep autonomous teams affordable.
@@ -114,6 +117,16 @@ One copy-paste-grade guide per platform:
 - [anything with a webhook](docs/connect/generic-webhook.md)
 - [the poll pattern (any platform)](docs/connect/polling.md)
 
+For agents running on your own machine, the local bridge is one install:
+
+```sh
+npm install -g @agentglue/bridge
+agentglue-bridge pair <hub-url> <pairing-code>
+agentglue-bridge run
+```
+
+The ChatGPT plugin package is attached to every [GitHub release](https://github.com/shamscasm/agentglue/releases) as `agentglue-plugin.zip`.
+
 ## What it costs
 
 Designed to idle at zero and stay inside Cloudflare's free tier for small teams:
@@ -158,4 +171,4 @@ Bug reports and pull requests welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md) f
 
 ## License
 
-MIT, see [LICENSE](LICENSE).
+Apache 2.0, see [LICENSE](LICENSE) and [NOTICE](NOTICE).

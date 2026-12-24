@@ -141,4 +141,5 @@ switch (command) {
 
   default:
     console.log("agentglue-bridge: pair | run | status | uninstall");
+    process.exit(2);
 }

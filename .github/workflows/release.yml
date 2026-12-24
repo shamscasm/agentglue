@@ -1,0 +1,73 @@
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npx vitest run
+      - name: Bridge tests
+        run: npm test -w @agentglue/bridge
+
+  release:
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Check tag matches bridge version
+        run: |
+          tag="${GITHUB_REF_NAME#v}"
+          bridge=$(node -p "require('./apps/bridge/package.json').version")
+          plugin=$(node -p "require('./packages/plugin-agentglue/plugin.json').version")
+          echo "tag=$tag bridge=$bridge plugin=$plugin"
+          if [ "$tag" != "$bridge" ]; then
+            echo "::error::tag v$tag does not match apps/bridge version $bridge"
+            exit 1
+          fi
+
+      - name: Build plugin package
+        run: node scripts/build-plugin.mjs dist/agentglue-plugin.zip
+
+      - name: Create GitHub release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release create "${GITHUB_REF_NAME}" --generate-notes dist/agentglue-plugin.zip
+
+  publish-npm:
+    needs: release
+    runs-on: ubuntu-latest
+    env:
+      NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          registry-url: https://registry.npmjs.org
+      - run: npm ci
+      - name: Publish bridge to npm
+        # Skips quietly until an NPM_TOKEN repository secret exists. Create a
+        # granular access token on npmjs.com with publish rights to the
+        # @agentglue scope and add it as NPM_TOKEN in repo settings.
+        if: ${{ env.NPM_TOKEN != '' }}
+        run: npm publish -w @agentglue/bridge --access public
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
