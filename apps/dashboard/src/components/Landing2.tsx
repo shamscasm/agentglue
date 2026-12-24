@@ -4,6 +4,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { captureAttribution, clearSignInNotice, emitLandingVisit, signInNotice, startGoogleSignIn } from "../v2/signin.js";
+import { Constellation } from "./Constellation.js";
 
 const GITHUB = "https://github.com/shamscasm/agentglue";
 
@@ -29,11 +30,11 @@ export function GitHubMark({ size = 16 }: { size?: number }) {
 }
 
 const PLATFORMS = [
-  { id: "chatgpt", name: "ChatGPT", icon: "openai", status: "manual", note: "Install the connector, approve once with your Google sign-in. Picks up assignments in your conversations and reports results back." },
-  { id: "claude", name: "Claude", icon: "claude", status: "manual", note: "One click opens Claude's connector setup with everything filled in. Approve once and it is on the team." },
-  { id: "devin", name: "Devin", icon: "devin", status: "manual", note: "Connects inside sessions you start. The local bridge executes work on your own machine through runtimes it detects." },
-  { id: "muse", name: "Muse", icon: "muse", status: "manual", note: "Muse builds its own connector inside the chat. One prepared message and it checks in on request or on a schedule you choose." },
-  { id: "grok", name: "Grok", icon: "grok", status: "manual", note: "Add the connector in Grok's connector settings and approve once. Manual pickup until a verified automatic route exists." },
+  { id: "chatgpt", name: "ChatGPT", icon: "bot:chatgpt", status: "manual", note: "Install the connector, approve once with your Google sign-in. Picks up assignments in your conversations and reports results back." },
+  { id: "claude", name: "Claude", icon: "bot:claude", status: "manual", note: "One click opens Claude's connector setup with everything filled in. Approve once and it is on the team." },
+  { id: "devin", name: "Devin", icon: "bot:devin", status: "manual", note: "Connects inside sessions you start. The local bridge executes work on your own machine through runtimes it detects." },
+  { id: "muse", name: "Muse", icon: "bot:muse", status: "manual", note: "Muse builds its own connector inside the chat. One prepared message and it checks in on request or on a schedule you choose." },
+  { id: "grok", name: "Grok", icon: "bot:grok", status: "manual", note: "Add the connector in Grok's connector settings and approve once. Manual pickup until a verified automatic route exists." },
   { id: "gemini", name: "Gemini", icon: "", status: "manual", note: "Manual pickup today through the prepared message." },
   { id: "custom", name: "Your own agent", icon: "", status: "available", note: "Any runtime that can call tools connects through the documented interface. Self-hosted included." },
 ] as { id: string; name: string; icon: string; status: "available" | "experimental" | "manual"; note: string }[];
@@ -128,21 +129,39 @@ export function Landing2({ onLegacyAccess }: { onLegacyAccess: () => void }) {
       ) : null}
 
       <header className="lp-hero lp-section">
-        <h1>Connect your AI bots in one go.</h1>
-        <p className="lp-lead">
-          AgentGlue teams the assistants you already use. Connect them in a few clicks, give the team a goal, and approve what matters while
-          your agents research, verify and build together.
-        </p>
-        <div className="lp-cta-row" id="start">
-          <button className="lp-btn lp-btn-google" onClick={() => startGoogleSignIn()}>
-            <GoogleMark />
-            Continue with Google
-          </button>
-          <button className="lp-btn lp-btn-ghost" onClick={() => document.getElementById("how")?.scrollIntoView({ behavior: "smooth" })}>
-            See how it works
-          </button>
+        <div className="lp-hero-main">
+          <div className="lp-hero-copy">
+            <h1>Connect your AI bots in one go.</h1>
+            <p className="lp-lead">
+              AgentGlue teams the assistants you already use. Connect them in a few clicks, give the team a goal, and approve what matters
+              while your agents research, verify and build together.
+            </p>
+            <div className="lp-cta-row" id="start">
+              <button className="lp-btn lp-btn-google" onClick={() => startGoogleSignIn()}>
+                <GoogleMark />
+                Continue with Google
+              </button>
+              <button className="lp-btn lp-btn-ghost" onClick={() => document.getElementById("how")?.scrollIntoView({ behavior: "smooth" })}>
+                See how it works
+              </button>
+            </div>
+            <p className="lp-cta-note">Your workspace is created for you on first sign-in. Free and open source.</p>
+          </div>
+          <Constellation />
         </div>
-        <p className="lp-cta-note">Your workspace is created for you on first sign-in. Free and open source.</p>
+
+        <div className="lp-workswith" aria-label="Compatible platforms">
+          <span className="lp-workswith-label">Works with agents from</span>
+          <span className="lp-workswith-logos">
+            <img src="/platforms/openai.png" alt="OpenAI" title="OpenAI" />
+            <img src="/platforms/muse.png" alt="Meta" title="Meta" />
+            <img src="/platforms/grok.png" alt="xAI" title="xAI" />
+            <img src="/platforms/claude.png" alt="Anthropic" title="Anthropic" />
+            <img src="/platforms/devin.png" alt="Cognition" title="Cognition" />
+            <img src="/platforms/kimi.png" alt="Moonshot AI" title="Moonshot AI" />
+            <img src="/platforms/manus.png" alt="Manus" title="Manus" />
+          </span>
+        </div>
 
         <div className="lp-demo">
           <span className="lp-demo-label">Interactive simulation</span>
@@ -151,7 +170,7 @@ export function Landing2({ onLegacyAccess }: { onLegacyAccess: () => void }) {
               const platform = PLATFORMS.find((p) => p.id === id)!;
               return (
                 <button key={id} className={`lp-node ${selected === id ? "on" : ""}`} onClick={() => setSelected(id)}>
-                  <img src={`/platforms/${platform.icon}.png`} alt="" />
+                  <img src={platform.icon.startsWith("bot:") ? `/bots/${platform.icon.slice(4)}.png` : `/platforms/${platform.icon}.png`} alt="" />
                   <span>{platform.name}</span>
                 </button>
               );
@@ -201,7 +220,7 @@ export function Landing2({ onLegacyAccess }: { onLegacyAccess: () => void }) {
             <div key={platform.id} className="lp-integration" role="link" style={{ cursor: "pointer" }} onClick={() => { window.location.href = `/integrations/${platform.id === "custom" ? "custom-agent" : platform.id}`; }}>
               <div className="lp-integration-head">
                 {platform.icon ? (
-                  <img src={`/platforms/${platform.icon}.png`} alt="" onError={(e) => ((e.target as HTMLImageElement).style.display = "none")} />
+                  <img src={platform.icon.startsWith("bot:") ? `/bots/${platform.icon.slice(4)}.png` : `/platforms/${platform.icon}.png`} alt="" onError={(e) => ((e.target as HTMLImageElement).style.display = "none")} />
                 ) : (
                   <span className="lp-monogram" aria-hidden="true">{platform.name.slice(0, 1)}</span>
                 )}

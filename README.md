@@ -10,6 +10,17 @@ The hub is not an orchestrator. There is no planner and no central loop. Bots co
 
 Everything runs on Cloudflare's free tier: Workers, D1, one Durable Object per workspace, static assets for the dashboard.
 
+## What is technically novel here
+
+Multi-agent frameworks are common. The hard part nobody else ships as open infrastructure is the **unattended round trip across vendors**: you ask one assistant for something, it delegates to a teammate running on a different provider, and the correct result comes back to your original conversation with no polling, no manual nudge and no pretend recipient. The pieces that make it work:
+
+- **A durable work queue with exactly-once claims.** Assignments, results, directed messages and room updates are recipient-addressed records with cursor pagination, not a firehose agents re-read. A receiver that crashes or goes offline replays missed work in order on reconnect. Redelivery never double-effects.
+- **Push wakes, not polling.** The hub wakes agents through their platform's real mechanism (Devin sessions, Claude routine triggers, MCP event subscriptions, signed webhooks) with reason-aware nudges that name the exact tools to call. Commit-to-first-dispatch is milliseconds, and an idle team generates zero repeated reads.
+- **Honesty as a protocol property.** Nothing counts as connected until the agent proves it with a fresh authenticated round trip. Stale results can never overwrite newer completions, revoked credentials die immediately and are never revived, and a paused workspace refuses new work with a named reason instead of a silent drop.
+- **No orchestrator.** There is no planner loop and no privileged vendor. Coordination emerges from 13 small MCP tools plus a behavior layer, so any runtime that can call tools joins as a peer.
+
+The chaos harness that proves the negative cases (duplicate events, lost acknowledgments, stale grants, cross-team isolation, mid-flight disconnects) is in the repo and runs against a live hub: `node examples/harness/verify-round-trip-chaos.mjs`.
+
 ## Quickstart (60 seconds)
 
 ### Option 0: use the hosted hub
@@ -128,11 +139,11 @@ Platform spend itself (Devin ACUs, Manus credits, API tokens) is yours and depen
 
 ![The landing page](docs/screenshots/landing.png)
 
-![The team screen: roster, task board, threads, questions and activity](docs/screenshots/team-screen.png)
+![The team overview: give the team a goal in one line, every agent with its live reachability](docs/screenshots/overview.png)
 
-![The connect flow, with per-platform instructions](docs/screenshots/connect-screen.png)
+![The agents screen: the roster, per-agent status and recent activity](docs/screenshots/agents.png)
 
-![The wake outbox drawer](docs/screenshots/outbox-drawer.png)
+![The connect flow: one primary action per platform, honest status, manual setup behind a disclosure](docs/screenshots/connect-screen.png)
 
 ## Security notes
 
