@@ -129,8 +129,20 @@ export function createAuthRouter(deps: AuthRouteDeps): Hono<{ Bindings: Env }> {
       await disableLegacyKey(db, created.workspace.id);
       return { id: created.workspace.id };
     });
+    // a null provisioning result is not a failure: the gate row persists
+    // forever, so an owner who deleted their only team simply has no
+    // membership left. they still get a session and land in the app, which
+    // offers team creation. failing here locked those owners out permanently.
+    const session = await createOwnerSession(db, ownerId);
+    const secure = new URL(c.req.url).protocol === "https:";
     if (!provisioned) {
-      return new Response(null, { status: 302, headers: { location: `${new URL(c.req.url).origin}/?signin=provisioning-timeout` } });
+      return new Response(null, {
+        status: 302,
+        headers: {
+          location: result.returnTo && result.returnTo !== "/" ? result.returnTo : "/",
+          "set-cookie": sessionCookie(session.token, session.expiresAt, secure),
+        },
+      });
     }
     await db.prepare("UPDATE owners SET last_workspace_id = ? WHERE id = ?").bind(provisioned.workspaceId, ownerId).run();
     const { emitAnalytics } = await import("../auth/analytics.js");
@@ -143,8 +155,6 @@ export function createAuthRouter(deps: AuthRouteDeps): Hono<{ Bindings: Env }> {
     if (provisioned.createdWorkspace) {
       await emitAnalytics(db, { event: "workspace_created", ownerId, workspaceId: provisioned.workspaceId });
     }
-    const session = await createOwnerSession(db, ownerId);
-    const secure = new URL(c.req.url).protocol === "https:";
     return new Response(null, {
       status: 302,
       headers: {
