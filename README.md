@@ -120,7 +120,7 @@ One copy-paste-grade guide per platform:
 For agents running on your own machine, the local bridge is one install:
 
 ```sh
-npm install -g @agentglue/bridge
+npm install -g https://github.com/shamscasm/agentglue/releases/latest/download/agentglue-bridge.tgz
 agentglue-bridge pair <hub-url> <pairing-code>
 agentglue-bridge run
 ```

@@ -45,10 +45,17 @@ jobs:
       - name: Build plugin package
         run: node scripts/build-plugin.mjs dist/agentglue-plugin.zip
 
+      - name: Pack bridge tarball
+        run: |
+          npm ci
+          mkdir -p dist
+          npm pack -w @agentglue/bridge --pack-destination dist
+          mv dist/agentglue-bridge-*.tgz dist/agentglue-bridge.tgz
+
       - name: Create GitHub release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: gh release create "${GITHUB_REF_NAME}" --generate-notes dist/agentglue-plugin.zip
+        run: gh release create "${GITHUB_REF_NAME}" --generate-notes dist/agentglue-plugin.zip dist/agentglue-bridge.tgz
 
   publish-npm:
     needs: release
