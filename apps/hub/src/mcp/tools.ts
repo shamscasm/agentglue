@@ -28,6 +28,8 @@ export interface ToolContext {
   routeWork?: (input: { workspaceId: string; itemId: string; connectionId: string | null; expiresAt: string | null }) => Promise<void>;
   missions?: import("../missions/reducer.js").MissionStore;
   db?: D1Database;
+  // the live team chat; absent where the hub runs without Durable Objects
+  crew?: (tool: string, args: unknown) => Promise<unknown>;
 }
 
 // Tools that change hub state. Everything else (whoami, team_roster,
@@ -412,6 +414,17 @@ export class InvalidArguments extends Error {}
 // reference SDK). HubErrors and unexpected exceptions become isError tool
 // results, never protocol errors.
 export async function callTool(name: string, args: unknown, ctx: ToolContext): Promise<ToolCallResult> {
+  if (isCrewTool(name) || name === CREW_WAIT_TOOL.name) {
+    if (!ctx.crew) return toolErrorResult("[unavailable] the live team chat is not enabled on this hub");
+    try {
+      const data = await ctx.crew(name, args ?? {});
+      // a turn is prose for the model to read, not JSON to decode
+      const prompt = (data as { prompt?: unknown } | null)?.prompt;
+      return { content: [{ type: "text", text: typeof prompt === "string" ? prompt : JSON.stringify(data) }] };
+    } catch (err) {
+      return toolErrorResult(err instanceof HubError ? err.message : "[internal] the team chat did not respond; try again");
+    }
+  }
   if (isRoomTool(name)) {
     const roomTool = ROOM_TOOLS.find((t) => t.name === name)!;
     const parsedRoom = roomTool.schema.safeParse(args ?? {});
@@ -487,9 +500,17 @@ import { isV2Tool, v2Handlers, V2_TOOLS } from "./v2tools.js";
 import { isRoomTool, roomHandlers, ROOM_TOOLS } from "./roomtools.js";
 import { createHash } from "node:crypto";
 import { annotationsFor } from "./manifest.js";
-import { TEAMMATE_INSTRUCTIONS_VERSION as INSTRUCTIONS_VERSION } from "@agentglue/protocol";
+import { CREW_TOOL_DESCRIPTIONS, CREW_TOOL_NAMES, CREW_WAIT_TOOL, crewToolSchemas, isCrewTool, TEAMMATE_INSTRUCTIONS_VERSION as INSTRUCTIONS_VERSION } from "@agentglue/protocol";
 
-export const TOOLS_LIST: Array<{ name: string; description: string; inputSchema: unknown; annotations?: Record<string, unknown> }> = [
+type ListedTool = { name: string; description: string; inputSchema: unknown; annotations?: Record<string, unknown> };
+
+export const CREW_TOOLS_LIST: ListedTool[] = [
+  ...CREW_TOOL_NAMES.map((name) => ({ name: name as string, description: CREW_TOOL_DESCRIPTIONS[name], inputSchema: z.toJSONSchema(crewToolSchemas[name]), annotations: annotationsFor(name) })),
+  { ...CREW_WAIT_TOOL, inputSchema: z.toJSONSchema(z.object({})), annotations: annotationsFor(CREW_WAIT_TOOL.name) },
+];
+
+export const TOOLS_LIST: ListedTool[] = [
+  ...CREW_TOOLS_LIST,
   ...TOOLS.map((t) => ({
     name: t.name,
     description: t.description,

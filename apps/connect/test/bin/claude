@@ -1,0 +1,24 @@
+#!/usr/bin/env node
+// Stands in for Claude Code: same flags, same stream, no model. The prompt
+// decides what it does.
+import { appendFileSync, readFileSync } from "node:fs";
+import { createInterface } from "node:readline";
+const args = process.argv.slice(2);
+const value = (flag) => (args.includes(flag) ? args[args.indexOf(flag) + 1] : null);
+const config = JSON.parse(readFileSync(value("--mcp-config"), "utf8"));
+appendFileSync(process.env.FAKE_LOG, `${JSON.stringify({ args, auth: config.mcpServers.crew.headers.Authorization })}\n`);
+const session = value("--resume") ?? "sess-1";
+const out = (event) => process.stdout.write(`${JSON.stringify({ session_id: session, ...event })}\n`);
+let turns = 0;
+out({ type: "system", subtype: "init" });
+createInterface({ input: process.stdin }).on("line", (line) => {
+  const prompt = JSON.parse(line).message.content;
+  turns += 1;
+  if (prompt.includes("HANG")) return;
+  if (prompt.includes("CRASH")) { process.stderr.write("boom\n"); process.exit(3); }
+  if (prompt.includes("LIMIT")) return out({ type: "result", subtype: "success", is_error: true, result: "usage limit reached", total_cost_usd: 0 });
+  out({ type: "assistant", message: { content: [{ type: "tool_use", name: "Edit", input: { file_path: "/a/b/index.html" } }] } });
+  out({ type: "stream_event", event: { type: "message_start" } });
+  for (const text of ["turn ", String(turns), " \u00e9t\u00e9"]) out({ type: "stream_event", event: { type: "content_block_delta", delta: { type: "text_delta", text } } });
+  out({ type: "result", subtype: "success", is_error: false, result: `turn ${turns} \u00e9t\u00e9`, total_cost_usd: turns * 0.01 });
+});

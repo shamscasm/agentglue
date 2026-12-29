@@ -71,6 +71,10 @@ The dashboard is a dense operations surface. The marketing rules step aside: no 
 - **Density is the design.** 14px body, 30-38px controls, 44px hit targets. Every region has loading, empty, error and full states.
 - **State is never color alone.** Status pills pair color with words. The connection badge pairs its dot with a label.
 
+### The live team (`src/team/`)
+
+The default screen. Panels are darker than the glass (`.tm-panel`) because people read here for a long time over a bright sky. Messages are journal rows, never bubbles. System events are quiet text in the same column. Apricot appears only when something waits for the owner: a question, an approval, a pause. Presence is always a word beside the dot. Below 860px, chat and board become two tabs.
+
 ## Landing page (Persuade mode)
 
 OpenClaw-format marketing page in the Dusk world: statement hero, scenario cards, numbered steps, platform rows, guardrails, two run paths, close.

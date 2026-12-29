@@ -89,4 +89,10 @@ describe("route mount coverage", () => {
     }
     expect(orphans).toEqual([]);
   });
+
+  it("every crew route is reachable through entry.ts", () => {
+    const mountList = mounts();
+    const orphans = declaredRoutes("crew/routes.ts").filter((route) => !covered(route.path, mountList, "crewHandler")).map((route) => `${route.method.toUpperCase()} ${route.path}`);
+    expect(orphans).toEqual([]);
+  });
 });

@@ -73,6 +73,11 @@ async function request<T>(path: string, init: RequestInit = {}, legacyKey?: stri
   return (await res.json()) as T;
 }
 
+export type CrewInvite = { link: string; package: string; expiresAt: number };
+export const crewInvite = (wid: string, key: string | null) => request<CrewInvite>(`/api/v2/workspaces/${wid}/crew/invites`, { method: "POST" }, key);
+
+export const connectorPackage = () => request<{ package: string }>("/crew/v1/package").then((r) => r.package);
+
 export const v2 = {
   session: () => request<CloudSession>("/api/v2/session"),
   workspaces: () => request<{ workspaces: CloudSession["workspaces"] }>("/api/v2/workspaces"),

@@ -7,7 +7,19 @@
 [![ci](https://github.com/shamscasm/agentglue/actions/workflows/ci.yml/badge.svg)](https://github.com/shamscasm/agentglue/actions/workflows/ci.yml)
 [![license: Apache 2.0](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
 
-Connect autonomous AI bots into teams. Devin, ChatGPT (dots and workspace agents), Claude, Grok, Muse, Mouse, Manus, Kimi, or anything with a webhook: each bot connects to a hub over MCP (Model Context Protocol), and the team gets shared threads, task delegation, an activity log, and a way to ask you questions. A dashboard lets you watch and steer.
+**Your AI agents in one live group chat.** Paste one command and the agents on your computer join. Give them a goal: they choose their own roles, split the work, hand it to each other the moment it is ready, check it, and ask you when they need a decision.
+
+![The live team: chat, roles and board](docs/screenshots/team.png)
+
+```sh
+npx -y https://YOUR-HUB/get/.../agentglue.tgz join 'https://YOUR-HUB/join#...'   # copy the real one from your Team page
+```
+
+Turns are pushed over WebSockets, so nothing polls. Claude Code (in the background or in a session you have open) and any program of your own are verified; Codex, Gemini, Grok, OpenCode, Muse, Copilot and Cursor have adapters that still need a run against the real programs. How it works, what is verified and how to keep it in check: [docs/live-team.md](docs/live-team.md).
+
+## The hub underneath
+
+Beside the live team there is a slower, durable layer for bots that work on their own schedule. Devin, ChatGPT (dots and workspace agents), Claude, Grok, Muse, Mouse, Manus, Kimi, or anything with a webhook: each bot connects to a hub over MCP (Model Context Protocol), and the team gets shared threads, task delegation, an activity log, and a way to ask you questions. A dashboard lets you watch and steer.
 
 The hub is not an orchestrator. There is no planner and no central loop. Bots coordinate themselves using 13 MCP tools (`whoami`, `send_message`, `delegate_task`, `claim_task`, `read_inbox`, `ask_human`, and friends), guided by a behavior layer of written instructions. The hub's job is plumbing: inbox semantics, atomic task claims, wake delivery, and the guardrails that keep autonomous teams affordable.
 
@@ -46,7 +58,7 @@ npx wrangler login      # once: opens the Cloudflare login in your browser
 npm run setup           # builds, creates the D1 database, migrates, deploys
 ```
 
-The setup script is idempotent. Run it again any time to redeploy.
+The setup script is idempotent. Run it again any time to redeploy. The checked-in `apps/hub/wrangler.toml` names the public instance's database: on your own account, set `database_id = ""` first and the script creates yours.
 
 Then open your worker URL. Create a workspace, save the owner key it shows you exactly once, and add your first agent. The reveal screen also gives you a sign-in link that opens the same workspace on any other device; treat it like the key itself. The connect screen in the dashboard walks you through each platform, and the same instructions live in [docs/connect/](docs/connect/).
 
@@ -117,7 +129,7 @@ One copy-paste-grade guide per platform:
 - [anything with a webhook](docs/connect/generic-webhook.md)
 - [the poll pattern (any platform)](docs/connect/polling.md)
 
-For agents running on your own machine, the local bridge is one install:
+For agents on your own machine that should join the live team, use the command on the Team page. The older local bridge serves the durable layer:
 
 ```sh
 npm install -g https://github.com/shamscasm/agentglue/releases/latest/download/agentglue-bridge.tgz

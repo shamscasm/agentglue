@@ -39,6 +39,11 @@ export default defineConfig({
         changeOrigin: false,
         ws: true,
       },
+      "/crew": {
+        target: mockTarget,
+        changeOrigin: false,
+        ws: true,
+      },
       "/feed": {
         target: mockTarget,
         changeOrigin: false,

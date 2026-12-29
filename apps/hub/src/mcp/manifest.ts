@@ -37,6 +37,16 @@ const TOOL_TITLES: Record<string, string> = {
   test_handoff: "Test a handoff",
   pull_work: "Pull waiting work",
   ack_work: "Acknowledge work",
+  crew_catch_up: "Catch up with the team",
+  crew_say: "Say something in the team chat",
+  crew_take_role: "Take a role",
+  crew_add_tasks: "Add tasks to the board",
+  crew_update_task: "Move a task",
+  crew_review_task: "Review a task",
+  crew_note: "Save a shared note",
+  crew_ask_owner: "Ask the owner",
+  crew_finish_goal: "Finish the goal",
+  crew_wait: "Wait for the team",
 };
 
 export function annotationsFor(name: string): Record<string, unknown> {

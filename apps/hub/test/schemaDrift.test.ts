@@ -59,9 +59,24 @@ function sourceFiles(dir: string): string[] {
   return out;
 }
 
-const schema = migrationSchema();
+// The live crew keeps its own tables in the Durable Object's SQLite, declared
+// in code rather than in migrations. Its files are held to that schema, and
+// everything else still may not touch those tables.
+function crewSchema(dir: string): Map<string, Set<string>> {
+  const schema = new Map<string, Set<string>>();
+  for (const file of sourceFiles(dir)) {
+    for (const match of readFileSync(file, "utf8").matchAll(/CREATE TABLE IF NOT EXISTS (\w+) \(([\s\S]*?)\)["`]/g)) {
+      const cols = match[2]!.split(",").map((c) => c.trim().split(/\s+/)[0]!.toLowerCase()).filter((c) => /^[a-z_]+$/.test(c));
+      schema.set(match[1]!, new Set(cols));
+    }
+  }
+  return schema;
+}
+
+const d1Schema = migrationSchema();
 const srcDir = join(dirname(fileURLToPath(import.meta.url)), "../src");
 const files = sourceFiles(srcDir);
+const doSchema = new Map([...d1Schema, ...crewSchema(join(srcDir, "crew"))]);
 
 interface Violation { file: string; statement: string; problem: string }
 
@@ -70,6 +85,7 @@ function scan(): Violation[] {
   for (const file of files) {
     const text = readFileSync(file, "utf8");
     const rel = file.split("/src/")[1] ?? file;
+    const schema = rel.startsWith("crew/") ? doSchema : d1Schema;
 
     // table existence for every write statement with a literal table name
     for (const match of text.matchAll(/(?:INSERT INTO|UPDATE|DELETE FROM)\s+([a-z_][a-z0-9_]*)/g)) {
@@ -129,6 +145,11 @@ function scan(): Violation[] {
 }
 
 describe("schema drift", () => {
+  it("reads the crew schema from code", () => {
+    expect([...doSchema.keys()].filter((t) => t.startsWith("crew_")).length).toBe(8);
+    expect(doSchema.get("crew_turns")!.has("from_seq")).toBe(true);
+  });
+
   it("write-path SQL only references tables and columns the migrations build", () => {
     const violations = scan();
     expect(violations.map((v) => `${v.file}: ${v.problem} in [${v.statement}]`)).toEqual([]);
