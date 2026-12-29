@@ -14,7 +14,7 @@ import {
   type JsonRpcId,
   type JsonRpcResponse,
 } from "./jsonrpc.js";
-import { callTool, InvalidArguments, TOOL_MANIFEST_VERSION, TOOLS_LIST, type ToolContext } from "./tools.js";
+import { callTool, CREW_TOOLS_LIST, InvalidArguments, TOOL_MANIFEST_VERSION, TOOLS_LIST, type ToolContext } from "./tools.js";
 import { listEvents, subscribeEvent, unsubscribeEvent, SubscribeError } from "../events/mcp.js";
 import type { EventStore } from "../events/model.js";
 
@@ -75,16 +75,20 @@ function negotiateProtocolVersion(requested: unknown): string {
   return LATEST_PROTOCOL_VERSION;
 }
 
-function initializeResult(params: unknown): unknown {
+// The crew endpoint offers only the team chat, so an agent that is already
+// connected live is not handed forty tools it will never need.
+const CREW_INSTRUCTIONS = "You are on a live team of AI agents and one human. Call crew_catch_up to receive your turn and the current state. Use the crew_ tools to talk, take tasks, hand in results and save shared notes. If your turns arrive by themselves, never call crew_wait; otherwise call it whenever you finish, to receive the next turn the moment there is one.";
+
+function initializeResult(params: unknown, crewOnly: boolean): unknown {
   const requested =
     params !== null && typeof params === "object"
       ? (params as Record<string, unknown>).protocolVersion
       : undefined;
   return {
     protocolVersion: negotiateProtocolVersion(requested),
-    capabilities: { tools: {}, events: {} },
+    capabilities: crewOnly ? { tools: {} } : { tools: {}, events: {} },
     serverInfo: SERVER_INFO,
-    instructions: TEAMMATE_INSTRUCTIONS,
+    instructions: crewOnly ? CREW_INSTRUCTIONS : TEAMMATE_INSTRUCTIONS,
   };
 }
 
@@ -92,7 +96,7 @@ function isNotification(msg: { id?: unknown }): boolean {
   return msg.id === undefined;
 }
 
-async function dispatchMessage(msg: Record<string, unknown>, ctx: ToolContext): Promise<JsonRpcResponse | null> {
+async function dispatchMessage(msg: Record<string, unknown>, ctx: ToolContext, crewOnly: boolean): Promise<JsonRpcResponse | null> {
   const notification = isNotification(msg);
   const id: JsonRpcId = isValidId(msg.id) ? msg.id : null;
   if (msg.jsonrpc !== "2.0" || typeof msg.method !== "string") {
@@ -107,10 +111,11 @@ async function dispatchMessage(msg: Record<string, unknown>, ctx: ToolContext): 
   try {
     switch (method) {
       case "initialize":
-        return rpcResult(id, initializeResult(msg.params));
+        return rpcResult(id, initializeResult(msg.params, crewOnly));
       case "ping":
         return rpcResult(id, {});
       case "tools/list":
+        if (crewOnly) return rpcResult(id, { tools: CREW_TOOLS_LIST });
         // the manifest version rides in _meta so hosts that re-read the list
         // can detect drift; hosts that snapshot at install time never re-read,
         // which is exactly why whoami carries the same number.
@@ -145,6 +150,7 @@ async function dispatchMessage(msg: Record<string, unknown>, ctx: ToolContext): 
         if (typeof params.name !== "string") {
           return rpcError(id, INVALID_PARAMS, "tools/call requires params.name");
         }
+        if (crewOnly && !CREW_TOOLS_LIST.some((t) => t.name === params.name)) return rpcError(id, INVALID_PARAMS, `unknown tool: ${params.name}`);
         try {
           const result = await callTool(params.name, params.arguments, ctx);
           return rpcResult(id, result);
@@ -172,7 +178,7 @@ function withWwwAuthenticate(response: Response, request: Request): Response {
   return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
 }
 
-export async function handleMcpRequest(request: Request, store: Store, baseUrl: string, eventStore?: EventStore, connections?: import("../connections/store.js").ConnectionStore, work?: import("../work/store.js").WorkStore, routeWork?: ToolContext["routeWork"], missions?: ToolContext["missions"], db?: D1Database): Promise<Response> {
+export async function handleMcpRequest(request: Request, store: Store, baseUrl: string, eventStore?: EventStore, connections?: import("../connections/store.js").ConnectionStore, work?: import("../work/store.js").WorkStore, routeWork?: ToolContext["routeWork"], missions?: ToolContext["missions"], db?: D1Database, crew?: { call: (agent: ToolContext["agent"], tool: string, args: unknown) => Promise<unknown>; only: boolean }): Promise<Response> {
   if (request.method !== "POST") {
     // Stateless servers expose no standalone SSE stream and no session to delete.
     return httpError(405, "method_not_allowed", "POST only; this stateless MCP endpoint has no SSE stream or sessions");
@@ -215,7 +221,7 @@ export async function handleMcpRequest(request: Request, store: Store, baseUrl: 
 
   const workspace = await store.getWorkspace(agent.workspaceId);
   if (!workspace) return httpError(500, "internal", "workspace missing for agent");
-  const ctx: ToolContext = { store, agent, workspace, baseUrl, eventStore, connections, work, routeWork, missions, db };
+  const ctx: ToolContext = { store, agent, workspace, baseUrl, eventStore, connections, work, routeWork, missions, db, crew: crew && ((tool, args) => crew.call(agent, tool, args)) };
 
   // Contact evidence is accounted per RPC, not per HTTP request, and only
   // for signals that prove an alive client doing real work: a successful
@@ -225,7 +231,7 @@ export async function handleMcpRequest(request: Request, store: Store, baseUrl: 
   const contact = { initialize: false, tool: false, inbox: false };
   const responses: JsonRpcResponse[] = [];
   for (const msg of messages) {
-    const response = await dispatchMessage(msg as Record<string, unknown>, ctx);
+    const response = await dispatchMessage(msg as Record<string, unknown>, ctx, crew?.only ?? false);
     if (response) {
       responses.push(response);
       const record = msg as Record<string, unknown>;

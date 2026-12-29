@@ -30,6 +30,7 @@ CI runs the first two on every push and pull request. The dashboard build is che
 packages/shared/     the frozen contract: types, store semantics, tool schemas, adapters, prompts
 apps/hub/            the Cloudflare Worker: MCP endpoint, REST API, D1 store, wake engine, live feed
 apps/dashboard/      the React dashboard and landing page (Vite, built into the Worker's static assets)
+apps/connect/        the `agentglue` command: joins local agents to the live team (no dependencies)
 examples/harness/    two scripted bots that play the golden path over real MCP
 docs/                per-platform connect guides and the teamplay explainer
 ```
@@ -80,6 +81,8 @@ It prints an owner key at the end. Open `http://localhost:8787/#/ws/<workspace-i
 ## Where changes usually belong
 
 - **A new platform adapter**: `apps/hub/src/wake/adapters/` plus the adapter type in `packages/shared/src/adapters.ts` and a connect guide in `docs/connect/`. Adapters must be tested with mocked HTTP, never live platform keys.
+- **The live team**: rules in `apps/hub/src/crew/engine.ts` (pure, tested in `crew-engine.test.ts`), sockets and storage in `crew/host.ts`, roles, playbooks and prompts in `packages/protocol/src/crew/`. Check the whole path with `examples/harness/verify-crew.mjs`.
+- **A local agent program**: `apps/connect/src/runtimes.mjs`, tested with `npm test -w agentglue`. Set `verified` only after running the real program.
 - **An MCP tool behavior change**: `apps/hub/src/mcp/tools.ts`, with tests in `apps/hub/test/`. Read `CONTRACT.md` first.
 - **REST or dashboard changes**: the REST router is `apps/hub/src/api/router.ts`; dashboard API client is `apps/dashboard/src/api.ts`. Keep their shapes in sync through `packages/shared/src/rest.ts`.
 - **Copy or visual changes to the dashboard**: the design system is documented in `apps/dashboard/DESIGN.md`. Read it before restyling anything.

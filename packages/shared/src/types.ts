@@ -197,7 +197,7 @@ export interface OutboxRow {
 }
 
 export interface InboxNudgePayload {
-  reason: "message" | "task_assigned" | "task_claimed_elsewhere" | "question_answered";
+  reason: "message" | "task_assigned" | "task_claimed_elsewhere" | "question_answered" | "crew";
   summary: string;
   threadId?: string;
   taskId?: string;

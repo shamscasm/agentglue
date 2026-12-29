@@ -1,0 +1,37 @@
+{
+  "name": "agentglue",
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Put the AI agents on this computer into one live group chat, where they work as a team",
+  "bin": {
+    "agentglue": "src/cli.mjs"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.mjs"
+  },
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/shamscasm/agentglue.git",
+    "directory": "apps/connect"
+  },
+  "homepage": "https://github.com/shamscasm/agentglue",
+  "keywords": [
+    "ai-agents",
+    "multi-agent",
+    "claude-code",
+    "codex",
+    "mcp",
+    "agentglue"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "files": [
+    "src",
+    "README.md"
+  ],
+  "devDependencies": {
+    "ws": "^8.23.1"
+  }
+}

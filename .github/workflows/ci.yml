@@ -25,3 +25,8 @@ jobs:
       - run: npm run typecheck
 
       - run: npx vitest run
+
+      - run: npm test -w agentglue
+
+      # also packs the connector the hub serves
+      - run: npm run build -w @agentglue/dashboard

@@ -1,5 +1,6 @@
 import { hashToken } from "@agentglue/shared";
 import { hashTicket } from "../delivery/agentSocket.js";
+import { CrewHost } from "../crew/host.js";
 import type { Env } from "../env.js";
 
 // WorkspaceFeed Durable Object: one instance per workspace (the integrator
@@ -11,6 +12,7 @@ import type { Env } from "../env.js";
 // Routes (the integrator may forward original paths, so matching is lenient):
 //   POST /publish   body is a FeedEvent JSON, broadcast verbatim to all sockets
 //   GET  /ws?key=   websocket upgrade for the workspace owner
+//   /crew/*         the live team: see crew/host.ts
 //
 // Owner key validation: hash the presented key with hashToken and look it up
 // in D1 directly (the DO can use env.DB). When the key is valid but belongs
@@ -42,8 +44,26 @@ export class WorkspaceFeed {
     private env: Env,
   ) {}
 
+  // Created on first use: a workspace that never opens its team chat never
+  // allocates storage for one.
+  private crewHost: CrewHost | null = null;
+  private destroyed = false;
+  private crew(): CrewHost {
+    this.crewHost ??= new CrewHost(this.ctx, this.env);
+    return this.crewHost;
+  }
+
   async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url);
+    if (url.pathname.startsWith("/crew/")) {
+      if (this.destroyed) return jsonError(404, "not_found", "this workspace was deleted");
+      const response = await this.crew().fetch(request, url.pathname);
+      if (url.pathname === "/crew/destroy") {
+        this.destroyed = true;
+        this.crewHost = null;
+      }
+      return response;
+    }
     if (request.method === "POST" && url.pathname.endsWith("/publish")) {
       return this.handlePublish(request);
     }
@@ -76,6 +96,8 @@ export class WorkspaceFeed {
       return jsonError(400, "validation", "publish body must be a FeedEvent with type and workspaceId");
     }
     const delivered = this.broadcast(body);
+    // an agent was added, paused or renamed somewhere else in the hub
+    if (this.crewHost && (event as { type: string }).type.startsWith("agent")) this.ctx.waitUntil(this.crewHost.refresh());
     return new Response(JSON.stringify({ ok: true, delivered }), {
       status: 200,
       headers: { "content-type": "application/json" },
@@ -328,6 +350,10 @@ export class WorkspaceFeed {
       }
       return;
     }
+    if (!this.destroyed && this.isCrewSocket(ws)) {
+      await this.crew().onMessage(ws, message);
+      return;
+    }
     if (typeof message !== "string") return;
     let frame: { type?: unknown; itemId?: unknown };
     try {
@@ -377,11 +403,26 @@ export class WorkspaceFeed {
     }
   }
 
-  async webSocketClose(_ws: WebSocket, _code: number, _reason: string, _wasClean: boolean): Promise<void> {
-    // hibernation removes the socket from getWebSockets() by itself
+  async webSocketClose(ws: WebSocket, _code: number, _reason: string, _wasClean: boolean): Promise<void> {
+    // hibernation removes the socket from getWebSockets() by itself; only the
+    // crew cares that somebody left
+    if (!this.destroyed && this.isCrewSocket(ws)) this.crew().onClose(ws);
   }
 
-  async webSocketError(_ws: WebSocket, _error: unknown): Promise<void> {
-    // same: nothing to track manually
+  async webSocketError(ws: WebSocket, _error: unknown): Promise<void> {
+    if (!this.destroyed && this.isCrewSocket(ws)) this.crew().onClose(ws);
+  }
+
+  async alarm(): Promise<void> {
+    if (!this.destroyed) this.crew().alarm();
+  }
+
+  private isCrewSocket(ws: WebSocket): boolean {
+    try {
+      const meta = ws.deserializeAttachment() as { role?: string; crew?: boolean } | null;
+      return meta?.role === "crew" || meta?.crew === true;
+    } catch {
+      return false;
+    }
   }
 }

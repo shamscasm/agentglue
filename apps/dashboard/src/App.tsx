@@ -6,7 +6,9 @@ import { Integrations } from "./components/Integrations.js";
 import { Admin } from "./admin/Admin.js";
 import { SignIn } from "./components/SignIn.js";
 import { CreateWorkspace } from "./components/CreateWorkspace.js";
+import { JoinPage } from "./team/Invite.js";
 import "./shell.css";
+import "./team/team.css";
 
 // Entry routing. Cloud accounts bootstrap from the session cookie; legacy
 // owner-key links and stored keys still open the same workspace shell, so no
@@ -120,6 +122,8 @@ export default function App() {
   if (directory.directory) {
     return <Integrations detailId={directory.detailId} />;
   }
+
+  if (window.location.pathname === "/join") return <JoinPage />;
 
   // platform admin: authorization is decided server-side; the shell probes
   // and renders a not-found for everyone else

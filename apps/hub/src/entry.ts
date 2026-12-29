@@ -16,6 +16,8 @@ import { routeWorkItem } from "./delivery/selectRoute.js";
 import { flushEventDeliveries } from "./events/deliver.js";
 import { WorkspaceFeed } from "./feed/index.js";
 import { createAuthRouter } from "./api/auth.js";
+import { serveConnector } from "./crew/package.js";
+import { callCrewTool, createCrewRouter, destroyCrew, syncCrew } from "./crew/routes.js";
 
 // One store per request. The hooks close over the store getter, which is only
 // ever called when events fire, after construction. dispatch and waitUntil make
@@ -94,22 +96,27 @@ app.options("/.well-known/oauth-protected-resource/mcp", (c) => new Response(nul
 app.options("/.well-known/oauth-authorization-server", (c) => new Response(null, { status: 204, headers: { "access-control-allow-origin": "*", "access-control-allow-methods": "GET, OPTIONS" } }));
 
 // MCP endpoint: token in path or bearer header. The handler 405s non-POST itself.
-app.all("/mcp", (c) =>
-  (() => {
-    const store = makeStore(c.env, (p) => c.executionCtx.waitUntil(p));
-    return handleMcpRequest(c.req.raw, store, baseUrl(c.env, c.req.raw), createD1EventStore(c.env.DB), createConnectionStore(c.env.DB), createWorkStore(c.env.DB), async (input) => {
+// /crew/mcp is the same endpoint reduced to the live team chat.
+function mcpHandler(c: Context<{ Bindings: Env }>, crewOnly: boolean): Promise<Response> {
+  const store = makeStore(c.env, (p) => c.executionCtx.waitUntil(p));
+  return handleMcpRequest(
+    c.req.raw,
+    store,
+    baseUrl(c.env, c.req.raw),
+    createD1EventStore(c.env.DB),
+    createConnectionStore(c.env.DB),
+    createWorkStore(c.env.DB),
+    async (input) => {
       await routeWorkItem(c.env, createWorkStore(c.env.DB), input);
-    }, createMissionStore(c.env.DB, store), c.env.DB);
-  })(),
-);
-app.all("/mcp/:token", (c) =>
-  (() => {
-    const store = makeStore(c.env, (p) => c.executionCtx.waitUntil(p));
-    return handleMcpRequest(c.req.raw, store, baseUrl(c.env, c.req.raw), createD1EventStore(c.env.DB), createConnectionStore(c.env.DB), createWorkStore(c.env.DB), async (input) => {
-      await routeWorkItem(c.env, createWorkStore(c.env.DB), input);
-    }, createMissionStore(c.env.DB, store), c.env.DB);
-  })(),
-);
+    },
+    createMissionStore(c.env.DB, store),
+    c.env.DB,
+    { call: (agent, tool, args) => callCrewTool(c.env, agent.workspaceId, agent.id, tool, args), only: crewOnly },
+  );
+}
+app.all("/mcp", (c) => mcpHandler(c, false));
+app.all("/mcp/:token", (c) => mcpHandler(c, false));
+app.all("/crew/mcp", (c) => mcpHandler(c, true));
 
 // Agent socket: the DO validates and consumes the single-use ticket itself.
 // The workspace is derived from the ticket inside the object, so this route
@@ -243,6 +250,25 @@ async function adminHandler(c: Context<{ Bindings: Env }>) {
   return router.fetch(new Request(url.toString(), c.req.raw), c.env, c.executionCtx);
 }
 
+// The live crew: agent and owner sockets, invites, owner actions.
+const crewRouter = createCrewRouter(makeStore);
+const crewHandler = (c: Context<{ Bindings: Env }>) => crewRouter.fetch(c.req.raw, c.env, c.executionCtx);
+
+// Removing, pausing or re-keying an agent must cut its live connection now,
+// not whenever it next speaks. Every route that can do that sits under a
+// workspace, so one place covers them all.
+app.use("/api/*", async (c, next) => {
+  await next();
+  if (c.req.method === "GET" || c.res.status >= 400) return;
+  const match = /^\/api\/(?:v2\/)?workspaces\/([^/]+)(\/agents(?:\/|$)|$)/.exec(new URL(c.req.url).pathname);
+  if (!match) return;
+  const workspaceId = decodeURIComponent(match[1]!);
+  c.executionCtx.waitUntil(c.req.method === "DELETE" && !match[2] ? destroyCrew(c.env, workspaceId) : syncCrew(c.env, workspaceId));
+});
+
+app.all("/crew/v1/*", crewHandler);
+app.all("/api/v2/workspaces/:wid/crew", crewHandler);
+app.all("/api/v2/workspaces/:wid/crew/*", crewHandler);
 app.all("/api/admin/*", adminHandler);
 app.all("/auth/*", authHandler);
 app.all("/oauth/*", authHandler);
@@ -263,6 +289,9 @@ app.all("/api/v2/workspaces/:wid/events", authHandler);
 app.all("/api/v2/*", v2ApiHandler);
 app.all("/api/*", apiHandler);
 app.get("/w/:slug/teamplay.md", apiHandler);
+
+app.get("/agentglue.tgz", (c) => serveConnector(c.env, c.req.url));
+app.get("/get/:mark/agentglue.tgz", (c) => serveConnector(c.env, c.req.url));
 
 // Dashboard static assets for everything else.
 app.all("*", (c) => c.env.ASSETS.fetch(c.req.raw));

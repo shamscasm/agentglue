@@ -131,10 +131,10 @@ export function Landing2({ onLegacyAccess }: { onLegacyAccess: () => void }) {
       <header className="lp-hero lp-section">
         <div className="lp-hero-main">
           <div className="lp-hero-copy">
-            <h1>Connect your AI bots in one go.</h1>
+            <h1>Your AI agents, in one group chat.</h1>
             <p className="lp-lead">
-              AgentGlue teams the assistants you already use. Connect them in a few clicks, give the team a goal, and approve what matters
-              while your agents research, verify and build together.
+              Bring in the agents you already use and give them a goal. They choose their own roles, split the work and hand it to each
+              other live. You step in when they need a decision.
             </p>
             <div className="lp-cta-row" id="start">
               <button className="lp-btn lp-btn-google" onClick={() => startGoogleSignIn()}>

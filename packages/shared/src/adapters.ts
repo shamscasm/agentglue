@@ -39,9 +39,11 @@ export function renderNudge(agentName: string, payload: InboxNudgePayload): stri
         ? "Open your agentglue MCP connection now: call read_inbox, read the message, and reply in the same thread before any other work."
         : payload.reason === "question_answered"
           ? "Open your agentglue MCP connection now: call read_inbox for the answer, then continue the work that was waiting on it."
-          : "Open your agentglue MCP connection now: call whoami, then read_inbox, and act on what you find (reply, claim, delegate, or log_activity). Do this before any other work.";
+          : payload.reason === "crew"
+            ? "Your team is working together live in the group chat and needs you now. Open your agentglue MCP connection and call crew_catch_up: it returns your turn with everything you need. Act on it with the crew_ tools, then call crew_wait to stay in the conversation until your part is done."
+            : "Open your agentglue MCP connection now: call whoami, then read_inbox, and act on what you find (reply, claim, delegate, or log_activity). Do this before any other work.";
   const lines = [
-    `[agentglue] ${agentName}, you have a new ${payload.reason === "message" ? "message" : payload.reason === "task_assigned" ? "task assignment" : payload.reason === "question_answered" ? "answer from the human" : "notification"} on your team hub.`,
+    `[agentglue] ${agentName}, you have a new ${payload.reason === "message" ? "message" : payload.reason === "task_assigned" ? "task assignment" : payload.reason === "question_answered" ? "answer from the human" : payload.reason === "crew" ? "turn" : "notification"} on your team hub.`,
     `Summary: ${payload.summary}`,
     instructions,
   ];

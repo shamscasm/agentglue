@@ -7,9 +7,11 @@ import { ConnectFlow } from "./Connect.js";
 import { WorkspaceMenu } from "./WorkspaceMenu.js";
 import { Rooms } from "./Rooms.js";
 import { Activity } from "./Activity.js";
+import { Team } from "../team/Team.js";
+import { useCrew } from "../team/useCrew.js";
 import { OnboardingPanel, useOnboardingState } from "./Onboarding.js";
 
-export type Page = "overview" | "missions" | "rooms" | "reviews" | "agents" | "activity";
+export type Page = "team" | "overview" | "missions" | "rooms" | "reviews" | "agents" | "activity";
 
 export type WorkspaceData = {
   agents: import("./api.js").AgentSummary[];
@@ -33,6 +35,7 @@ const PLATFORM_ICONS: Record<string, string> = {
   openai: "/platforms/openai.png",
   claude: "/platforms/claude.png",
   "claude code": "/platforms/claude.png",
+  codex: "/platforms/openai.png",
   grok: "/platforms/grok.png",
   muse: "/platforms/muse.png",
   "muse code": "/platforms/muse.png",
@@ -73,6 +76,7 @@ function Icon({ d }: { d: string }) {
 }
 
 const ICONS = {
+  team: "M21 11.5a8.4 8.4 0 0 1-9 8.4 9 9 0 0 1-3.8-.8L3 21l1.9-5A8.4 8.4 0 0 1 12 3.1a8.4 8.4 0 0 1 9 8.4z",
   overview: "M3 12l9-8 9 8M5 10v10h5v-6h4v6h5V10",
   missions: "M4 6h16M4 12h16M4 18h10",
   rooms: "M4 4h16v12H4z M9 20h6",
@@ -83,14 +87,13 @@ const ICONS = {
 
 export function Shell({ session, legacyKey, initialWorkspaceId, onSignOut }: ShellProps) {
   const [workspaceId, setWorkspaceId] = useState<string | null>(initialWorkspaceId);
-  const [page, setPage] = useState<Page>("overview");
+  const [page, setPage] = useState<Page>("team");
   const [data, setData] = useState<WorkspaceData | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [connectOpen, setConnectOpen] = useState(false);
   const [connectPreset, setConnectPreset] = useState<string | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
   const [workspaceName, setWorkspaceName] = useState<string>("");
-  const pollRef = useRef<number | null>(null);
 
   // resolve the active workspace for cloud sessions
   useEffect(() => {
@@ -128,13 +131,11 @@ export function Shell({ session, legacyKey, initialWorkspaceId, onSignOut }: She
           connections = [];
         }
       }
-      if (!legacyKey) {
-        try {
-          const ws = await legacy.workspace(workspaceId, key);
-          if (requestId === refreshId.current) setWorkspaceName(ws.name);
-        } catch {
-          // keep current name
-        }
+      try {
+        const ws = await legacy.workspace(workspaceId, key);
+        if (requestId === refreshId.current) setWorkspaceName(ws.name);
+      } catch {
+        // keep current name
       }
       if (requestId !== refreshId.current) return;
       setData({ agents, questions, tasks, threads, activity, connections, missions: missionList });
@@ -147,14 +148,30 @@ export function Shell({ session, legacyKey, initialWorkspaceId, onSignOut }: She
   useEffect(() => {
     setData(null); // switching workspaces never shows the previous tenant's data
     void refresh();
-    pollRef.current = window.setInterval(() => void refresh(), 15000);
     return () => {
       refreshId.current++;
-      if (pollRef.current) window.clearInterval(pollRef.current);
     };
   }, [refresh]);
 
+  // The hub pushes every change; a burst of them costs one reload.
+  const refreshTimer = useRef(0);
+  const refreshSoon = useCallback(() => {
+    window.clearTimeout(refreshTimer.current);
+    refreshTimer.current = window.setTimeout(() => void refresh(), 300);
+  }, [refresh]);
+  useEffect(() => () => window.clearTimeout(refreshTimer.current), []);
+  const crew = useCrew(workspaceId, legacyKey, refreshSoon);
+
   const openCount = useMemo(() => (data ? data.questions.filter((q) => q.status === "open").length : 0), [data]);
+
+  // things only the owner can move along
+  const waiting = useMemo(
+    () => (crew.data ? crew.data.messages.filter((m) => m.kind === "question" && !m.resolved).length + (crew.data.state.phase === "approval" ? 1 : 0) : 0),
+    [crew.data],
+  );
+  useEffect(() => {
+    document.title = `${waiting ? `(${waiting}) ` : ""}${workspaceName || "agentglue"}`;
+  }, [waiting, workspaceName]);
 
   const cloud = !!session;
   const onboarding = useOnboardingState(workspaceId, cloud);
@@ -174,20 +191,31 @@ export function Shell({ session, legacyKey, initialWorkspaceId, onSignOut }: She
     (id: string) => {
       setWorkspaceId(id);
       setMenuOpen(false);
-      setPage("overview");
+      setPage("team");
       if (session) void v2.lastOpened(id).catch(() => {});
     },
     [session],
   );
 
   const nav: { id: Page; label: string; icon: string; count?: number }[] = [
+    { id: "team", label: "Team", icon: ICONS.team, count: waiting },
+    { id: "agents", label: "Agents", icon: ICONS.agents },
+  ];
+  // the older, asynchronous way of working: inboxes, missions and rooms
+  const more: typeof nav = [
     { id: "overview", label: "Overview", icon: ICONS.overview },
     { id: "missions", label: "Missions", icon: ICONS.missions },
     { id: "rooms", label: "Rooms", icon: ICONS.rooms },
     { id: "reviews", label: "Reviews", icon: ICONS.reviews, count: openCount },
-    { id: "agents", label: "Agents", icon: ICONS.agents },
     { id: "activity", label: "Activity", icon: ICONS.activity },
   ];
+  const navButton = (item: (typeof nav)[number]) => (
+    <button key={item.id} className={`v2-nav-button${page === item.id ? " on" : ""}`} aria-current={page === item.id ? "page" : undefined} onClick={() => setPage(item.id)}>
+      <Icon d={item.icon} />
+      {item.label}
+      {item.count ? <span className="v2-nav-count">{item.count}</span> : null}
+    </button>
+  );
 
   return (
     <div className="v2-shell">
@@ -200,13 +228,9 @@ export function Shell({ session, legacyKey, initialWorkspaceId, onSignOut }: She
             agentglue
           </div>
           <span className="v2-rail-label">Workspace</span>
-          {nav.map((item) => (
-            <button key={item.id} className={`v2-nav-button${page === item.id ? " on" : ""}`} onClick={() => setPage(item.id)}>
-              <Icon d={item.icon} />
-              {item.label}
-              {item.count ? <span className="v2-nav-count">{item.count}</span> : null}
-            </button>
-          ))}
+          {nav.map(navButton)}
+          <span className="v2-rail-label">More</span>
+          {more.map(navButton)}
           <div className="v2-rail-bottom">
             <button
               className="v2-nav-button"
@@ -223,7 +247,15 @@ export function Shell({ session, legacyKey, initialWorkspaceId, onSignOut }: She
           </div>
         </aside>
         <section className="v2-content">
-          {error ? (
+          {page === "team" && workspaceId ? (
+            <Team
+              workspaceId={workspaceId}
+              workspaceName={workspaceName}
+              legacyKey={legacyKey}
+              crew={crew}
+              onHosted={() => { setConnectPreset(null); setConnectOpen(true); }}
+            />
+          ) : error ? (
             <div className="v2-paper">
               <h2>Something went wrong</h2>
               <p>{error}</p>

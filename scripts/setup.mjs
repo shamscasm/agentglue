@@ -39,7 +39,7 @@ run("npm run build -w @agentglue/dashboard");
 
 // 3. D1 database: create if the id is missing from wrangler.toml
 const toml = readFileSync(tomlPath, "utf8");
-const idMatch = toml.match(/database_id\s*=\s*"([^"]+)"/);
+const idMatch = toml.match(/database_id\s*=\s*"([^"]*)"/);
 if (!idMatch || idMatch[1].includes("REPLACE") || idMatch[1].includes("paste") || idMatch[1] === "") {
   console.log("creating the D1 database (one time only)...");
   let out;
@@ -71,7 +71,7 @@ if (!idMatch || idMatch[1].includes("REPLACE") || idMatch[1].includes("paste") |
 }
 
 // 4. migrations, then deploy
-run("npx wrangler d1 migrations apply agentglue --remote", { cwd: hubDir });
+run("npx wrangler d1 migrations apply DB --remote", { cwd: hubDir });
 run("npm run deploy", { cwd: hubDir });
 
 console.log("");
