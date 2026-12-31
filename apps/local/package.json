@@ -1,0 +1,33 @@
+{
+  "name": "agentglue-local",
+  "version": "0.2.0",
+  "type": "module",
+  "description": "The whole AgentGlue app on your own computer, started with one command",
+  "bin": {
+    "agentglue-local": "src/cli.mjs"
+  },
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/shamscasm/agentglue.git",
+    "directory": "apps/local"
+  },
+  "homepage": "https://github.com/shamscasm/agentglue",
+  "keywords": [
+    "ai-agents",
+    "multi-agent",
+    "claude-code",
+    "agentglue"
+  ],
+  "engines": {
+    "node": ">=22.19.0"
+  },
+  "files": [
+    "src",
+    "hub",
+    "README.md"
+  ],
+  "dependencies": {
+    "wrangler": "4.173.1"
+  }
+}

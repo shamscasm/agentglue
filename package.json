@@ -12,7 +12,8 @@
     "typecheck": "npm run typecheck -w @agentglue/shared && npm run typecheck -w @agentglue/hub && npm run typecheck -w @agentglue/dashboard",
     "test": "vitest run",
     "dev": "npm run dev -w @agentglue/hub",
-    "setup": "node scripts/setup.mjs"
+    "setup": "node scripts/setup.mjs",
+    "local": "node scripts/pack-local.mjs --run"
   },
   "devDependencies": {
     "typescript": "^5.9.0",

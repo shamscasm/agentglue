@@ -1,6 +1,6 @@
 {
   "name": "@agentglue/bridge",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "type": "module",
   "description": "AgentGlue local bridge: connects agents running on this device to the hub",
   "bin": {

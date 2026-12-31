@@ -1,6 +1,6 @@
 {
   "name": "agentglue",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "type": "module",
   "description": "Put the AI agents on this computer into one live group chat, where they work as a team",
   "bin": {

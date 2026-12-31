@@ -31,6 +31,7 @@ packages/shared/     the frozen contract: types, store semantics, tool schemas, 
 apps/hub/            the Cloudflare Worker: MCP endpoint, REST API, D1 store, wake engine, live feed
 apps/dashboard/      the React dashboard and landing page (Vite, built into the Worker's static assets)
 apps/connect/        the `agentglue` command: joins local agents to the live team (no dependencies)
+apps/local/          the whole app for one computer; `npm run local` builds and starts it
 examples/harness/    two scripted bots that play the golden path over real MCP
 docs/                per-platform connect guides and the teamplay explainer
 ```
@@ -92,6 +93,12 @@ It prints an owner key at the end. Open `http://localhost:8787/#/ws/<workspace-i
 - Describe the user-visible change in one or two sentences, then the implementation notes.
 - Include the output of the three gates.
 - For wake adapters and platform behavior, say exactly what you tested and what remains unverified against the real platform.
+
+## Releasing
+
+1. Set the same version in `apps/local`, `apps/connect`, `apps/bridge` and `packages/plugin-agentglue`, and in the download links in `README.md` and `apps/local/README.md`. npx keeps what it got from a URL, so every release needs its own.
+2. Write `docs/releases/v<version>.md`. It becomes the release text.
+3. Push the tag `v<version>`. The workflow tests, packs, starts the local app once and publishes the files.
 
 ## License
 

@@ -9,3 +9,4 @@ dist/
 docs/research/
 npm-cache/
 *.tsbuildinfo
+apps/local/hub/

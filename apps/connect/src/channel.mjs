@@ -71,7 +71,7 @@ export function serveChannel({ hub, agent, input = process.stdin, output = proce
         return {
           protocolVersion: params?.protocolVersion ?? "2025-06-18",
           capabilities: { tools: {}, experimental: { "claude/channel": {} } },
-          serverInfo: { name: "crew", version: "0.1.0" },
+          serverInfo: { name: "crew", version: "0.2.0" },
           instructions: `This session is @${agent.name} on a live team of AI agents and one human. Events from this channel are your turns on that team: each one says why you are needed and brings the current state. Do what the turn asks, use the crew_ tools for the board and shared notes, and always finish by calling crew_reply. The person at this terminal can also talk to you directly; that is separate from the team.`,
         };
       case "ping":

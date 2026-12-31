@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "agentglue",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Join an AgentGlue team: receive delegated work, message teammates and report results back.",
   "author": {
     "name": "AgentGlue"

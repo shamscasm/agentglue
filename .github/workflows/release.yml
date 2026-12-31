@@ -19,6 +19,7 @@ jobs:
       - run: npm ci
       - run: npm run typecheck
       - run: npx vitest run
+      - run: npm test -w agentglue
       - name: Bridge tests
         run: npm test -w @agentglue/bridge
 
@@ -31,16 +32,17 @@ jobs:
         with:
           node-version: 22
 
-      - name: Check tag matches bridge version
+      - name: Check tag matches the package versions
         run: |
           tag="${GITHUB_REF_NAME#v}"
-          bridge=$(node -p "require('./apps/bridge/package.json').version")
-          plugin=$(node -p "require('./packages/plugin-agentglue/plugin.json').version")
-          echo "tag=$tag bridge=$bridge plugin=$plugin"
-          if [ "$tag" != "$bridge" ]; then
-            echo "::error::tag v$tag does not match apps/bridge version $bridge"
-            exit 1
-          fi
+          for file in apps/local/package.json apps/connect/package.json apps/bridge/package.json packages/plugin-agentglue/plugin.json; do
+            version=$(node -p "require('./$file').version")
+            echo "$file $version"
+            if [ "$tag" != "$version" ]; then
+              echo "::error::tag v$tag does not match $file version $version"
+              exit 1
+            fi
+          done
 
       - name: Build plugin package
         run: node scripts/build-plugin.mjs dist/agentglue-plugin.zip
@@ -52,10 +54,26 @@ jobs:
           npm pack -w @agentglue/bridge --pack-destination dist
           mv dist/agentglue-bridge-*.tgz dist/agentglue-bridge.tgz
 
+      # the whole app for one computer, and the connector it serves
+      - name: Pack the local app
+        run: |
+          node scripts/pack-local.mjs --pack dist
+          cp apps/dashboard/dist/agentglue.tgz dist/agentglue.tgz
+
+      - name: Start the local app
+        run: |
+          cd "$(mktemp -d)"
+          npm init -y > /dev/null
+          npm install "$GITHUB_WORKSPACE/dist/agentglue-local.tgz"
+          npx agentglue-local --no-open > out.log 2>&1 &
+          for i in $(seq 90); do grep -q "is running" out.log && break; sleep 1; done
+          grep -q "is running" out.log || { cat out.log ~/.agentglue/hub/hub.log; exit 1; }
+          curl -fsS http://localhost:8787/ | grep -q "<title>agentglue"
+
       - name: Create GitHub release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: gh release create "${GITHUB_REF_NAME}" --generate-notes dist/agentglue-plugin.zip dist/agentglue-bridge.tgz
+        run: gh release create "${GITHUB_REF_NAME}" --notes-file docs/releases/${GITHUB_REF_NAME}.md dist/agentglue-local.tgz dist/agentglue.tgz dist/agentglue-plugin.zip dist/agentglue-bridge.tgz
 
   publish-npm:
     needs: release
